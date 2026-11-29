@@ -8,7 +8,6 @@ import { Modal } from "@/components/ui/Modal";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { formatMoney } from "@/lib/format";
 import { adjustItemSaleStock, configureItemSale, getEventCodeChildren, getItemSaleConfig, updateItemSalePrice } from "../api/event-code.api";
-import { ItemSaleWalletSection } from "./ItemSaleWalletSection";
 import type { EventCode, EventCodeChild, ItemSaleConfigDetail } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -167,6 +166,5 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
       </div>
     </Modal>
   </CollapsibleSection>
-  <ItemSaleWalletSection />
   </>;
 }

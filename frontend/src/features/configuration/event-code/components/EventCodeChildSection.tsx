@@ -174,7 +174,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
   return <CollapsibleSection
     className={styles.sectionPanel}
     title="Event Code Children"
-    description="Kelola relasi Parent–Child, kode, nama, deskripsi, urutan, dan status. Untuk child TIME_BASED, harga, durasi, dan kapasitas subscription dikelola di Rupang Time Rules."
+    description="Kelola relasi Parent–Child, kode, nama, deskripsi, urutan, dan status. Untuk child TIME_BASED, harga, durasi, dan kapasitas subscription dikelola di Time Based."
     summary={`${server.length} children`}
     defaultExpanded={false}
     actions={<div className={styles.campaignActions}>
@@ -206,7 +206,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
             <div><span>Durasi</span><strong>{item.durationMonths != null ? `${item.durationMonths} bulan` : "—"}</strong></div>
             <div><span>Kapasitas</span><strong>{item.capacity ?? "—"}</strong></div>
             <div><span>Terpakai / Tersedia</span><strong>{item.occupiedSlots ?? 0} / {item.availableSlots ?? "—"}</strong></div>
-            <small className={styles.childRuleHint}>Harga, durasi, dan kapasitas dikelola di Rupang Time Rules.</small>
+            <small className={styles.childRuleHint}>Harga, durasi, dan kapasitas dikelola di Time Based.</small>
           </div> : null}
           <label className={styles.campaignRemark}>Description<input value={item.description ?? ""} disabled={mode !== "EDIT" || busy || masterDirty} maxLength={500} onChange={(event) => change(item.id, "description", event.target.value || null)} /></label>
         </div>

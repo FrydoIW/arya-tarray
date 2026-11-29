@@ -242,8 +242,8 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
 
   return <CollapsibleSection
     className={styles.sectionPanel}
-    title="Rupang Time Rules"
-    description="Satu tempat untuk Parent Default Rule dan konfigurasi subscription tiap TIME_BASED Child (harga, durasi, kapasitas)."
+    title="Time Based"
+    description="Manage pricing, duration, and capacity for all TIME_BASED subscriptions."
     summary={`${rules.length} parent rules · ${childCount} child subscriptions`}
     defaultExpanded={false}
     actions={<div className={styles.campaignActions}>
