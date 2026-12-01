@@ -5,6 +5,7 @@ on:
     branches:
       - dev
       - main
+      - "2026*"
 
   pull_request:
     branches:
@@ -21,6 +22,22 @@ jobs:
       JWT_SECRET: ci-only-secret-not-for-production
       FRONTEND_ORIGIN: http://localhost:3000
       NEXT_PUBLIC_API_URL: http://localhost:4000/api
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: arya_tarray
+          MYSQL_USER: ci_user
+          MYSQL_PASSWORD: ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
 
     steps:
       - name: Checkout repository
@@ -42,6 +59,18 @@ jobs:
       - name: Validate Prisma schema
         working-directory: backend
         run: npx prisma validate
+
+      - name: Apply migrations to empty database
+        working-directory: backend
+        run: npx prisma migrate deploy
+
+      - name: Check schema drift
+        working-directory: backend
+        run: >-
+          npx prisma migrate diff
+          --from-schema-datasource prisma/schema.prisma
+          --to-schema-datamodel prisma/schema.prisma
+          --exit-code
 
       - name: Backend TypeScript check
         working-directory: backend

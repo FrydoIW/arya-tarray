@@ -11,6 +11,12 @@
   "scripts": {
     "dev": "concurrently -n backend,frontend -c auto \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w backend && npm run build -w frontend",
+    "check": "npm run check -w backend && npm run check -w frontend",
+    "db:generate": "npm run db:generate -w backend",
+    "db:status": "npm run db:status -w backend",
+    "db:deploy": "npm run db:deploy -w backend",
+    "db:diff": "npm run db:diff -w backend",
+    "db:seed": "npm run db:seed -w backend",
     "desktop:dev": "node scripts/desktop-dev.mjs",
     "desktop:build": "node scripts/desktop-build.mjs"
   },

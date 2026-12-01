@@ -37,6 +37,9 @@ Thumbs.db
 .agents/skills/
 .playwright-mcp/
 
+# Local-only documentation (kept on disk, never committed)
+*.md
+
 # Local backups
 backups/
 *.sql.gz

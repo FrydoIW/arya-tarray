@@ -8,12 +8,16 @@
     "member:verify": "tsx scripts/verify-member-integrity.ts",
     "campaign:backfill": "tsx scripts/backfill-campaign-evidence.ts",
     "dev": "tsx watch src/server.ts",
+    "check": "tsc --noEmit",
     "clean": "node --input-type=commonjs -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.json",
     "start": "node dist/src/server.js",
     "db:generate": "prisma generate",
     "db:seed": "tsx prisma/seed.ts",
-    "db:validate": "prisma validate"
+    "db:validate": "prisma validate",
+    "db:status": "prisma migrate status",
+    "db:deploy": "prisma migrate deploy",
+    "db:diff": "prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --script"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",

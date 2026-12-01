@@ -7,6 +7,31 @@ const prisma = new PrismaClient();
 const ADMIN_EMAIL = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim() || "admin@aryatarray.local";
 const ADMIN_NAME = process.env.BOOTSTRAP_ADMIN_NAME?.trim() || "Arya Tarray Admin";
 
+const NAV_GROUPS = [
+  { menuCode: "MONITORING", menuName: "Monitoring", displayOrder: 10 },
+  { menuCode: "RECONCILIATION", menuName: "Reconciliation", displayOrder: 20 },
+  { menuCode: "APPROVAL_LINE", menuName: "Approval Line", displayOrder: 30 },
+  { menuCode: "MEMBER", menuName: "Donatur", displayOrder: 35 },
+  { menuCode: "CONFIGURATION", menuName: "Configuration", displayOrder: 40 }
+] as const;
+
+const NAV_PAGES = [
+  { menuCode: "MONITORING_DASHBOARD", menuName: "Dashboard", route: "/dashboard", parent: "MONITORING", displayOrder: 10 },
+  { menuCode: "MONITORING_TIME_BASED", menuName: "Time Based Monitoring", route: "/monitoring/time-based", parent: "MONITORING", displayOrder: 20 },
+  { menuCode: "MONITORING_CAMPAIGN", menuName: "Campaign Monitoring", route: "/monitoring/campaign", parent: "MONITORING", displayOrder: 30 },
+  { menuCode: "RECON_STATEMENT_UPLOAD", menuName: "Statement Upload", route: "/reconciliation/statement-upload", parent: "RECONCILIATION", displayOrder: 10 },
+  { menuCode: "RECON_EDIT_INCOME", menuName: "Edit Income", route: "/reconciliation/edit-income", parent: "RECONCILIATION", displayOrder: 20 },
+  { menuCode: "RECON_TRANSACTION_INQUIRY", menuName: "Transaction Inquiry", route: "/reconciliation/transaction-inquiry", parent: "RECONCILIATION", displayOrder: 30 },
+  { menuCode: "APPROVAL_SIGN", menuName: "Sign Approval", route: "/approval/sign-approval", parent: "APPROVAL_LINE", displayOrder: 10 },
+  { menuCode: "MEMBER_REGISTRATION", menuName: "Registrasi Donatur", route: "/member/registration", parent: "MEMBER", displayOrder: 10 },
+  { menuCode: "MEMBER_DATA", menuName: "Data Donatur", route: "/member/data", parent: "MEMBER", displayOrder: 20 },
+  { menuCode: "CONFIG_ROLE", menuName: "Role", route: "/configuration/role", parent: "CONFIGURATION", displayOrder: 10 },
+  { menuCode: "CONFIG_USER", menuName: "User", route: "/configuration/user", parent: "CONFIGURATION", displayOrder: 20 },
+  { menuCode: "CONFIG_EVENT_CODE", menuName: "Event Code", route: "/configuration/event-code", parent: "CONFIGURATION", displayOrder: 30 },
+  { menuCode: "CONFIG_APPROVAL", menuName: "Approval", route: "/configuration/approval", parent: "CONFIGURATION", displayOrder: 40 },
+  { menuCode: "CONFIG_BANK_ACCOUNT", menuName: "Bank Account", route: "/configuration/bank-account", parent: "CONFIGURATION", displayOrder: 50 }
+] as const;
+
 function bootstrapAdminPassword() {
   const value = process.env.BOOTSTRAP_ADMIN_PASSWORD?.trim();
   if (!value) {
@@ -63,7 +88,6 @@ async function ensureAdmin(adminRoleId: string) {
   return admin;
 }
 
-
 async function stampRoleAudit(roleIds: string[], userId: string) {
   await prisma.role.updateMany({
     where: { id: { in: roleIds }, createdById: null },
@@ -99,252 +123,74 @@ async function ensureEventCode(
   });
 }
 
+async function ensureMenu(input: {
+  menuCode: string;
+  menuName: string;
+  route: string | null;
+  menuType: "GROUP" | "PAGE";
+  displayOrder: number;
+  parentMenuId: string | null;
+  userId: string;
+}) {
+  const existing = await prisma.menu.findFirst({ where: { menuCode: input.menuCode } });
 
-async function ensureBankAccountMenu(userId: string, adminRoleId: string) {
-  let configuration = await prisma.menu.findFirst({ where: { menuCode: "CONFIGURATION" } });
+  const data = {
+    menuName: input.menuName,
+    route: input.route,
+    menuType: input.menuType,
+    displayOrder: input.displayOrder,
+    parentMenuId: input.parentMenuId,
+    activeFlag: true,
+    updatedById: input.userId
+  };
 
-  if (!configuration) {
-    configuration = await prisma.menu.create({
-      data: {
-        menuCode: "CONFIGURATION",
-        menuName: "Configuration",
-        route: null,
-        menuType: "GROUP",
-        displayOrder: 40,
-        activeFlag: true,
-        createdById: userId,
-        updatedById: userId
-      }
-    });
+  if (existing) {
+    return prisma.menu.update({ where: { id: existing.id }, data });
   }
 
-  const existing = await prisma.menu.findFirst({ where: { menuCode: "CONFIG_BANK_ACCOUNT" } });
-  const sibling = await prisma.menu.findFirst({
-    where: { parentMenuId: configuration.id },
-    orderBy: { displayOrder: "desc" },
-    select: { displayOrder: true }
+  return prisma.menu.create({
+    data: {
+      ...data,
+      menuCode: input.menuCode,
+      createdById: input.userId
+    }
   });
-
-  const menu = existing
-    ? await prisma.menu.update({
-        where: { id: existing.id },
-        data: {
-          parentMenuId: configuration.id,
-          menuName: "Bank Account",
-          route: "/configuration/bank-account",
-          menuType: "PAGE",
-          activeFlag: true,
-          updatedById: userId
-        }
-      })
-    : await prisma.menu.create({
-        data: {
-          parentMenuId: configuration.id,
-          menuCode: "CONFIG_BANK_ACCOUNT",
-          menuName: "Bank Account",
-          route: "/configuration/bank-account",
-          menuType: "PAGE",
-          displayOrder: (sibling?.displayOrder ?? 0) + 10,
-          activeFlag: true,
-          createdById: userId,
-          updatedById: userId
-        }
-      });
-
-  await prisma.roleMenu.upsert({
-    where: { roleId_menuId: { roleId: adminRoleId, menuId: menu.id } },
-    update: {},
-    create: { roleId: adminRoleId, menuId: menu.id, createdById: userId }
-  });
-
-  return menu;
 }
 
+async function ensureNavigation(userId: string, adminRoleId: string) {
+  const groupIds = new Map<string, string>();
 
-async function ensureEditIncomeMenu(userId: string, adminRoleId: string) {
-  let reconciliation = await prisma.menu.findFirst({ where: { menuCode: "RECONCILIATION" } });
-
-  if (!reconciliation) {
-    reconciliation = await prisma.menu.create({
-      data: {
-        menuCode: "RECONCILIATION",
-        menuName: "Reconciliation",
-        route: null,
-        menuType: "GROUP",
-        displayOrder: 20,
-        activeFlag: true,
-        createdById: userId,
-        updatedById: userId
-      }
+  for (const group of NAV_GROUPS) {
+    const menu = await ensureMenu({
+      menuCode: group.menuCode,
+      menuName: group.menuName,
+      route: null,
+      menuType: "GROUP",
+      displayOrder: group.displayOrder,
+      parentMenuId: null,
+      userId
     });
+    groupIds.set(group.menuCode, menu.id);
   }
 
-  const existing = await prisma.menu.findFirst({ where: { menuCode: "RECON_EDIT_INCOME" } });
-  const statementUpload = await prisma.menu.findFirst({
-    where: { menuCode: "RECON_STATEMENT_UPLOAD", parentMenuId: reconciliation.id },
-    select: { displayOrder: true }
-  });
-  const sibling = await prisma.menu.findFirst({
-    where: { parentMenuId: reconciliation.id },
-    orderBy: { displayOrder: "desc" },
-    select: { displayOrder: true }
-  });
-  const preferredOrder = statementUpload ? statementUpload.displayOrder + 10 : (sibling?.displayOrder ?? 0) + 10;
+  for (const page of NAV_PAGES) {
+    const parentMenuId = groupIds.get(page.parent) ?? null;
+    const menu = await ensureMenu({
+      menuCode: page.menuCode,
+      menuName: page.menuName,
+      route: page.route,
+      menuType: "PAGE",
+      displayOrder: page.displayOrder,
+      parentMenuId,
+      userId
+    });
 
-  const menu = existing
-    ? await prisma.menu.update({
-        where: { id: existing.id },
-        data: {
-          parentMenuId: reconciliation.id,
-          menuName: "Edit Income",
-          route: "/reconciliation/edit-income",
-          menuType: "PAGE",
-          activeFlag: true,
-          updatedById: userId
-        }
-      })
-    : await prisma.menu.create({
-        data: {
-          parentMenuId: reconciliation.id,
-          menuCode: "RECON_EDIT_INCOME",
-          menuName: "Edit Income",
-          route: "/reconciliation/edit-income",
-          menuType: "PAGE",
-          displayOrder: preferredOrder,
-          activeFlag: true,
-          createdById: userId,
-          updatedById: userId
-        }
-      });
-
-  await prisma.roleMenu.upsert({
-    where: { roleId_menuId: { roleId: adminRoleId, menuId: menu.id } },
-    update: {},
-    create: { roleId: adminRoleId, menuId: menu.id, createdById: userId }
-  });
-
-  return menu;
-}
-
-
-async function ensureTransactionInquiryMenu(userId: string, adminRoleId: string) {
-  let reconciliation = await prisma.menu.findFirst({ where: { menuCode: "RECONCILIATION" } });
-
-  if (!reconciliation) {
-    reconciliation = await prisma.menu.create({
-      data: {
-        menuCode: "RECONCILIATION",
-        menuName: "Reconciliation",
-        route: null,
-        menuType: "GROUP",
-        displayOrder: 20,
-        activeFlag: true,
-        createdById: userId,
-        updatedById: userId
-      }
+    await prisma.roleMenu.upsert({
+      where: { roleId_menuId: { roleId: adminRoleId, menuId: menu.id } },
+      update: {},
+      create: { roleId: adminRoleId, menuId: menu.id, createdById: userId }
     });
   }
-
-  const existing = await prisma.menu.findFirst({ where: { menuCode: "RECON_TRANSACTION_INQUIRY" } });
-  const editIncome = await prisma.menu.findFirst({
-    where: { menuCode: "RECON_EDIT_INCOME", parentMenuId: reconciliation.id },
-    select: { displayOrder: true }
-  });
-  const sibling = await prisma.menu.findFirst({
-    where: { parentMenuId: reconciliation.id },
-    orderBy: { displayOrder: "desc" },
-    select: { displayOrder: true }
-  });
-  const preferredOrder = editIncome ? editIncome.displayOrder + 10 : (sibling?.displayOrder ?? 0) + 10;
-
-  const menu = existing
-    ? await prisma.menu.update({
-        where: { id: existing.id },
-        data: {
-          parentMenuId: reconciliation.id,
-          menuName: "Transaction Inquiry",
-          route: "/reconciliation/transaction-inquiry",
-          menuType: "PAGE",
-          activeFlag: true,
-          updatedById: userId
-        }
-      })
-    : await prisma.menu.create({
-        data: {
-          parentMenuId: reconciliation.id,
-          menuCode: "RECON_TRANSACTION_INQUIRY",
-          menuName: "Transaction Inquiry",
-          route: "/reconciliation/transaction-inquiry",
-          menuType: "PAGE",
-          displayOrder: preferredOrder,
-          activeFlag: true,
-          createdById: userId,
-          updatedById: userId
-        }
-      });
-
-  await prisma.roleMenu.upsert({
-    where: { roleId_menuId: { roleId: adminRoleId, menuId: menu.id } },
-    update: {},
-    create: { roleId: adminRoleId, menuId: menu.id, createdById: userId }
-  });
-
-  return menu;
-}
-
-async function ensureMonitoringDashboardMenu(userId: string, adminRoleId: string) {
-  let monitoring = await prisma.menu.findFirst({ where: { menuCode: "MONITORING" } });
-
-  if (!monitoring) {
-    monitoring = await prisma.menu.create({
-      data: {
-        menuCode: "MONITORING",
-        menuName: "Monitoring",
-        route: null,
-        menuType: "GROUP",
-        displayOrder: 10,
-        activeFlag: true,
-        createdById: userId,
-        updatedById: userId
-      }
-    });
-  }
-
-  const existing = await prisma.menu.findFirst({ where: { menuCode: "MONITORING_DASHBOARD" } });
-  const menu = existing
-    ? await prisma.menu.update({
-        where: { id: existing.id },
-        data: {
-          parentMenuId: monitoring.id,
-          menuName: "Dashboard",
-          route: "/dashboard",
-          menuType: "PAGE",
-          displayOrder: 10,
-          activeFlag: true,
-          updatedById: userId
-        }
-      })
-    : await prisma.menu.create({
-        data: {
-          parentMenuId: monitoring.id,
-          menuCode: "MONITORING_DASHBOARD",
-          menuName: "Dashboard",
-          route: "/dashboard",
-          menuType: "PAGE",
-          displayOrder: 10,
-          activeFlag: true,
-          createdById: userId,
-          updatedById: userId
-        }
-      });
-
-  await prisma.roleMenu.upsert({
-    where: { roleId_menuId: { roleId: adminRoleId, menuId: menu.id } },
-    update: {},
-    create: { roleId: adminRoleId, menuId: menu.id, createdById: userId }
-  });
-
-  return menu;
 }
 
 async function main() {
@@ -373,10 +219,7 @@ async function main() {
     ensureEventCode("075", "Proyek Bhutan", "Donation allocation for Proyek Bhutan", admin.id)
   ]);
 
-  await ensureMonitoringDashboardMenu(admin.id, adminRole.id);
-  await ensureBankAccountMenu(admin.id, adminRole.id);
-  await ensureEditIncomeMenu(admin.id, adminRole.id);
-  await ensureTransactionInquiryMenu(admin.id, adminRole.id);
+  await ensureNavigation(admin.id, adminRole.id);
 
   console.log("Arya Tarray foundation seed completed.");
   console.log(`Bootstrap admin: ${ADMIN_EMAIL}`);

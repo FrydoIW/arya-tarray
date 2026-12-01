@@ -13,18 +13,16 @@ if (path.resolve(process.cwd()) !== root) {
 }
 
 const rootFiles = new Set([
-  ".gitignore", "README.md", "ARCHITECTURE.md", "DATABASE.md",
-  "SECURITY.md", "DEPLOYMENT.md", "BACKUP_RESTORE.md",
-  "SOURCE_HANDOFF.md", "package.json", "package-lock.json",
-  "backend/.env.example", "backend/API.md", "backend/package.json",
+  ".gitignore", "package.json", "package-lock.json",
+  "backend/.env.example", "backend/package.json",
   "backend/tsconfig.json", "backend/prisma/schema.prisma", "backend/prisma/seed.ts",
-  "backend/prisma/README.md", "backend/prisma/bootstrap-admin.sql", "frontend/.env.example",
+  "backend/prisma/bootstrap-admin.sql", "frontend/.env.example",
   "frontend/next-env.d.ts", "frontend/next.config.ts", "frontend/package.json",
   "frontend/tsconfig.json", "scripts/package-source.mjs"
 ]);
 const approvedDirs = [
   ".github/workflows/", "backend/src/", "backend/scripts/",
-  "frontend/src/", "frontend/public/", "docs/"
+  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "docs/"
 ];
 const forbiddenSegments = new Set([
   ".git", ".agents", ".playwright-mcp", ".idea", ".vscode", "node_modules",
@@ -103,12 +101,13 @@ async function repositoryCandidates() {
 function assertRequired(manifest) {
   const files = new Set(manifest);
   const required = [
-    "README.md", "ARCHITECTURE.md", "DATABASE.md", "SECURITY.md",
-    "DEPLOYMENT.md", "BACKUP_RESTORE.md", "SOURCE_HANDOFF.md", "package.json",
-    "package-lock.json", ".github/workflows/ci.yml", "backend/package.json",
-    "frontend/package.json", "backend/.env.example", "frontend/.env.example",
+    "package.json", "package-lock.json", ".github/workflows/ci.yml",
+    "backend/package.json", "frontend/package.json",
+    "backend/.env.example", "frontend/.env.example",
     "backend/prisma/schema.prisma", "backend/prisma/seed.ts",
-    "backend/prisma/README.md", "backend/prisma/bootstrap-admin.sql",
+    "backend/prisma/bootstrap-admin.sql",
+    "backend/prisma/migrations/migration_lock.toml",
+    "backend/prisma/migrations/20261124000000_remastered_v1_reconstructed_baseline/migration.sql",
     "scripts/package-source.mjs"
   ];
   for (const relative of required) {
