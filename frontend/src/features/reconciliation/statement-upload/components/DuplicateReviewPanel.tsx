@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Info } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { formatMoney } from "@/lib/format";
+import { formatStatementMoney as formatMoney } from "../utils/statement-upload.utils";
 import type { StatementDuplicate } from "../types";
 import styles from "../styles/statement-upload.module.css";
 
@@ -42,11 +42,13 @@ export function DuplicateReviewPanel({ duplicates, canResolve, busy, resolvingId
           <strong>{row.source.referenceNo ?? "(no reference)"}</strong>
           <small>{dateLabel(row.source.transactionDate)} · {row.source.senderName ?? "—"}</small>
           <small>{row.source.description ?? "—"}</small>
+          {row.source.runningBalance != null && <small>Branch {row.source.branchCode} · Balance {formatMoney(row.source.runningBalance)}</small>}
         </td>
         <td>
           <strong>{row.matchedTransaction.referenceNo ?? "(no reference)"}</strong>
           <small>{dateLabel(row.matchedTransaction.transactionDate)} · {row.matchedTransaction.senderName ?? "—"}</small>
           <small>{row.matchedTransaction.description ?? "—"}</small>
+          {row.matchedTransaction.runningBalance != null && <small>Branch {row.matchedTransaction.branchCode} · Balance {formatMoney(row.matchedTransaction.runningBalance)}</small>}
           <small>{row.matchedTransaction.fileName}</small>
         </td>
         <td>{formatMoney(row.source.originalAmount)}<small>matched {formatMoney(row.matchedTransaction.originalAmount)}</small></td>

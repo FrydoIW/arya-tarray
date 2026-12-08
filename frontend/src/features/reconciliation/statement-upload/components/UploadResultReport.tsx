@@ -3,8 +3,9 @@
 import { useMemo } from "react";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import type { UploadAttemptResult, UploadDuplicateDetail } from "../types";
+import { formatStatementMoney } from "../utils/statement-upload.utils";
 import styles from "../styles/statement-upload.module.css";
 
 export function UploadResultReport({ result }: { result: UploadAttemptResult | null }) {
@@ -34,6 +35,7 @@ export function UploadResultReport({ result }: { result: UploadAttemptResult | n
         <div className={styles.descriptionCell}>
           <strong>{row.referenceNo || row.senderName || "—"}</strong>
           <small>{row.description || "—"}</small>
+          {row.runningBalance != null && <small>Branch {row.branchCode} · Balance {formatStatementMoney(row.runningBalance)}</small>}
         </div>
       )
     },
@@ -42,7 +44,7 @@ export function UploadResultReport({ result }: { result: UploadAttemptResult | n
       header: "Amount",
       minWidth: "140px",
       align: "right",
-      render: (row) => <span className={styles.amountCell}>{formatMoney(row.originalAmount)}</span>
+      render: (row) => <span className={styles.amountCell}>{formatStatementMoney(row.originalAmount)}</span>
     },
     {
       key: "matchType",
@@ -64,13 +66,22 @@ export function UploadResultReport({ result }: { result: UploadAttemptResult | n
     <CollapsibleSection
       className={styles.tablePanel}
       title="Upload Result"
-      description="Source workbook totals compared with the transactions actually imported."
+      description="Source statement totals and the amounts imported into the draft."
       summary={`${result.sourceTransactions} source · ${result.importedTransactions} imported · ${result.duplicateTransactions} exact skipped · ${result.possibleDuplicateTransactions} possible review`}
       defaultExpanded={false}
     >
       <div className={styles.uploadResultGrid}>
+        <div><span>File format</span><strong>{result.fileFormat}</strong></div>
+        <div><span>Statement period</span><strong>{formatDate(result.periodFrom)} – {formatDate(result.periodTo)}</strong></div>
+        <div><span>Balance validation</span><strong>{result.balanceValidation === "PASSED" ? "Passed" : "Not available for XLSX"}</strong></div>
+        {result.openingBalance != null && <div><span>Opening balance</span><strong>{formatStatementMoney(result.openingBalance)}</strong></div>}
+        {result.closingBalance != null && <div><span>Closing balance</span><strong>{formatStatementMoney(result.closingBalance)}</strong></div>}
         <div><span>Source transactions</span><strong>{result.sourceTransactions.toLocaleString("id-ID")}</strong></div>
+        <div><span>Source credit</span><strong>{formatStatementMoney(result.sourceTotalCredit)}</strong></div>
+        <div><span>Source debit</span><strong>{formatStatementMoney(result.sourceTotalDebit)}</strong></div>
         <div><span>Imported</span><strong>{result.importedTransactions.toLocaleString("id-ID")}</strong></div>
+        <div><span>Imported credit</span><strong>{formatStatementMoney(result.importedTotalCredit)}</strong></div>
+        <div><span>Imported debit</span><strong>{formatStatementMoney(result.importedTotalDebit)}</strong></div>
         <div><span>Duplicates skipped</span><strong>{result.duplicateTransactions.toLocaleString("id-ID")}</strong></div>
         <div><span>Possible duplicates imported</span><strong>{result.possibleDuplicateTransactions.toLocaleString("id-ID")}</strong></div>
         <div><span>Distinct imported</span><strong>{Math.max(0, result.importedTransactions - result.possibleDuplicateTransactions).toLocaleString("id-ID")}</strong></div>

@@ -7,7 +7,8 @@ import {
   directionFromStoredTransactionType,
   storedTransactionRequiresClassification
 } from "../reconciliation-classification.js";
-import { normalizeAccountNumber, parseBcaStatementWorkbook } from "./statement-upload.parser.js";
+import { normalizeAccountNumber, parseBcaStatementWorkbook, type ParsedStatementWorkbook } from "./statement-upload.parser.js";
+import { parseBcaStatementCsv } from "./statement-upload.csv.js";
 import type { UpdateFinalEventInput, WithdrawStatementInput } from "./statement-upload.schema.js";
 import { storedChildNeedsAttention, type ChildOption } from "../event-child-classification.js";
 import {
@@ -24,11 +25,6 @@ import {
 } from "./statement-upload.repository.js";
 
 const MAX_FILE_SIZE_MB = 50;
-const SUPPORTED_EXTENSION = ".xlsx";
-const SUPPORTED_MIME_TYPES = new Set([
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/octet-stream"
-]);
 const MAX_DECIMAL_20_2_CENTS = 99_999_999_999_999_999_999n;
 
 type WorkspaceRecords = Awaited<ReturnType<typeof loadStatementUploadWorkspaceRecords>>;
@@ -58,6 +54,9 @@ function mapTransaction(transaction: CurrentTransaction) {
     senderName: transaction.senderName,
     description: transaction.description ?? transaction.transactionType ?? "",
     originalAmount: transaction.originalAmount.toString(),
+    sourceWorksheetRow: transaction.sourceWorksheetRow,
+    branchCode: transaction.branchCode,
+    runningBalance: decimalToString(transaction.runningBalance),
     suffixCode: transaction.suffixCode,
     suggestedEventCodeId: transaction.suggestedEventCodeId,
     eventCodeId: transaction.eventCodeId,
@@ -150,7 +149,9 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
         referenceNo: row.referenceNo,
         senderName: row.senderName,
         description: row.sourceDescription,
-        originalAmount: row.originalAmount.toString()
+        originalAmount: row.originalAmount.toString(),
+        branchCode: row.branchCode,
+        runningBalance: decimalToString(row.runningBalance)
       },
       importedTransaction: imported ? {
         id: imported.id,
@@ -174,6 +175,8 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
         senderName: matched.senderName,
         description: matched.description,
         originalAmount: matched.originalAmount.toString(),
+        branchCode: matched.branchCode,
+        runningBalance: decimalToString(matched.runningBalance),
         status: matched.status,
         statementId: matched.statementUploadId,
         fileName: matched.statementUpload.fileName
@@ -281,14 +284,10 @@ export async function getStatementUploadWorkspace(statementId?: string) {
 }
 
 function assertUploadFile(file: Express.Multer.File | undefined) {
-  if (!file) throw new HttpError(400, "Statement XLSX file is required.");
+  if (!file) throw new HttpError(400, "A BCA statement file is required.");
   const lowerName = file.originalname.toLowerCase();
-  if (!lowerName.endsWith(SUPPORTED_EXTENSION)) {
-    throw new HttpError(400, "Unsupported file format. Statement Upload V1 supports .xlsx files only.");
-  }
-  if (file.mimetype && !SUPPORTED_MIME_TYPES.has(file.mimetype)) {
-    throw new HttpError(400, "Unsupported file type. Please upload a valid XLSX workbook.");
-  }
+  const format = lowerName.endsWith(".csv") ? "CSV" : lowerName.endsWith(".xlsx") ? "XLSX" : null;
+  if (!format) throw new HttpError(400, "Unsupported file format. Upload a BCA .csv or .xlsx file.");
   if (file.originalname.length > 255) {
     throw new HttpError(400, "Statement file name is too long. Maximum length is 255 characters.");
   }
@@ -296,9 +295,10 @@ function assertUploadFile(file: Express.Multer.File | undefined) {
   if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
     throw new HttpError(400, `Statement file exceeds the ${MAX_FILE_SIZE_MB}MB limit.`);
   }
+  return format;
 }
 
-function assertParserOutput(parsed: Awaited<ReturnType<typeof parseBcaStatementWorkbook>>) {
+function assertParserOutput(parsed: ParsedStatementWorkbook) {
   for (const transaction of parsed.transactions) {
     if (transaction.transactionType.length > 20) {
       throw new HttpError(400, `Unsupported transaction type at ${transaction.sourceSheetName} row ${transaction.sourceRowNo}: maximum length is 20 characters.`);
@@ -321,17 +321,17 @@ export async function uploadStatement(input: {
   bankAccountId: string;
   userId: string;
 }) {
-  assertUploadFile(input.file);
+  const format = assertUploadFile(input.file);
   const file = input.file!;
 
   const bankAccount = await findActiveBankAccount(input.bankAccountId);
   if (!bankAccount) throw new HttpError(400, "Selected bank account is inactive or no longer available.");
 
-  let parsed;
+  let parsed: ParsedStatementWorkbook;
   try {
-    parsed = await parseBcaStatementWorkbook(file.buffer);
+    parsed = format === "CSV" ? parseBcaStatementCsv(file.buffer) : await parseBcaStatementWorkbook(file.buffer);
   } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : "Unable to parse the BCA statement workbook.");
+    throw new HttpError(400, error instanceof Error ? error.message : "Unable to parse the BCA statement file.");
   }
 
   assertParserOutput(parsed);
@@ -339,8 +339,11 @@ export async function uploadStatement(input: {
   if (normalizeAccountNumber(parsed.accountNo) !== normalizeAccountNumber(bankAccount.accountNo)) {
     throw new HttpError(
       400,
-      `Workbook account ${parsed.accountNo} does not match selected bank account ${bankAccount.accountNo}.`
+      `${parsed.csvEvidence ? `CSV row ${parsed.csvEvidence.accountRow}: ` : ""}Statement account number does not match the selected bank account.`
     );
+  }
+  if (parsed.csvEvidence && parsed.csvEvidence.currencyCode !== bankAccount.currencyCode) {
+    throw new HttpError(400, `CSV row ${parsed.csvEvidence.currencyRow}: Statement currency does not match the selected bank account.`);
   }
 
   const activeEventCodes = await listActiveEventCodesForClassification();
@@ -371,6 +374,8 @@ export async function uploadStatement(input: {
       senderName: transaction.senderName,
       description: transaction.description,
       originalAmount: centsToDecimalString(transaction.amountCents),
+      branchCode: transaction.branchCode ?? null,
+      runningBalance: transaction.runningBalanceCents === undefined ? null : centsToDecimalString(transaction.runningBalanceCents),
       suffixCode: classification.suffixCode,
       suggestedEventCodeId: classification.suggestedEventCodeId,
       eventCodeId: classification.eventCodeId,
@@ -384,10 +389,17 @@ export async function uploadStatement(input: {
 
   const totalCredit = centsToDecimalString(totalCreditCents);
   const totalDebit = centsToDecimalString(totalDebitCents);
+  const openingBalance = parsed.csvEvidence ? centsToDecimalString(parsed.csvEvidence.openingBalanceCents) : null;
+  const closingBalance = parsed.csvEvidence ? centsToDecimalString(parsed.csvEvidence.closingBalanceCents) : null;
 
   const result = await persistParsedStatement({
     bankAccountId: bankAccount.id,
+    sourceAccountNo: parsed.accountNo,
     fileName: file.originalname,
+    sourceFileFormat: format,
+    sourceCurrencyCode: parsed.csvEvidence?.currencyCode ?? null,
+    sourceOpeningBalance: openingBalance,
+    sourceClosingBalance: closingBalance,
     periodFrom: parsed.periodFrom,
     periodTo: parsed.periodTo,
     totalTransaction: transactions.length,
@@ -405,12 +417,20 @@ export async function uploadStatement(input: {
     ...workspace,
     uploadResult: {
       attemptId: result.attemptId,
+      fileFormat: format,
+      periodFrom: parsed.periodFrom.toISOString().slice(0, 10),
+      periodTo: parsed.periodTo.toISOString().slice(0, 10),
+      openingBalance,
+      closingBalance,
+      balanceValidation: parsed.csvEvidence ? "PASSED" : "NOT_AVAILABLE",
       sourceTransactions: result.sourceTransactionCount,
       importedTransactions: result.importedTransactionCount,
       duplicateTransactions: result.duplicateTransactionCount,
       possibleDuplicateTransactions: result.possibleDuplicateTransactionCount,
       sourceTotalCredit: result.sourceTotalCredit,
       sourceTotalDebit: result.sourceTotalDebit,
+      importedTotalCredit: result.importedTotalCredit,
+      importedTotalDebit: result.importedTotalDebit,
       duplicates: result.duplicates
     }
   };

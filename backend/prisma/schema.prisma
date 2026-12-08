@@ -980,6 +980,12 @@ model BankStatementUploadAttempt {
   sourceTotalTransaction    Int      @map("source_total_transaction")
   sourceTotalCredit         Decimal  @map("source_total_credit") @db.Decimal(20, 2)
   sourceTotalDebit          Decimal  @map("source_total_debit") @db.Decimal(20, 2)
+  sourceFileFormat          String?  @map("source_file_format") @db.VarChar(4)
+  sourcePeriodFrom          DateTime? @map("source_period_from") @db.Date
+  sourcePeriodTo            DateTime? @map("source_period_to") @db.Date
+  sourceCurrencyCode        String?  @map("source_currency_code") @db.Char(3)
+  sourceOpeningBalance      Decimal? @map("source_opening_balance") @db.Decimal(20, 2)
+  sourceClosingBalance      Decimal? @map("source_closing_balance") @db.Decimal(20, 2)
   importedTransactionCount  Int      @map("imported_transaction_count")
   duplicateTransactionCount Int      @map("duplicate_transaction_count")
   uploadedAt                DateTime @default(now()) @map("uploaded_at") @db.DateTime(3)
@@ -1009,6 +1015,8 @@ model BankStatementUploadDuplicate {
   referenceNo               String?   @map("reference_no") @db.VarChar(150)
   senderName                String?   @map("sender_name") @db.VarChar(255)
   sourceDescription         String?   @map("source_description") @db.Text
+  branchCode                String?   @map("source_branch_code") @db.VarChar(4)
+  runningBalance            Decimal?  @map("source_running_balance") @db.Decimal(20, 2)
   originalAmount            Decimal   @map("original_amount") @db.Decimal(20, 2)
   signatureHash             String    @map("signature_hash") @db.Char(64)
   matchType                 String    @default("EXACT") @map("match_type") @db.VarChar(20)
@@ -1063,6 +1071,9 @@ model BankTransaction {
   reconciliationExcludedById    String?         @map("reconciliation_excluded_by") @db.Char(36)
   reconciliationExclusionReason String?         @map("reconciliation_exclusion_reason") @db.VarChar(1000)
   evidenceFingerprint           String?         @map("evidence_fingerprint") @db.Char(64)
+  sourceWorksheetRow            Int?            @map("source_worksheet_row")
+  branchCode                    String?         @map("source_branch_code") @db.VarChar(4)
+  runningBalance                Decimal?        @map("source_running_balance") @db.Decimal(20, 2)
   createdAt                     DateTime        @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt                     DateTime        @updatedAt @map("updated_at") @db.DateTime(0)
 

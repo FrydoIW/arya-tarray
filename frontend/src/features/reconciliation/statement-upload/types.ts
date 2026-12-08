@@ -84,6 +84,9 @@ export type DraftTransaction = {
   senderName?: string | null;
   description: string;
   originalAmount: string;
+  sourceWorksheetRow?: number | null;
+  branchCode?: string | null;
+  runningBalance?: string | null;
   suffixCode?: string | null;
   suggestedEventCodeId?: string | null;
   eventCodeId?: string | null;
@@ -126,6 +129,8 @@ export type DuplicateTransactionView = {
   senderName: string | null;
   description: string | null;
   originalAmount: string;
+  branchCode?: string | null;
+  runningBalance?: string | null;
   status: string;
   statementId: string;
   fileName: string;
@@ -149,6 +154,8 @@ export type StatementDuplicate = {
     senderName: string | null;
     description: string | null;
     originalAmount: string;
+    branchCode?: string | null;
+    runningBalance?: string | null;
   };
   importedTransaction: DuplicateTransactionView | null;
   matchedTransaction: DuplicateTransactionView;
@@ -167,6 +174,8 @@ export type UploadDuplicateDetail = {
   senderName: string | null;
   description: string | null;
   originalAmount: string;
+  branchCode?: string | null;
+  runningBalance?: string | null;
   signatureHash: string;
   matchType: "EXACT" | "POSSIBLE";
   resolutionStatus: "CONFIRMED" | "PENDING_REVIEW";
@@ -174,12 +183,20 @@ export type UploadDuplicateDetail = {
 
 export type UploadAttemptResult = {
   attemptId: string;
+  fileFormat: "CSV" | "XLSX";
+  periodFrom: string;
+  periodTo: string;
+  openingBalance: string | null;
+  closingBalance: string | null;
+  balanceValidation: "PASSED" | "NOT_AVAILABLE";
   sourceTransactions: number;
   importedTransactions: number;
   duplicateTransactions: number;
   possibleDuplicateTransactions: number;
   sourceTotalCredit: string;
   sourceTotalDebit: string;
+  importedTotalCredit: string;
+  importedTotalDebit: string;
   duplicates: UploadDuplicateDetail[];
 };
 

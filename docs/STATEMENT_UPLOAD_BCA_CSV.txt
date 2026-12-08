@@ -1,0 +1,72 @@
+Statement Upload — BCA CSV and XLSX
+
+In Reconciliation → Statement Upload, select the matching IDR bank account and
+upload the original BCA CSV (recommended) or a supported BCA XLSX workbook.
+Both formats are subject to the 50 MiB upload limit and content inspection.
+
+The CSV must contain the BCA signature, account number/name, period and currency,
+the Tanggal Transaksi/Keterangan/Cabang/Jumlah/Saldo header, and the four balance
+and movement footer records. Keep the bank's row order and the debit/credit counts
+next to their respective footer totals. The supported text encodings are UTF-8
+and BOM-marked UTF-16. Quoted commas, embedded line breaks, LF/CRLF, blank lines
+and empty trailing fields are supported. Recent/pending rows without a calendar
+date are rejected. Do not re-save or re-sort the statement in a spreadsheet app.
+
+CSV financial validation uses signed bigint cents. Each DD/MM date must resolve
+to exactly one day inside the dated statement period, including across New Year.
+Each running balance must reconcile from the opening balance in source order.
+The signed totals and counts must match the footer, and the final running balance
+must equal the reported closing balance. The account number and currency must
+match the selected account. An invalid source is rejected before a draft or
+upload attempt is written. XLSX continues to use its existing checks and has no
+CSV balance verdict in Upload Result.
+
+The result shows the full source totals and the imported totals separately.
+Exact matches are skipped one stored occurrence at a time for the selected bank
+account. CSV exact matches include date, signed amount, branch, running balance
+and normalized bank description; a repeated memo at a different running balance
+is preserved. Same-date/same-amount cross-format candidates require POSSIBLE
+review, as XLSX can split the description differently and has no running balance.
+Operators can confirm a duplicate or keep it distinct. Withdrawn drafts are not
+active duplicate evidence. Renaming a file does not affect matching.
+
+The original memo and CSV line are available for audit. The parser only extracts
+the sender from explicitly structured incoming BI-FAST rows. FTSCY references
+are captured for review but are not unique. Transfer memos that mix notes and
+names, settlements, fees and other descriptions without an explicit sender slot
+remain unresolved. Existing event classification, identity discovery, approval
+and downstream posting apply to both formats.
+
+Migration 20261207000000_bca_statement_csv_evidence adds nullable source format,
+period, currency and balances to upload attempts, plus branch and running balance
+to bank transactions and duplicate evidence. Imported CSV rows also store the
+physical source line. Historical records are not backfilled. Source fields are
+assigned during import and are not updated by classification or corrections.
+
+Deployment prerequisites: regenerate Prisma Client and build both workspaces.
+Replay the baseline and additive migration on a disposable MySQL database and
+confirm npm run db:diff reports an empty migration there. On approved PROD
+release, take the normal database backup, verify the connection target, apply
+npm run db:deploy, then roll out the rebuilt backend and frontend. Do not run
+the new backend on an unmigrated database.
+
+Tests: npm run test:statement -w backend uses generated synthetic fixtures.
+Set ARYA_STATEMENT_SAMPLES for that process to the directory holding the three
+private reference files to also run their exact acceptance checks. Keep these
+files outside source control. The integration suite is opt-in using
+ARYA_STATEMENT_TEST_URL and npm run test:statement:integration -w backend.
+Use npm run test:statement:posting -w backend on another fresh isolated
+schema to verify all four event types, approval, correction and downstream
+ledger, coverage, wallet, inventory and monitoring consistency.
+It requires a fresh migrated arya_statement_csv_test database (an optional
+underscore suffix is allowed) on an isolated 127.0.0.1 MySQL port other than
+3306, with a data directory named arya-csv-mysql-<suffix>. It writes synthetic
+records there. Use a fresh isolated schema for each run.
+
+Manual DEV check: upload the original October CSV and compare all 427 source
+transactions and the footer balances. Re-upload under a different filename and
+check that the same source rows are skipped. Use a controlled overlapping export
+and a BCA XLSX export to check duplicate review. Correct a draft classification,
+then Execute, approve as a configured approver, and open Transaction Inquiry.
+With separate test members and configured events, verify the relevant TIME_BASED,
+CAMPAIGN and ITEM_SALE outputs and the Edit Income correction/re-approval flow.

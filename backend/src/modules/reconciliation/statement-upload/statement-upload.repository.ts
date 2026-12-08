@@ -8,6 +8,7 @@ import { memberTransaction } from "../../member/member-identity/member-transacti
 import { buildApprovalApproverSnapshot, LEGACY_APPROVAL_SNAPSHOT_MESSAGE } from "../../approval/sign-approval/approval-snapshot.domain.js";
 import { canonicalDatabaseFingerprint, canonicalDuplicateSignature, matchDuplicateTransactions, signedAmountCents } from "./statement-upload.duplicate.js";
 import { centsToDecimalString } from "./statement-upload.classifier.js";
+import { normalizeAccountNumber } from "./statement-upload.parser.js";
 import { assertCampaignClassification, selectSingleEligibleCampaign } from "../campaign-classification.js";
 import { resolveTimeBasedUnits, selectTimeBasedClassificationRule } from "../time-based-classification.js";
 import {
@@ -160,15 +161,16 @@ export async function loadStatementUploadWorkspaceRecords(statementId?: string) 
             id: true, matchType: true, resolutionStatus: true, resolutionReason: true, resolvedAt: true,
             sourceTransactionNo: true, sourceWorksheetRow: true, sourceSheetName: true, transactionDate: true,
             transactionType: true, referenceNo: true, senderName: true, sourceDescription: true, originalAmount: true,
+            branchCode: true, runningBalance: true,
             signatureHash: true, matchedStatementUploadId: true, matchedBankTransactionId: true, importedBankTransactionId: true,
             matchedBankTransaction: { select: {
               id: true, rowNo: true, transactionDate: true, transactionType: true, referenceNo: true, senderName: true,
-              description: true, originalAmount: true, status: true, statementUploadId: true,
+              description: true, originalAmount: true, branchCode: true, runningBalance: true, status: true, statementUploadId: true,
               statementUpload: { select: { fileName: true } }
             } },
             importedBankTransaction: { select: {
               id: true, rowNo: true, transactionDate: true, transactionType: true, referenceNo: true, senderName: true,
-              description: true, originalAmount: true, status: true, statementUploadId: true,
+              description: true, originalAmount: true, branchCode: true, runningBalance: true, status: true, statementUploadId: true,
               statementUpload: { select: { fileName: true } }
             } },
             resolvedBy: { select: { id: true, fullName: true } },
@@ -220,7 +222,12 @@ export function listActiveEventCodesForClassification() {
 
 export type PersistParsedStatementInput = {
   bankAccountId: string;
+  sourceAccountNo: string;
   fileName: string;
+  sourceFileFormat: "CSV" | "XLSX";
+  sourceCurrencyCode: string | null;
+  sourceOpeningBalance: string | null;
+  sourceClosingBalance: string | null;
   periodFrom: Date;
   periodTo: Date;
   totalTransaction: number;
@@ -237,6 +244,8 @@ export type PersistParsedStatementInput = {
     senderName: string | null;
     description: string | null;
     originalAmount: string;
+    branchCode: string | null;
+    runningBalance: string | null;
     suffixCode: string | null;
     suggestedEventCodeId: string | null;
     eventCodeId: string | null;
@@ -253,6 +262,8 @@ export type PersistParsedStatementResult = {
   possibleDuplicateTransactionCount: number;
   sourceTotalCredit: string;
   sourceTotalDebit: string;
+  importedTotalCredit: string;
+  importedTotalDebit: string;
   duplicates: Array<{
     matchedStatementUploadId: string;
     matchedStatementFileName: string | null;
@@ -266,6 +277,8 @@ export type PersistParsedStatementResult = {
     senderName: string | null;
     description: string | null;
     originalAmount: string;
+    branchCode: string | null;
+    runningBalance: string | null;
     signatureHash: string;
     matchType: "EXACT" | "POSSIBLE";
     resolutionStatus: "CONFIRMED" | "PENDING_REVIEW";
@@ -276,16 +289,19 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const lockedAccount = await tx.$queryRaw<Array<{ bank_account_id: string }>>`
-          SELECT bank_account_id FROM arya_bank_account WHERE bank_account_id = ${input.bankAccountId} FOR UPDATE
+        const [lockedAccount] = await tx.$queryRaw<Array<{ account_no: string; currency_code: string }>>`
+          SELECT account_no, currency_code FROM arya_bank_account WHERE bank_account_id = ${input.bankAccountId} AND active_flag = TRUE FOR UPDATE
         `;
-        if (lockedAccount.length === 0) {
+        if (!lockedAccount) {
           throw new HttpError(400, "Selected bank account is inactive or no longer available.");
         }
+        if (normalizeAccountNumber(lockedAccount.account_no) !== normalizeAccountNumber(input.sourceAccountNo)
+          || (input.sourceCurrencyCode && lockedAccount.currency_code !== input.sourceCurrencyCode)) {
+          throw new HttpError(400, "Statement account number or currency does not match the selected bank account.");
+        }
 
-        const transactionTimes = input.transactions.map((transaction) => transaction.transactionDate.getTime());
-        const minDate = new Date(Math.min(...transactionTimes));
-        const maxDate = new Date(Math.max(...transactionTimes));
+        const minDate = input.periodFrom;
+        const maxDate = input.periodTo;
 
         const existingStatements = await tx.bankStatementUpload.findMany({
           where: { bankAccountId: input.bankAccountId, status: { not: "WITHDRAWN" } },
@@ -308,7 +324,9 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
             referenceNo: true,
             senderName: true,
             description: true,
-            originalAmount: true
+            originalAmount: true,
+            branchCode: true,
+            runningBalance: true
           },
           orderBy: { id: "asc" }
         }) : [];
@@ -322,6 +340,12 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
             sourceTotalTransaction: input.totalTransaction,
             sourceTotalCredit: new Prisma.Decimal(input.totalCredit),
             sourceTotalDebit: new Prisma.Decimal(input.totalDebit),
+            sourceFileFormat: input.sourceFileFormat,
+            sourcePeriodFrom: input.periodFrom,
+            sourcePeriodTo: input.periodTo,
+            sourceCurrencyCode: input.sourceCurrencyCode,
+            sourceOpeningBalance: input.sourceOpeningBalance,
+            sourceClosingBalance: input.sourceClosingBalance,
             importedTransactionCount: newRows.length,
             duplicateTransactionCount: exactDuplicates.length,
             uploadedById: input.uploadedById
@@ -331,9 +355,9 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
 
         let statement: { id: string } | null = null;
         const importedBySourceNo = new Map<number, string>();
+        let importedCreditCents = 0n;
+        let importedDebitCents = 0n;
         if (newRows.length > 0) {
-          let importedCreditCents = 0n;
-          let importedDebitCents = 0n;
           for (const transaction of newRows) {
             const cents = signedAmountCents(transaction.originalAmount);
             if (cents >= 0n) importedCreditCents += cents;
@@ -388,6 +412,9 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
               senderName: transaction.senderName,
               description: transaction.description,
               originalAmount: new Prisma.Decimal(transaction.originalAmount),
+              sourceWorksheetRow: input.sourceFileFormat === "CSV" ? transaction.sourceWorksheetRow : null,
+              branchCode: transaction.branchCode,
+              runningBalance: transaction.runningBalance,
               evidenceFingerprint: canonicalDatabaseFingerprint(input.bankAccountId, transaction),
               suffixCode: transaction.suffixCode,
               suggestedEventCodeId: transaction.suggestedEventCodeId,
@@ -448,6 +475,8 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
               referenceNo: incoming.referenceNo,
               senderName: incoming.senderName,
               sourceDescription: incoming.description,
+              branchCode: incoming.branchCode,
+              runningBalance: incoming.runningBalance,
               originalAmount: new Prisma.Decimal(incoming.originalAmount),
               signatureHash: canonicalDuplicateSignature(incoming),
               matchType,
@@ -465,6 +494,8 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
           possibleDuplicateTransactionCount: possibleDuplicates.length,
           sourceTotalCredit: input.totalCredit,
           sourceTotalDebit: input.totalDebit,
+          importedTotalCredit: centsToDecimalString(importedCreditCents),
+          importedTotalDebit: centsToDecimalString(importedDebitCents),
           duplicates: duplicateEvidence.map(({ incoming, matched, matchType, resolutionStatus }) => {
             const target = resolveMatched(matched);
             return {
@@ -480,6 +511,8 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
             senderName: incoming.senderName,
             description: incoming.description,
             originalAmount: incoming.originalAmount,
+            branchCode: incoming.branchCode,
+            runningBalance: incoming.runningBalance,
             signatureHash: canonicalDuplicateSignature(incoming),
             matchType,
             resolutionStatus

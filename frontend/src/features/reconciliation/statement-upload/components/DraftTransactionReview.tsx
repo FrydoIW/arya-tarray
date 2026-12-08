@@ -19,6 +19,7 @@ import type {
 } from "../types";
 import {
   childrenOfParent,
+  formatStatementMoney,
   getDraftRowStatus,
   getDraftRowStatusLabel,
   getEventCode,
@@ -261,6 +262,7 @@ export function DraftTransactionReview({
         <div className={styles.descriptionCell} title={row.description}>
           <strong>{row.description}</strong>
           <small>{[row.transactionType, row.referenceNo, row.senderName].filter(Boolean).join(" · ") || "-"}</small>
+          {row.runningBalance != null && <small>CSV row {row.sourceWorksheetRow} · Branch {row.branchCode} · Balance {formatStatementMoney(row.runningBalance)}</small>}
         </div>
       )
     },
@@ -271,7 +273,7 @@ export function DraftTransactionReview({
       align: "right",
       render: (row) => (
         <span className={`${styles.amountCell} ${row.direction === "DB" ? styles.debitAmount : ""}`}>
-          {formatMoney(row.originalAmount)}
+          {row.runningBalance != null ? formatStatementMoney(row.originalAmount) : formatMoney(row.originalAmount)}
         </span>
       )
     },

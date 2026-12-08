@@ -64,7 +64,7 @@ export function DraftStatements({ rows, selectedStatementId, loading, busy, onOp
         rowKey={(row) => row.id}
         loading={loading}
         minWidth="1450px"
-        emptyState={{ title: "No RAW statement drafts", description: "Upload a statement workbook to create the first independent draft." }}
+        emptyState={{ title: "No RAW statement drafts", description: "Upload a BCA statement to create the first draft." }}
       />
     </CollapsibleSection>
   );

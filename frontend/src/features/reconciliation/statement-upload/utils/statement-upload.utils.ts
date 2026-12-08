@@ -1,4 +1,5 @@
 import { BUSINESS_TIME_ZONE, businessMonthValue } from "../../../../lib/business-time";
+import { formatMoneyInput } from "../../../../lib/format";
 import { paymentOnlyTimePreview } from "../../../../lib/time-based-preview";
 import type {
   DraftRowStatus,
@@ -7,6 +8,11 @@ import type {
   EventCodeOption,
   StatementLifecycleStatus
 } from "../types";
+
+export function formatStatementMoney(value: string) {
+  const [whole, fraction = ""] = value.split(".");
+  return `Rp ${formatMoneyInput(`${whole}.${fraction.padEnd(2, "0")}`)}`;
+}
 
 export function getStatementStatusLabel(status: StatementLifecycleStatus) {
   switch (status) {

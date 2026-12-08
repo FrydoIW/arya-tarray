@@ -12,6 +12,8 @@ export type ParsedStatementTransaction = {
   senderName: string | null;
   description: string | null;
   amountCents: bigint;
+  branchCode?: string;
+  runningBalanceCents?: bigint;
 };
 
 export type ParsedStatementSheet = {
@@ -40,6 +42,13 @@ export type ParsedStatementWorkbook = {
   periodTo: Date;
   validSheets: string[];
   transactions: ParsedStatementTransaction[];
+  csvEvidence?: {
+    currencyCode: "IDR";
+    accountRow: number;
+    currencyRow: number;
+    openingBalanceCents: bigint;
+    closingBalanceCents: bigint;
+  };
 };
 
 const BCA_SIGNATURE = "informasi rekening - mutasi rekening";
@@ -73,7 +82,7 @@ function utcDate(year: number, month: number, day: number) {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
-function validDate(year: number, month: number, day: number) {
+export function validDate(year: number, month: number, day: number) {
   const value = utcDate(year, month, day);
   return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day
     ? value
@@ -87,7 +96,7 @@ function excelSerialToDate(value: number) {
   return utcDate(valueDate.getUTCFullYear(), valueDate.getUTCMonth() + 1, valueDate.getUTCDate());
 }
 
-function parseFullDate(raw: string | null) {
+export function parseFullDate(raw: string | null) {
   if (!raw) return null;
   const match = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return null;

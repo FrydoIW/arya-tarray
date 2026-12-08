@@ -292,6 +292,12 @@ export function useStatementUploadWorkspace() {
 
   async function upload(file: File, bankAccountId: string) {
     if (!canUpload || !bankAccountId || uploadRequestRef.current) return;
+    if (!/\.(csv|xlsx)$/i.test(file.name) || file.size === 0 || file.size > 50 * 1024 * 1024) {
+      setUploadResult(null);
+      setMessage("");
+      setError("Choose a non-empty BCA .csv or .xlsx file up to 50 MB.");
+      return;
+    }
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
     const signal = AbortSignal.any([controller.signal, timeout]);

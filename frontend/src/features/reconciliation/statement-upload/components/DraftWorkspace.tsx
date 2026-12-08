@@ -106,7 +106,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
           <input
             ref={inputRef}
             type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            accept=".csv,.xlsx"
             hidden
             disabled={uploadDisabled}
             onChange={(event) => {
@@ -140,7 +140,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
               {uploading ? "Uploading & parsing..." : "Upload Statement"}
             </Button>
           </div>
-          <span className={styles.uploadHelp}>Supported format: .xlsx · Max file size: 50MB</span>
+          <span className={styles.uploadHelp}>BCA CSV recommended · XLSX also supported · Max file size: 50 MB</span>
         </div>
       </div>
       </div>
