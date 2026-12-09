@@ -5,12 +5,12 @@ import styles from "../styles/statement-upload.module.css";
 type Props = {
   resolved: number;
   needsReview: number;
-  relevantIncoming: number;
+  relevantTransactions: number;
   canExecute: boolean;
   lifecycleEditable: boolean;
 };
 
-export function DraftReviewSummary({ resolved, needsReview, relevantIncoming, canExecute, lifecycleEditable }: Props) {
+export function DraftReviewSummary({ resolved, needsReview, relevantTransactions, canExecute, lifecycleEditable }: Props) {
   const message = !lifecycleEditable
     ? "This statement is no longer a Draft. Classification is read-only while it is pending approval or complete."
     : canExecute
@@ -31,7 +31,7 @@ export function DraftReviewSummary({ resolved, needsReview, relevantIncoming, ca
         <span className={styles.noticeIcon}><Info size={17} /></span>
         <div>
           <strong>{message}</strong>
-          <small>{relevantIncoming.toLocaleString("en-US")} incoming transactions require Event Code classification; debit/outgoing rows do not.</small>
+          <small>{relevantTransactions.toLocaleString("en-US")} transactions require Final Event classification, including expenses. Expense classification does not require a donor, Child, Campaign, or item quantity.</small>
         </div>
       </Card>
     </div>

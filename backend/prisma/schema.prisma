@@ -199,6 +199,7 @@ model User {
   updatedRoles                        Role[]                             @relation("RoleUpdatedBy")
   createdEventCodes                   EventCode[]                        @relation("EventCodeCreatedBy")
   updatedEventCodes                   EventCode[]                        @relation("EventCodeUpdatedBy")
+  eventOpeningBalanceChanges          EventOpeningBalanceHistory[]      @relation("EventOpeningBalanceChangedBy")
   createdBankAccounts                 BankAccount[]                      @relation("BankAccountCreatedBy")
   updatedBankAccounts                 BankAccount[]                      @relation("BankAccountUpdatedBy")
   uploadedStatements                  BankStatementUpload[]              @relation("StatementUploadedBy")
@@ -296,6 +297,10 @@ model EventCode {
   category    String?  @db.VarChar(50)
   eventType   String   @default("STANDARD") @map("event_type") @db.VarChar(20)
   description String?  @db.VarChar(500)
+  openingBalance Decimal? @map("opening_balance") @db.Decimal(19, 2)
+  openingBalanceDate DateTime? @map("opening_balance_date") @db.Date
+  openingBalanceRemark String? @map("opening_balance_remark") @db.VarChar(1000)
+  openingBalanceLockedAt DateTime? @map("opening_balance_locked_at") @db.DateTime(3)
   activeFlag  Boolean  @default(true) @map("active_flag")
   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
   createdById String?  @map("created_by") @db.Char(36)
@@ -313,9 +318,30 @@ model EventCode {
   timeRule                EventTimeRule?
   memberSubscriptions     MemberEventSubscription[]
   itemSalePurchases       ItemSalePurchase[]
+  openingBalanceHistory   EventOpeningBalanceHistory[]
 
   @@index([eventType], map: "idx_event_code_type")
   @@map("arya_event_code")
+}
+
+model EventOpeningBalanceHistory {
+  id String @id @default(uuid()) @map("event_opening_balance_history_id") @db.Char(36)
+  eventCodeId String @map("event_code_id") @db.Char(36)
+  beforeBalance Decimal? @map("before_balance") @db.Decimal(19, 2)
+  afterBalance Decimal? @map("after_balance") @db.Decimal(19, 2)
+  beforeDate DateTime? @map("before_date") @db.Date
+  afterDate DateTime? @map("after_date") @db.Date
+  beforeRemark String? @map("before_remark") @db.VarChar(1000)
+  afterRemark String? @map("after_remark") @db.VarChar(1000)
+  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
+  changedById String @map("changed_by") @db.Char(36)
+
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_opening_history_event")
+  changedBy User @relation("EventOpeningBalanceChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_opening_history_user")
+
+  @@index([eventCodeId, changedAt], map: "idx_event_opening_history_event_time")
+  @@index([changedById], map: "idx_event_opening_history_user")
+  @@map("arya_event_opening_balance_history")
 }
 
 model EventCampaign {
@@ -1102,6 +1128,7 @@ model BankTransaction {
   @@index([reconciliationExcludedAt], map: "idx_bank_transaction_reconciliation_excluded")
   @@index([reconciliationExcludedById], map: "idx_bank_transaction_excluded_by")
   @@index([evidenceFingerprint], map: "idx_bank_transaction_evidence_fingerprint")
+  @@index([eventCodeId, status, transactionDate], map: "idx_bank_transaction_event_status_date")
   @@map("arya_bank_transaction")
 }
 

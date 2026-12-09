@@ -2,7 +2,7 @@ import { currentBusinessDayValue, currentBusinessMonthValue } from "../../../lib
 import { HttpError } from "../../../lib/http.js";
 import { centsToDecimal } from "../../../lib/money.js";
 import { formatPeriodLabel, resolvePeriod } from "../../../lib/period.js";
-import { storedTransactionRequiresClassification } from "../../reconciliation/reconciliation-classification.js";
+import { storedTransactionNeedsFinalEvent, storedTransactionRequiresClassification } from "../../reconciliation/reconciliation-classification.js";
 import { storedChildNeedsAttention } from "../../reconciliation/event-child-classification.js";
 import {
   loadDashboardMemberRecords,
@@ -90,7 +90,7 @@ function summarizeTransactionStatus(records: Awaited<ReturnType<typeof loadDashb
     childrenByParent.set(child.eventCodeId, group);
   }
   const needsReview = records.rawTransactions.filter((transaction) =>
-    storedTransactionRequiresClassification(transaction) && (!transaction.eventCodeId || (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
+    storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
   ).length + records.rawTransactions.filter((transaction) => {
     if (!storedTransactionRequiresClassification(transaction) || !transaction.eventCodeId) return false;
     if (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId) return false;

@@ -49,3 +49,19 @@ export function storedTransactionRequiresClassification(input: {
     amountCents
   });
 }
+
+/** Expense classification is financial attribution only; it never enrolls a member or sells an item. */
+export function storedTransactionIsExpense(input: {
+  transactionType: string | null;
+  originalAmount: { toString(): string };
+}) {
+  const amountCents = decimalStringToCents(input.originalAmount.toString());
+  return amountCents < 0n && directionFromStoredTransactionType(input.transactionType) !== "CR";
+}
+
+export function storedTransactionNeedsFinalEvent(input: {
+  transactionType: string | null;
+  originalAmount: { toString(): string };
+}) {
+  return storedTransactionRequiresClassification(input) || storedTransactionIsExpense(input);
+}

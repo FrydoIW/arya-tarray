@@ -1,5 +1,7 @@
 import { prisma } from "../../../lib/prisma.js";
 import { HttpError } from "../../../lib/http.js";
+import { Prisma } from "@prisma/client";
+import { finalizedEventMovementExists, lockEventCodeRows } from "./event-opening-balance.js";
 
 const updatedByInclude = {
   updatedBy: {
@@ -7,7 +9,9 @@ const updatedByInclude = {
       id: true,
       fullName: true
     }
-  }
+  },
+  openingBalanceHistory: { orderBy: { changedAt: "desc" }, take: 1,
+    include: { changedBy: { select: { id: true, fullName: true } } } }
 } as const;
 
 export function listEventCodes(search?: string) {
@@ -27,6 +31,17 @@ export function listEventCodes(search?: string) {
   });
 }
 
+export async function listEventOpeningBalanceHistory(eventCodeId: string, page: number) {
+  const event = await prisma.eventCode.findUnique({ where: { id: eventCodeId }, select: { id: true } });
+  if (!event) throw new HttpError(404, "Event Code not found");
+  const [items, total] = await Promise.all([
+    prisma.eventOpeningBalanceHistory.findMany({ where: { eventCodeId }, orderBy: [{ changedAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * 50, take: 50, include: { changedBy: { select: { id: true, fullName: true } } } }),
+    prisma.eventOpeningBalanceHistory.count({ where: { eventCodeId } })
+  ]);
+  return { items, total, page, pageSize: 50 };
+}
+
 export function findEventCodeUsage(ids: string[]) {
   if (ids.length === 0) return Promise.resolve([]);
 
@@ -41,10 +56,12 @@ export function findEventCodeUsage(ids: string[]) {
           transactions: true,
           campaigns: true,
           memberSubscriptions: true,
-          itemSalePurchases: true
+          itemSalePurchases: true,
+          openingBalanceHistory: true
         }
       },
       timeRule: { select: { eventCodeId: true } },
+      openingBalance: true,
       children: { select: { itemSaleConfig: { select: { eventCodeChildId: true } } } }
     }
   });
@@ -58,6 +75,9 @@ export async function applyEventCodeChangesAtomic(data: {
     eventType: string;
     description: string | null;
     activeFlag: boolean;
+    openingBalance: string | null;
+    openingBalanceDate: Date | null;
+    openingBalanceRemark: string | null;
   }>;
   updates: Array<{
     id: string;
@@ -68,12 +88,20 @@ export async function applyEventCodeChangesAtomic(data: {
       eventType: string;
       description: string | null;
       activeFlag: boolean;
+      openingBalance: string | null;
+      openingBalanceDate: Date | null;
+      openingBalanceRemark: string | null;
+      openingBalanceChanged: boolean;
+      beforeOpeningBalance: string | null;
+      beforeOpeningBalanceDate: Date | null;
+      beforeOpeningBalanceRemark: string | null;
     };
   }>;
   deletes: string[];
   userId: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await lockEventCodeRows(tx, data.updates.filter(item => item.input.openingBalanceChanged).map(item => item.id));
     const requestedTypes = new Map(data.updates.map((item) => [item.id, item.input.eventType]));
     const currentTypes = await tx.eventCode.findMany({
       where: { id: { in: [...requestedTypes.keys()] } },
@@ -113,6 +141,22 @@ export async function applyEventCodeChangesAtomic(data: {
     }
 
     for (const update of data.updates) {
+      if (update.input.openingBalanceChanged) {
+        const current = await tx.eventCode.findUniqueOrThrow({ where: { id: update.id },
+          select: { openingBalance: true, openingBalanceDate: true, openingBalanceRemark: true, openingBalanceLockedAt: true } });
+        const currentDate = current.openingBalanceDate?.toISOString().slice(0, 10) ?? null;
+        const beforeDate = update.input.beforeOpeningBalanceDate?.toISOString().slice(0, 10) ?? null;
+        if ((current.openingBalance?.toFixed(2) ?? null) !== update.input.beforeOpeningBalance || currentDate !== beforeDate
+          || current.openingBalanceRemark !== update.input.beforeOpeningBalanceRemark) {
+          throw new HttpError(409, "Opening Balance changed while this Event Code was being edited. Reload and review it.");
+        }
+        if (current.openingBalanceLockedAt) throw new HttpError(409, "Opening Balance is locked for this Event Code.");
+        for (const date of [current.openingBalanceDate, update.input.openingBalanceDate]) {
+          if (date && await finalizedEventMovementExists(tx, update.id, date)) {
+            throw new HttpError(409, "Opening Balance cannot change because finalized event transactions exist on or after its date.");
+          }
+        }
+      }
       await tx.eventCode.update({
         where: { id: update.id },
         data: {
@@ -122,13 +166,28 @@ export async function applyEventCodeChangesAtomic(data: {
           eventType: update.input.eventType,
           description: update.input.description,
           activeFlag: update.input.activeFlag,
+          ...(update.input.openingBalanceChanged ? {
+            openingBalance: update.input.openingBalance,
+            openingBalanceDate: update.input.openingBalanceDate,
+            openingBalanceRemark: update.input.openingBalanceRemark
+          } : {}),
           updatedById: data.userId
         }
       });
+      if (update.input.openingBalanceChanged) await tx.eventOpeningBalanceHistory.create({ data: {
+        eventCodeId: update.id,
+        beforeBalance: update.input.beforeOpeningBalance,
+        afterBalance: update.input.openingBalance,
+        beforeDate: update.input.beforeOpeningBalanceDate,
+        afterDate: update.input.openingBalanceDate,
+        beforeRemark: update.input.beforeOpeningBalanceRemark,
+        afterRemark: update.input.openingBalanceRemark,
+        changedById: data.userId
+      } });
     }
 
     for (const create of data.creates) {
-      await tx.eventCode.create({
+      const created = await tx.eventCode.create({
         data: {
           code: create.code,
           eventName: create.eventName,
@@ -136,15 +195,22 @@ export async function applyEventCodeChangesAtomic(data: {
           eventType: create.eventType,
           description: create.description,
           activeFlag: create.activeFlag,
+          openingBalance: create.openingBalance,
+          openingBalanceDate: create.openingBalanceDate,
+          openingBalanceRemark: create.openingBalanceRemark,
           createdById: data.userId,
           updatedById: data.userId
         }
       });
+      if (create.openingBalance != null) await tx.eventOpeningBalanceHistory.create({ data: {
+        eventCodeId: created.id, afterBalance: create.openingBalance, afterDate: create.openingBalanceDate,
+        afterRemark: create.openingBalanceRemark, changedById: data.userId
+      } });
     }
 
     return tx.eventCode.findMany({
       include: updatedByInclude,
       orderBy: [{ activeFlag: "desc" }, { code: "asc" }]
     });
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

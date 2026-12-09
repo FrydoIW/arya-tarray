@@ -67,11 +67,11 @@ export const executeEditIncomeSchema = z.object({
 }).superRefine((value, context) => {
   const ids = new Set<string>();
   value.corrections.forEach((change, index) => {
-    if (change.action === "ADDED" && change.direction === "INCOMING" && !change.eventCodeId) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an incoming adjustment" });
+    if (change.action === "ADDED" && !change.eventCodeId) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an adjustment" });
     }
-    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCodeId || change.eventCampaignId)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is not applicable to an outgoing adjustment" });
+    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCodeChildId || change.eventCampaignId || change.itemSaleQuantity)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index], message: "Outgoing adjustment uses only a Final Event and remark" });
     }
     const identity = change.action === "ADDED" ? `ADDED:${change.clientId}` : `EXISTING:${change.transactionId}`;
     if (ids.has(identity)) {

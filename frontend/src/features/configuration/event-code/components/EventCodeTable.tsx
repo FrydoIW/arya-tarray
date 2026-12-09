@@ -8,7 +8,8 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { IconButton } from "@/components/ui/IconButton";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatMoneyInput } from "@/lib/format";
+import { EventOpeningBalanceModal } from "./EventOpeningBalanceModal";
 import type { EventCode, EventCodeMode, EventCodeStatusFilter } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -55,6 +56,7 @@ export function EventCodeTable({
 }: EventCodeTableProps) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [openingEvent, setOpeningEvent] = useState<EventCode | null>(null);
 
   useEffect(() => {
     const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
@@ -97,6 +99,7 @@ export function EventCodeTable({
           <option value="STANDARD">Standard</option>
           <option value="CAMPAIGN">Campaign</option>
           <option value="TIME_BASED">Time Based</option>
+          <option value="ITEM_SALE">Item Sale</option>
         </select>
       )
     },
@@ -106,6 +109,18 @@ export function EventCodeTable({
       minWidth: "380px",
       editable: mode === "EDIT",
       placeholder: "Optional description"
+    },
+    {
+      key: "openingBalance",
+      header: "Opening Balance",
+      minWidth: "210px",
+      render: (row) => <div className={styles.openingTableCell}>
+        <strong>{row.openingBalance == null ? "Not configured" : `Rp ${formatMoneyInput(row.openingBalance)}`}</strong>
+        <small>{row.openingBalanceLockedAt ? "Locked" : row.openingBalanceDate ?? "No baseline date"}</small>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
+          {mode === "EDIT" && (row.isDraft || row.openingBalanceEditable) ? "Configure" : "View & audit"}
+        </Button>
+      </div>
     },
     {
       key: "activeFlag",
@@ -158,7 +173,7 @@ export function EventCodeTable({
             label={row.isDraft ? "Remove draft row" : `Delete Event Code ${row.code}`}
             icon={<Trash2 size={16} />}
             variant="danger"
-            disabled={disabled || mode !== "EDIT"}
+            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt)}
             onClick={() => onDelete(row.id)}
           />
         </div>
@@ -259,7 +274,7 @@ export function EventCodeTable({
         rowKey={(row) => row.id}
         loading={loading}
         disabled={disabled || mode !== "EDIT"}
-        minWidth="1600px"
+        minWidth="1810px"
         emptyState={{
           title: "No event codes found",
           description: search || statusFilter !== "ALL" ? "Try changing your search or status filter." : "Add the first 3-digit event code."
@@ -284,6 +299,13 @@ export function EventCodeTable({
           </Button>
         )}
       />
+      <EventOpeningBalanceModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
+        onClose={() => setOpeningEvent(null)} onStage={values => {
+          if (!openingEvent) return;
+          onCellChange(openingEvent.id, "openingBalance", values.openingBalance);
+          onCellChange(openingEvent.id, "openingBalanceDate", values.openingBalanceDate);
+          onCellChange(openingEvent.id, "openingBalanceRemark", values.openingBalanceRemark);
+        }} />
     </CollapsibleSection>
   );
 }

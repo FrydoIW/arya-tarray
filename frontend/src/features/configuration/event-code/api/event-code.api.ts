@@ -1,5 +1,5 @@
 import { apiFetch, apiFetchBlob } from "@/lib/api";
-import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
+import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventOpeningBalanceHistory, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
 
 type EventCodeApiUser = {
   id: string;
@@ -13,6 +13,13 @@ type EventCodeApiItem = {
   category: string | null;
   eventType?: EventType;
   description?: string | null;
+  openingBalance?: string | null;
+  openingBalanceDate?: string | null;
+  openingBalanceRemark?: string | null;
+  openingBalanceLockedAt?: string | null;
+  openingBalanceEditable?: boolean;
+  openingBalanceUpdatedAt?: string | null;
+  openingBalanceUpdatedBy?: EventCodeApiUser | null;
   activeFlag: boolean;
   updatedAt?: string;
   updatedBy?: EventCodeApiUser | null;
@@ -39,6 +46,13 @@ function mapEventCode(item: EventCodeApiItem): EventCode {
     category: item.category ?? null,
     eventType: item.eventType ?? "STANDARD",
     description: item.description ?? null,
+    openingBalance: item.openingBalance ?? null,
+    openingBalanceDate: item.openingBalanceDate ?? null,
+    openingBalanceRemark: item.openingBalanceRemark ?? null,
+    openingBalanceLockedAt: item.openingBalanceLockedAt ?? null,
+    openingBalanceEditable: item.openingBalanceEditable ?? true,
+    openingBalanceUpdatedAt: item.openingBalanceUpdatedAt ?? null,
+    openingBalanceUpdatedBy: mapUser(item.openingBalanceUpdatedBy),
     activeFlag: item.activeFlag,
     updatedAt: item.updatedAt,
     updatedBy: mapUser(item.updatedBy)
@@ -101,6 +115,11 @@ export function reverseItemSaleWalletAllocation(allocationId: string, reason: st
 export async function getEventCodes() {
   const items = await apiFetch<EventCodeApiItem[]>("/configuration/event-codes");
   return items.map(mapEventCode);
+}
+
+export function getEventOpeningBalanceHistory(eventCodeId: string, page = 1) {
+  return apiFetch<{ items: EventOpeningBalanceHistory[]; total: number; page: number; pageSize: number }>(
+    `/configuration/event-codes/${eventCodeId}/opening-balance-history?page=${page}`);
 }
 
 export async function executeEventCodeChanges(payload: EventCodeExecutePayload) {

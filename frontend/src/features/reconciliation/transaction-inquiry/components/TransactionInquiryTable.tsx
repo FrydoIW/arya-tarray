@@ -64,12 +64,12 @@ function typeOf(row: TransactionInquiryRow) {
   return row.originalAmount.trim().startsWith("-") ? "Outgoing" : "Incoming";
 }
 
-function eventDisplay(row: TransactionInquiryRow, event: TransactionInquiryRow["finalEvent"]) {
-  return typeOf(row) === "Outgoing" ? "Outgoing" : eventLabel(event);
+function eventDisplay(event: TransactionInquiryRow["finalEvent"]) {
+  return eventLabel(event);
 }
 
 function childDisplay(row: TransactionInquiryRow) {
-  if (typeOf(row) === "Outgoing") return "Outgoing";
+  if (typeOf(row) === "Outgoing") return "—";
   const child = row.eventCodeChild;
   return child ? `${child.childCode} - ${child.childName}` : "—";
 }
@@ -91,8 +91,9 @@ export function TransactionInquiryTable(props: Props) {
     ) : <span className={styles.unlinkedMember}>Belum Terhubung</span> },
     { key: "originalAmount", header: "Amount", minWidth: "130px", align: "right", render: (row) => <span className={`${styles.amountCell} ${Number(row.originalAmount) < 0 ? styles.debitAmount : ""}`}>{formatMoney(Math.abs(Number(row.originalAmount)))}</span> },
     { key: "type", header: "Type", minWidth: "96px", render: (row) => <span className={`${styles.typeBadge} ${typeOf(row) === "Incoming" ? styles.credit : styles.debit}`}>{typeOf(row)}</span> },
-    { key: "suggestedEvent", header: "Suggested Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{eventDisplay(row, row.suggestedEvent)}</span> },
-    { key: "finalEvent", header: "Final Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{eventDisplay(row, row.finalEvent)}</span> },
+    { key: "suggestedEvent", header: "Suggested Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{typeOf(row) === "Outgoing" ? "Manual expense" : eventDisplay(row.suggestedEvent)}</span> },
+    { key: "finalEvent", header: "Final Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{eventDisplay(row.finalEvent)}</span> },
+    { key: "remark", header: "Remark", minWidth: "180px", render: (row) => <span className={styles.eventText}>{row.remark || "—"}</span> },
     { key: "eventCodeChild", header: "Child", minWidth: "140px", render: (row) => <span className={styles.eventText}>{childDisplay(row)}</span> },
     { key: "eventCampaign", header: "Campaign", minWidth: "170px", render: (row) => <span className={styles.eventText}>{row.eventCampaign?.campaignName ?? "—"}</span> },
     { key: "itemSale", header: "Item Sale", minWidth: "190px", render: (row) => row.itemSale ? <div className={styles.descriptionCell}><strong>{row.itemSale.quantity} × {formatMoney(row.itemSale.unitPrice)}</strong><small>{formatMoney(row.itemSale.totalAmount)} · {row.itemSale.status}</small></div> : <span className={styles.eventText}>—</span> },
@@ -151,7 +152,7 @@ export function TransactionInquiryTable(props: Props) {
         columns={columns}
         rowKey={(row) => row.id}
         loading={props.loading}
-        minWidth="1615px"
+        minWidth="1795px"
         emptyState={{ title: `No transactions ${periodContext(props.periodMode, props.month, props.date)}`, description: "Choose another period or adjust the search and filters." }}
         pagination={{ mode: "server", page: props.page, pageSize: props.pageSize, total: props.total, pageSizeOptions: [10, 25, 50, 100], onPageChange: props.onPageChange, onPageSizeChange: props.onPageSizeChange }}
       />

@@ -312,7 +312,7 @@ export function useEditIncomeWorkspace() {
       baseAmount: input.direction === "INCOMING" ? input.amount : null,
       itemSaleQuantity: input.itemSaleQuantity,
       remark: input.remark,
-      requiresClassification: input.direction === "INCOMING",
+      requiresClassification: true,
       sourceType: "MANUAL",
       correctionReason: input.reason.trim(),
       reconciliationExcludedAt: null,

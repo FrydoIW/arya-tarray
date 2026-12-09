@@ -3,7 +3,8 @@ import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import { Prisma } from "@prisma/client";
 import { requireApprovalSnapshotMembership } from "./approval-snapshot.domain.js";
-import { assertCorrectionApprovalCampaignValid, assertCorrectionChildCapacityValid } from "../../reconciliation/correction-approval-campaign.js";
+import { lockEventCodeRows, lockUsedEventOpeningBalances } from "../../configuration/event-code/event-opening-balance.js";
+import { assertCorrectionApprovalCampaignValid, assertCorrectionChildCapacityValid, correctionItemRequiresClassification } from "../../reconciliation/correction-approval-campaign.js";
 import { synchronizeTimeBasedTransaction } from "../../member/time-based/member-time-based.service.js";
 import { synchronizeCampaignContribution } from "../../member/campaign/member-campaign-wallet.service.js";
 import { assertCorrectionItemSaleValid, synchronizeItemSaleTransaction } from "../../item-sale/item-sale.service.js";
@@ -419,6 +420,14 @@ export async function decideSignApprovalAtomic(input: {
       throw new HttpError(409, `${unresolvedDuplicates} POSSIBLE duplicate${unresolvedDuplicates === 1 ? " requires" : "s require"} an admin decision before approval.`);
     }
 
+    const eventIds = input.decision === "APPROVED" ? [
+      ...(await tx.bankTransaction.findMany({ where: { statementUploadId: current.statementUploadId }, select: { eventCodeId: true } }))
+        .map(row => row.eventCodeId).filter((id): id is string => Boolean(id)),
+      ...((correctionProposal?.items ?? []).flatMap(item => [item.beforeEventCodeId, item.proposedEventCodeId])
+        .filter((id): id is string => Boolean(id)))
+    ] : [];
+    if (eventIds.length) await lockEventCodeRows(tx, eventIds);
+
     const now = new Date();
     const updateResult = await tx.reconciliationApproval.updateMany({
       where: {
@@ -445,7 +454,7 @@ export async function decideSignApprovalAtomic(input: {
         // proposal aborts the whole decision transaction with no partial writes.
         await assertCorrectionApprovalCampaignValid(tx, correctionProposal.items);
         await assertCorrectionChildCapacityValid(tx, correctionProposal.items);
-        await assertCorrectionItemSaleValid(tx, correctionProposal.items);
+        await assertCorrectionItemSaleValid(tx, correctionProposal.items.filter(item => item.action === "EXCLUDED" || correctionItemRequiresClassification(item)));
 
         for (const item of correctionProposal.items) {
           if (item.action === "MODIFIED") {
@@ -608,6 +617,7 @@ export async function decideSignApprovalAtomic(input: {
     }
 
     if (input.decision === "APPROVED") {
+      await lockUsedEventOpeningBalances(tx, eventIds);
       const changedTimeBasedTransactionIds = new Set(
         correctionProposal?.items
           .filter((item) => item.bankTransactionId && (item.action === "EXCLUDED" || (item.action === "MODIFIED" && (item.beforeEventCodeId !== item.proposedEventCodeId || item.beforeEventCodeChildId !== item.proposedEventCodeChildId))))
@@ -618,7 +628,7 @@ export async function decideSignApprovalAtomic(input: {
           statementUploadId: current.statementUploadId,
           status: "FINALIZED",
           OR: [
-            { eventCode: { is: { eventType: "TIME_BASED" } } },
+            { originalAmount: { gt: 0 }, eventCode: { is: { eventType: "TIME_BASED" } } },
             { memberEventCoverages: { some: { coverageStatus: "ACTIVE" } } },
             { memberEventBalanceLedger: { some: { entryType: "PAYMENT", entryStatus: "ACTIVE" } } }
           ]
@@ -632,7 +642,7 @@ export async function decideSignApprovalAtomic(input: {
       // evidence from before a correction (for example Campaign -> TIME_BASED).
       const campaignTransactions = await tx.bankTransaction.findMany({
         where: { statementUploadId: current.statementUploadId, status: "FINALIZED", OR: [
-          { eventCode: { is: { eventType: "CAMPAIGN" } } },
+          { originalAmount: { gt: 0 }, eventCode: { is: { eventType: "CAMPAIGN" } } },
           { memberEventCampaignAllocations: { some: {} } },
           { memberEventCampaignWalletEntries: { some: {} } }
         ] },
@@ -642,7 +652,7 @@ export async function decideSignApprovalAtomic(input: {
 
       const itemSaleTransactions = await tx.bankTransaction.findMany({
         where: { statementUploadId: current.statementUploadId, OR: [
-          { eventCode: { is: { eventType: "ITEM_SALE" } } },
+          { originalAmount: { gt: 0 }, eventCode: { is: { eventType: "ITEM_SALE" } } },
           { itemSalePurchase: { isNot: null } }
         ] },
         select: { id: true, itemSalePurchase: { select: { status: true } } }

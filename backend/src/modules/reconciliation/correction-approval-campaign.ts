@@ -3,7 +3,7 @@ import { HttpError } from "../../lib/http.js";
 import { assertCampaignClassification } from "./campaign-classification.js";
 import { assertChildClassification } from "./event-child-classification.js";
 import { childConfigurationComplete, subscriptionOccupiesSlot, businessDayUtcStart, tryResolveChildSlot } from "../member/time-based/time-based-child-domain.js";
-import { storedTransactionRequiresClassification } from "./reconciliation-classification.js";
+import { storedTransactionIsExpense, storedTransactionRequiresClassification } from "./reconciliation-classification.js";
 
 /**
  * Approval-time Campaign revalidation for Edit Income corrections.
@@ -25,6 +25,7 @@ export type CorrectionApprovalItem = {
   proposedEventCodeId: string | null;
   proposedEventCodeChildId: string | null;
   proposedEventCampaignId: string | null;
+  proposedItemSaleQuantity: number | null;
   manualTransactionType: string | null;
   manualTransactionDate: Date | null;
   bankTransaction: {
@@ -136,6 +137,11 @@ export function correctionItemRequiresClassification(item: CorrectionApprovalIte
   return storedTransactionRequiresClassification(item.bankTransaction);
 }
 
+export function correctionItemIsExpense(item: CorrectionApprovalItem) {
+  if (item.action === "ADDED") return item.manualTransactionType === "DB";
+  return item.bankTransaction ? storedTransactionIsExpense(item.bankTransaction) : false;
+}
+
 /**
  * Revalidates ONE proposal item against the currently persisted classification.
  * Reuses the canonical Campaign eligibility rules used by Statement Upload and
@@ -196,6 +202,17 @@ export async function assertCorrectionApprovalCampaignValid(tx: Prisma.Transacti
   const { eventCodeById, campaignById, childById, childrenByParentId } = await loadPersistedCorrectionClassification(tx, relevant);
 
   for (const item of relevant) {
+    if (correctionItemIsExpense(item)) {
+      const eventId = item.proposedEventCodeId;
+      const event = eventId ? eventCodeById.get(eventId) : null;
+      if (!eventId || !event || (!event.activeFlag && item.beforeEventCodeId !== eventId)) {
+        throw new HttpError(409, "Expense Final Event is missing, inactive, or no longer available.");
+      }
+      if (item.proposedEventCodeChildId || item.proposedEventCampaignId || item.proposedItemSaleQuantity != null) {
+        throw new HttpError(409, "Expense classification uses only a Final Event and remark.");
+      }
+      continue;
+    }
     const requiresClassification = correctionItemRequiresClassification(item);
     const transactionDate = item.action === "ADDED" ? item.manualTransactionDate : item.bankTransaction?.transactionDate ?? null;
     assertCorrectionCampaignStillValid({ item, eventCodeById, campaignById, transactionDate, requiresClassification });
@@ -213,6 +230,7 @@ export async function assertCorrectionApprovalCampaignValid(tx: Prisma.Transacti
 export async function assertCorrectionChildCapacityValid(tx: Prisma.TransactionClient, items: CorrectionApprovalItem[]) {
   const relevant = items.filter((item) =>
     (item.action === "MODIFIED" || item.action === "ADDED")
+    && correctionItemRequiresClassification(item)
     && Boolean(item.proposedEventCodeChildId)
     && item.proposedEventCodeChildId !== item.beforeEventCodeChildId
   );

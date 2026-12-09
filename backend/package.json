@@ -12,6 +12,7 @@
     "test:statement": "tsx --test tests/statement-upload.test.ts",
     "test:statement:integration": "tsx --test tests/statement-upload.integration.test.ts",
     "test:statement:posting": "tsx --test tests/statement-upload.posting.test.ts",
+    "test:event-opening": "tsx --test tests/event-opening-balance.test.ts",
     "clean": "node --input-type=commonjs -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npm run clean && tsc -p tsconfig.json",
     "start": "node dist/src/server.js",

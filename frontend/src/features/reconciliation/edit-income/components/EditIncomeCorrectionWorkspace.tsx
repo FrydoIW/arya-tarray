@@ -103,7 +103,8 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     { key: "originalAmount", header: "Amount", minWidth: "140px", align: "right", render: (row) => <span className={styles.amountCell}>{formatMoney(row.originalAmount)}</span> },
     { key: "suggestedEventCodeId", header: "Suggested Event", minWidth: "180px", render: (row) => {
       if (row.sourceType === "MANUAL") return <span className={styles.notApplicableText}>Manual source</span>;
-      if (!row.requiresClassification) return <span className={styles.notApplicableText}>Outgoing</span>;
+      if (row.originalAmount.startsWith("-")) return <span className={styles.notApplicableText}>Manual expense</span>;
+      if (!row.requiresClassification) return <span className={styles.notApplicableText}>Not applicable</span>;
       const suggested = getEventCode(detail.eventCodes, row.suggestedEventCodeId);
       return suggested ? <span className={styles.suggestedEvent}>{getEventCodeLabel(suggested)}</span> : <span className={styles.noMatch}>No Match</span>;
     } },
@@ -116,14 +117,14 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
         return <Select className={styles.eventSelect} value={String(value ?? "")} disabled={!props.canEdit || props.busy} onChange={(event) => onChange(event.target.value || null)} aria-label={`Final Event row ${row.rowNo || "manual"}`}><option value="">Select Event...</option>{detail.eventCodes.map((eventCode) => <option value={eventCode.id} key={eventCode.id} disabled={!eventCode.activeFlag && eventCode.id !== originalEventCodeId}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</Select>;
       },
       render: (row) => {
-        if (!row.requiresClassification) return <span className={styles.notApplicableText}>Outgoing</span>;
+        if (!row.requiresClassification) return <span className={styles.notApplicableText}>Not applicable</span>;
         const current = getEventCode(detail.eventCodes, row.eventCodeId);
         return <span className={current ? styles.finalEvent : styles.noMatch}>{current ? getEventCodeLabel(current) : "Select Event..."}</span>;
       }
     },
     {
       key: "eventCodeChildId", header: "Child", minWidth: "170px",
-      editable: (row) => props.canEdit && row.requiresClassification && Boolean(row.eventCodeId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
+      editable: (row) => props.canEdit && !row.originalAmount.startsWith("-") && row.requiresClassification && Boolean(row.eventCodeId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
       getValue: (row) => row.eventCodeChildId ?? "",
       renderEditor: ({ row, value, onChange }) => {
         const originalChildId = props.originalById.get(row.id)?.eventCodeChildId ?? null;
@@ -132,7 +133,7 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
         return <Select className={styles.eventSelect} value={String(value ?? "")} disabled={!props.canEdit || props.busy} onChange={(event) => onChange(event.target.value || null)} aria-label={`Child row ${row.rowNo || "manual"}`}><option value="">Select Child...</option>{eligible.map((child) => <option value={child.id} key={child.id}>{child.childCode} - {child.childName}{!child.activeFlag ? " (historical)" : ""}</option>)}</Select>;
       },
       render: (row) => {
-        if (!row.requiresClassification || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
+        if (row.originalAmount.startsWith("-") || !row.requiresClassification || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
         const parentChildren = detail.eventCodeChildren.filter((child) => child.eventCodeId === row.eventCodeId);
         if (parentChildren.length === 0) return <span className={styles.notApplicableText}>—</span>;
         const current = detail.eventCodeChildren.find((child) => child.id === row.eventCodeChildId) ?? null;
@@ -142,6 +143,7 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     {
       key: "program", header: "Program", minWidth: "220px",
       render: (row) => {
+        if (row.originalAmount.startsWith("-")) return <span className={styles.notApplicableText}>—</span>;
         const event = getEventCode(detail.eventCodes, row.eventCodeId);
         if (event?.eventType === "TIME_BASED") {
           const historical = compatibleHistoricalTimePreview(row.sponsorship, row.eventCodeId, row.originalAmount);
@@ -164,13 +166,14 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     },
     {
       key: "itemSaleQuantity", header: "Item Sale", minWidth: "210px",
-      editable: (row) => props.canEdit && detail.eventCodes.find(event => event.id === row.eventCodeId)?.eventType === "ITEM_SALE" && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
+      editable: (row) => props.canEdit && !row.originalAmount.startsWith("-") && detail.eventCodes.find(event => event.id === row.eventCodeId)?.eventType === "ITEM_SALE" && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
       getValue: (row) => row.itemSaleQuantity ?? row.itemSale?.quantity ?? "",
       renderEditor: ({ row, value, onChange }) => {
         const child = detail.eventCodeChildren.find(item => item.id === row.eventCodeChildId);
         return <div className={styles.amountCell}><input className="ui-table-input" type="number" min={1} step={1} value={String(value ?? "")} onChange={event => onChange(event.target.value ? Number(event.target.value) : null)} /><small>{child?.itemSaleUnitPrice ? `${formatMoney(child.itemSaleUnitPrice)} each · stock ${child.itemSaleStockOnHand ?? 0}` : "Item configuration required"}</small></div>;
       },
       render: (row) => {
+        if (row.originalAmount.startsWith("-")) return <span>—</span>;
         const event = detail.eventCodes.find(item => item.id === row.eventCodeId);
         if (event?.eventType !== "ITEM_SALE") return <span>—</span>;
         const child = detail.eventCodeChildren.find(item => item.id === row.eventCodeChildId);
@@ -207,7 +210,7 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
 
       <DataTable rows={props.rows} columns={columns} rowKey={(row) => row.id} loading={props.loading} disabled={!props.canEdit || props.busy} minWidth="1900px" onCellChange={(row, columnKey, value) => { if (columnKey === "eventCodeId") props.onTransactionChange(row.id, "eventCodeId", value ? String(value) : null); if (columnKey === "eventCodeChildId") props.onTransactionChange(row.id, "eventCodeChildId", value ? String(value) : null); if (columnKey === "itemSaleQuantity") props.onTransactionChange(row.id, "itemSaleQuantity", typeof value === "number" ? value : null); if (columnKey === "remark") props.onTransactionChange(row.id, "remark", String(value ?? "")); }} emptyState={{ title: "No transactions", description: "Try another transaction search or filter." }} pagination={{ page: props.page, pageSize: props.pageSize, total: props.rows.length, pageSizeOptions: [10, 25, 50], onPageChange: props.onPageChange, onPageSizeChange: props.onPageSizeChange }} />
 
-      <AddAdjustmentModal open={addOpen} defaultDate={(detail.statement.periodTo ?? detail.statement.periodFrom ?? "").slice(0, 10)} eventCodes={detail.eventCodes.filter((eventCode) => eventCode.activeFlag && eventCode.eventType !== "TIME_BASED")} eventCodeChildren={detail.eventCodeChildren} campaigns={detail.campaigns} disabled={props.busy} onClose={() => setAddOpen(false)} onSubmit={props.onAddAdjustment} />
+      <AddAdjustmentModal open={addOpen} defaultDate={(detail.statement.periodTo ?? detail.statement.periodFrom ?? "").slice(0, 10)} eventCodes={detail.eventCodes.filter((eventCode) => eventCode.activeFlag)} eventCodeChildren={detail.eventCodeChildren} campaigns={detail.campaigns} disabled={props.busy} onClose={() => setAddOpen(false)} onSubmit={props.onAddAdjustment} />
       <ExcludeTransactionModal transaction={excludeTarget} disabled={props.busy} onClose={() => setExcludeTarget(null)} onSubmit={props.onExclude} />
     </section>
   );

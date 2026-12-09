@@ -8,7 +8,7 @@ import {
   loadEditIncomeDetailRecord,
   loadEditIncomeWorkspaceRecords
 } from "./edit-income.repository.js";
-import { storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { storedTransactionNeedsFinalEvent } from "../reconciliation-classification.js";
 import { timeBasedPaymentPreview } from "../../member/time-based/time-based-preview.js";
 
 function decimalToString(value: { toString(): string }) {
@@ -147,7 +147,7 @@ export async function getEditIncomeDetail(statementId: string) {
       correctionReason: transaction.correctionReason,
       reconciliationExcludedAt: transaction.reconciliationExcludedAt,
       reconciliationExclusionReason: transaction.reconciliationExclusionReason,
-      requiresClassification: storedTransactionRequiresClassification(transaction)
+      requiresClassification: storedTransactionNeedsFinalEvent(transaction)
     })),
     approvalHistory: statement.approval.history.map((item) => ({
       id: item.id,

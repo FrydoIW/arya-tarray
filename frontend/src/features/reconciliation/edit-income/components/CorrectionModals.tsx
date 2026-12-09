@@ -55,8 +55,8 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
       setError("Date, description, and a positive amount with at most 2 decimals are required.");
       return;
     }
-    if (direction === "INCOMING" && !eventCodeId) {
-      setError("Final Event is required for an incoming adjustment.");
+    if (!eventCodeId) {
+      setError("Final Event is required for an adjustment.");
       return;
     }
     if (direction === "INCOMING" && eligibleChildren.length > 1 && !eventCodeChildId) {
@@ -65,6 +65,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
     }
     if (direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" && !eventCampaignId) { setError("Campaign is required for this Event Code."); return; }
     const selectedEvent = props.eventCodes.find((item) => item.id === eventCodeId);
+    if (direction === "INCOMING" && selectedEvent?.eventType === "TIME_BASED") { setError("TIME_BASED requires an existing verified payment identity."); return; }
     const selectedChildId = eventCodeChildId || (eligibleChildren.length === 1 ? eligibleChildren[0].id : "");
     const selectedChild = eligibleChildren.find(item => item.id === selectedChildId);
     if (direction === "INCOMING" && selectedEvent?.eventType === "ITEM_SALE") {
@@ -81,7 +82,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
       transactionDate,
       description: description.trim(),
       amount,
-      eventCodeId: direction === "INCOMING" ? eventCodeId : null,
+      eventCodeId,
       eventCodeChildId: direction === "INCOMING" ? (eventCodeChildId || (eligibleChildren.length === 1 ? eligibleChildren[0].id : null)) : null,
       eventCampaignId: direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" ? eventCampaignId : null,
       itemSaleQuantity: direction === "INCOMING" && selectedEvent?.eventType === "ITEM_SALE" ? Number(itemSaleQuantity) : null,
@@ -99,7 +100,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
           <label className={styles.field}><span>Direction</span><select value={direction} disabled={props.disabled} onChange={(event) => { setDirection(event.target.value as "INCOMING" | "OUTGOING"); setEventCodeId(""); }}><option value="INCOMING">Incoming</option><option value="OUTGOING">Outgoing</option></select></label>
           <label className={styles.field}><span>Date</span><input type="date" value={transactionDate} disabled={props.disabled} onChange={(event) => setTransactionDate(event.target.value)} /></label>
           <label className={styles.field}><span>Amount</span><MoneyInput value={amount} disabled={props.disabled} placeholder="500000" onValueChange={setAmount} /></label>
-          <label className={styles.field}><span>Final Event</span><select value={eventCodeId} disabled={props.disabled || direction === "OUTGOING"} onChange={(event) => { setEventCodeId(event.target.value); setEventCodeChildId(""); setEventCampaignId(""); }}><option value="">{direction === "OUTGOING" ? "Not applicable" : "Select Event..."}</option>{props.eventCodes.map((eventCode) => <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</select></label>
+          <label className={styles.field}><span>Final Event</span><select value={eventCodeId} disabled={props.disabled} onChange={(event) => { setEventCodeId(event.target.value); setEventCodeChildId(""); setEventCampaignId(""); }}><option value="">Select Event...</option>{props.eventCodes.filter(eventCode => direction === "OUTGOING" || eventCode.eventType !== "TIME_BASED").map((eventCode) => <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</select></label>
           {direction === "INCOMING" && eligibleChildren.length > 1 && <label className={styles.field}><span>Child</span><select value={eventCodeChildId} disabled={props.disabled} onChange={(event) => setEventCodeChildId(event.target.value)}><option value="">Select Child...</option>{eligibleChildren.map((child) => <option key={child.id} value={child.id}>{child.childCode} - {child.childName}</option>)}</select></label>}
           {direction === "INCOMING" && eligibleChildren.length === 1 && <label className={styles.field}><span>Child</span><input value={`${eligibleChildren[0].childCode} - ${eligibleChildren[0].childName} (auto)`} disabled readOnly /></label>}
           {direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" && <label className={styles.field}><span>Campaign</span><select value={eventCampaignId} disabled={props.disabled} onChange={(event) => setEventCampaignId(event.target.value)}><option value="">Select Campaign...</option>{props.campaigns.filter((item) => item.eventCodeId === eventCodeId && item.activeFlag && (!item.startDate || transactionDate >= item.startDate) && (!item.endDate || transactionDate <= item.endDate)).map((item) => <option key={item.id} value={item.id}>{item.campaignName}</option>)}</select></label>}

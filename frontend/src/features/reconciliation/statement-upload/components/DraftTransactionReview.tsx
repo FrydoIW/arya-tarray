@@ -56,14 +56,14 @@ function childLabel(child: EventCodeChildOption | null) {
   return child ? `${child.childCode} - ${child.childName}` : null;
 }
 
-function RowStatus({ status, outgoing }: { status: DraftRowStatus; outgoing: boolean }) {
+function RowStatus({ status }: { status: DraftRowStatus }) {
   const icon = status === "NEEDS_REVIEW"
     ? <TriangleAlert size={12} />
     : status === "NOT_APPLICABLE"
       ? <CircleMinus size={12} />
       : <CheckCircle2 size={12} />;
 
-  return <span className={`${styles.rowStatus} ${styles[`row${status}`]}`}>{icon}{outgoing ? "Outgoing" : getDraftRowStatusLabel(status)}</span>;
+  return <span className={`${styles.rowStatus} ${styles[`row${status}`]}`}>{icon}{getDraftRowStatusLabel(status)}</span>;
 }
 
 function RemarkCell({ row, disabled, onCommit }: { row: DraftTransaction; disabled: boolean; onCommit: (remark: string | null) => void }) {
@@ -82,7 +82,7 @@ function RemarkCell({ row, disabled, onCommit }: { row: DraftTransaction; disabl
       value={value}
       disabled={disabled}
       maxLength={1000}
-      placeholder="Operator note"
+      placeholder={row.direction === "DB" ? "Expense use / purpose" : "Operator note"}
       aria-label={`Remark row ${row.rowNo}`}
       onChange={(event) => setValue(event.target.value)}
       onBlur={commit}
@@ -282,16 +282,17 @@ export function DraftTransactionReview({
       header: "Suffix",
       minWidth: "82px",
       align: "center",
-      render: (row) => requiresEventClassification(row)
+      render: (row) => row.direction === "DB" ? <span className={styles.notApplicableText}>—</span> : requiresEventClassification(row)
         ? <span className={styles.suffixChip}>{row.suffixCode ?? "-"}</span>
-        : <span className={styles.notApplicableText}>{row.direction === "DB" ? "Outgoing" : "N/A"}</span>
+        : <span className={styles.notApplicableText}>N/A</span>
     },
     {
       key: "suggestedEventCodeId",
       header: "Suggested Event",
       minWidth: "160px",
       render: (row) => {
-        if (!requiresEventClassification(row)) return <span className={styles.notApplicableText}>{row.direction === "DB" ? "Outgoing" : "Not applicable"}</span>;
+        if (row.direction === "DB") return <span className={styles.notApplicableText}>Manual expense</span>;
+        if (!requiresEventClassification(row)) return <span className={styles.notApplicableText}>Not applicable</span>;
         const suggested = getEventCode(eventCodes, row.suggestedEventCodeId);
         return suggested
           ? <span className={styles.suggestedEvent} title={getEventCodeLabel(suggested)}>{getEventCodeLabel(suggested)}</span>
@@ -330,7 +331,7 @@ export function DraftTransactionReview({
       header: "Child",
       minWidth: "170px",
       render: (row) => {
-        if (!requiresEventClassification(row) || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
+        if (row.direction === "DB" || !requiresEventClassification(row) || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
         const parentChildren = childrenOfParent(eventCodeChildren, row.eventCodeId);
         if (parentChildren.length === 0) return <span className={styles.notApplicableText}>—</span>;
         if (disabled) {
@@ -361,6 +362,7 @@ export function DraftTransactionReview({
       header: "Item sale",
       minWidth: "210px",
       render: (row) => {
+        if (row.direction === "DB") return <span className={styles.notApplicableText}>—</span>;
         const event = getEventCode(eventCodes, row.eventCodeId);
         if (event?.eventType !== "ITEM_SALE") return <span className={styles.notApplicableText}>—</span>;
         if (!row.eventCodeChildId) return <span className={styles.noMatch}>Select Child first</span>;
@@ -376,6 +378,7 @@ export function DraftTransactionReview({
       header: "Program / Entitlement",
       minWidth: "190px",
       render: (row) => {
+        if (row.direction === "DB") return <span className={styles.notApplicableText}>—</span>;
         const event = getEventCode(eventCodes, row.eventCodeId);
         if (event?.eventType === "TIME_BASED") {
           const child = eventCodeChildren.find(item => item.id === row.eventCodeChildId);
@@ -411,7 +414,6 @@ export function DraftTransactionReview({
       minWidth: "96px",
       align: "center",
       render: (row) => {
-        if (row.direction === "DB") return <span className={styles.notApplicableText}>Outgoing</span>;
         const finalEvent = getEventCode(eventCodes, row.eventCodeId);
         return finalEvent
           ? <span className={styles.suffixChip}>{finalEvent.code}</span>
@@ -430,7 +432,7 @@ export function DraftTransactionReview({
       header: "Status",
       minWidth: "120px",
       sticky: "right",
-      render: (row) => <RowStatus status={getDraftRowStatus(row, eventCodes, eventCodeChildren)} outgoing={row.direction === "DB"} />
+      render: (row) => <RowStatus status={getDraftRowStatus(row, eventCodes, eventCodeChildren)} />
     }
   ], [disabled, eventCodes, eventCodeChildren, campaigns, onFinalEventChange, onRemarkChange, onItemSaleQuantityChange]);
 

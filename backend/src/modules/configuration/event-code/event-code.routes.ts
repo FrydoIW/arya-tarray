@@ -11,7 +11,8 @@ import {
   listTimeRulesController,
   listChildrenController,
   executeChildrenController,
-  previewEventCodeBulkUploadController
+  previewEventCodeBulkUploadController,
+  getEventOpeningBalanceHistoryController
 } from "./event-code.controller.js";
 import * as itemSaleController from "../../item-sale/item-sale.controller.js";
 
@@ -19,6 +20,7 @@ export const eventCodeRouter = Router();
 const eventCodeUpload = createMemoryUpload(5);
 
 eventCodeRouter.get("/", asyncHandler(listEventCodesController));
+eventCodeRouter.get("/:eventCodeId/opening-balance-history", asyncHandler(getEventOpeningBalanceHistoryController));
 eventCodeRouter.get("/campaigns", asyncHandler(listCampaignsController));
 eventCodeRouter.post("/campaigns/execute", asyncHandler(executeCampaignsController));
 eventCodeRouter.get("/time-rules", asyncHandler(listTimeRulesController));

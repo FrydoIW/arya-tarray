@@ -107,7 +107,7 @@ export function StatementUploadScreen() {
       <DraftReviewSummary
         resolved={workspace.resolvedTransactions}
         needsReview={workspace.needsReview}
-        relevantIncoming={workspace.relevantIncoming}
+        relevantTransactions={workspace.relevantTransactions}
         canExecute={workspace.canExecute}
         lifecycleEditable={!workspace.workspace.statement || workspace.workspace.statement.status === "RAW"}
       />

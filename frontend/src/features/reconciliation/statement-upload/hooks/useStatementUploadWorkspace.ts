@@ -158,10 +158,10 @@ export function useStatementUploadWorkspace() {
   const transactionCounts = useMemo(() => workspace.transactions.reduce((counts, transaction) => {
     if (getDraftRowStatus(transaction, workspace.eventCodes, workspace.eventCodeChildren) === "NEEDS_REVIEW") counts.needsReview += 1;
     else counts.resolvedTransactions += 1;
-    if (requiresEventClassification(transaction)) counts.relevantIncoming += 1;
+    if (requiresEventClassification(transaction)) counts.relevantTransactions += 1;
     return counts;
-  }, { needsReview: 0, resolvedTransactions: 0, relevantIncoming: 0 }), [workspace.transactions, workspace.eventCodes, workspace.eventCodeChildren]);
-  const { needsReview, resolvedTransactions, relevantIncoming } = transactionCounts;
+  }, { needsReview: 0, resolvedTransactions: 0, relevantTransactions: 0 }), [workspace.transactions, workspace.eventCodes, workspace.eventCodeChildren]);
+  const { needsReview, resolvedTransactions, relevantTransactions } = transactionCounts;
 
   const filteredTransactions = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -258,13 +258,13 @@ export function useStatementUploadWorkspace() {
   ) {
     const transaction = workspace.transactions.find((item) => item.id === transactionId);
     const parentChanged = transaction && transaction.eventCodeId !== eventCodeId;
-    const effectiveChildId = parentChanged || eventCodeChildId !== null
+    const effectiveChildId = transaction?.direction === "DB" ? null : parentChanged || eventCodeChildId !== null
       ? eventCodeChildId
       : autoSelectChildId({ ...transaction!, eventCodeId }, workspace.eventCodeChildren);
     await saveTransaction(transactionId, {
       eventCodeId,
       eventCodeChildId: effectiveChildId,
-      eventCampaignId: parentChanged ? null : eventCampaignId
+      eventCampaignId: transaction?.direction === "DB" || parentChanged ? null : eventCampaignId
     }, "Final Event saved.");
   }
 
@@ -465,7 +465,7 @@ export function useStatementUploadWorkspace() {
     filteredTransactions,
     needsReview,
     resolvedTransactions,
-    relevantIncoming,
+    relevantTransactions,
     canEditDraft,
     canUpload,
     canExecute,

@@ -1,9 +1,11 @@
 import { HttpError } from "../../../lib/http.js";
+import { Prisma } from "@prisma/client";
 import type { EventCodeExecuteInput } from "./event-code.schema.js";
 import { createEventCodeTemplate, parseEventCodeBulkWorkbook } from "./event-code.workbook.js";
 import {
   applyEventCodeChangesAtomic,
   findEventCodeUsage,
+  listEventOpeningBalanceHistory,
   listEventCodes as listEventCodeRecords
 } from "./event-code.repository.js";
 
@@ -14,6 +16,11 @@ type EventCodeRecord = {
   category: string | null;
   eventType: string;
   description: string | null;
+  openingBalance: Prisma.Decimal | null;
+  openingBalanceDate: Date | null;
+  openingBalanceRemark: string | null;
+  openingBalanceLockedAt: Date | null;
+  openingBalanceHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
   activeFlag: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -40,6 +47,13 @@ function toResponse(item: EventCodeRecord) {
     category: item.category,
     eventType: item.eventType,
     description: item.description,
+    openingBalance: item.openingBalance?.toFixed(2) ?? null,
+    openingBalanceDate: item.openingBalanceDate?.toISOString().slice(0, 10) ?? null,
+    openingBalanceRemark: item.openingBalanceRemark,
+    openingBalanceLockedAt: item.openingBalanceLockedAt,
+    openingBalanceEditable: item.openingBalanceLockedAt == null,
+    openingBalanceUpdatedAt: item.openingBalanceHistory[0]?.changedAt ?? null,
+    openingBalanceUpdatedBy: item.openingBalanceHistory[0]?.changedBy ?? null,
     activeFlag: item.activeFlag,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -47,9 +61,37 @@ function toResponse(item: EventCodeRecord) {
   };
 }
 
+function normalizedOpening(input: EventCodeExecuteInput["creates"][number], existing?: EventCodeRecord) {
+  const openingBalance = input.openingBalance === undefined ? existing?.openingBalance?.toFixed(2) ?? null
+    : input.openingBalance === null ? null : new Prisma.Decimal(input.openingBalance).toFixed(2);
+  const dateText = input.openingBalanceDate === undefined ? existing?.openingBalanceDate?.toISOString().slice(0, 10) ?? null : input.openingBalanceDate;
+  const openingBalanceDate = dateText ? new Date(`${dateText}T00:00:00.000Z`) : null;
+  const openingBalanceRemark = input.openingBalanceRemark === undefined ? existing?.openingBalanceRemark ?? null : input.openingBalanceRemark?.trim() || null;
+  if ((openingBalance == null) !== (openingBalanceDate == null)) {
+    throw new HttpError(400, "Opening Balance and Opening Balance Date must be supplied together or both omitted.");
+  }
+  if (openingBalance != null && !openingBalanceRemark) throw new HttpError(400, "Opening Balance Remark is required.");
+  if (openingBalance == null && openingBalanceRemark && existing?.openingBalance == null) {
+    throw new HttpError(400, "Opening Balance Remark requires a balance, except when removing an existing configuration.");
+  }
+  if (existing?.openingBalance != null && openingBalance == null && !openingBalanceRemark) {
+    throw new HttpError(400, "A remark is required when removing an Opening Balance.");
+  }
+  return { openingBalance, openingBalanceDate, openingBalanceRemark };
+}
+
 export async function listEventCodes(search?: string) {
   const items = await listEventCodeRecords(search);
   return items.map(toResponse);
+}
+
+export async function getEventOpeningBalanceHistory(eventCodeId: string, page: number) {
+  const result = await listEventOpeningBalanceHistory(eventCodeId, page);
+  return { ...result, items: result.items.map(item => ({
+    id: item.id, beforeBalance: item.beforeBalance?.toFixed(2) ?? null, afterBalance: item.afterBalance?.toFixed(2) ?? null,
+    beforeDate: item.beforeDate?.toISOString().slice(0, 10) ?? null, afterDate: item.afterDate?.toISOString().slice(0, 10) ?? null,
+    beforeRemark: item.beforeRemark, afterRemark: item.afterRemark, changedAt: item.changedAt, changedBy: item.changedBy
+  })) };
 }
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -113,7 +155,8 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
   if (input.deletes.length > 0) {
     const usageRows = await findEventCodeUsage(input.deletes);
     const used = usageRows.find((item) => item._count.suggestedTransactions > 0 || item._count.transactions > 0 || item._count.campaigns > 0
-      || item._count.memberSubscriptions > 0 || item._count.itemSalePurchases > 0 || item.timeRule || item.children.some(child => child.itemSaleConfig));
+      || item._count.memberSubscriptions > 0 || item._count.itemSalePurchases > 0 || item._count.openingBalanceHistory > 0
+      || item.openingBalance != null || item.timeRule || item.children.some(child => child.itemSaleConfig));
     if (used) {
       throw new HttpError(
         409,
@@ -197,8 +240,23 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
   });
 
   const items = await applyEventCodeChangesAtomic({
-    creates: input.creates,
-    updates: input.updates,
+    creates: input.creates.map(create => ({ ...create, ...normalizedOpening(create) })),
+    updates: input.updates.map(update => {
+      const existing = existingById.get(update.id)!;
+      const opening = normalizedOpening(update.input, existing);
+      const openingBalanceChanged = opening.openingBalance !== (existing.openingBalance?.toFixed(2) ?? null)
+        || opening.openingBalanceDate?.toISOString().slice(0, 10) !== existing.openingBalanceDate?.toISOString().slice(0, 10)
+        || opening.openingBalanceRemark !== existing.openingBalanceRemark;
+      if (openingBalanceChanged && !update.input.openingBalanceRemark?.trim()) {
+        throw new HttpError(400, "Opening Balance Remark must be supplied for every change.");
+      }
+      return { id: update.id, input: { ...update.input, ...opening,
+        openingBalanceChanged,
+        beforeOpeningBalance: existing.openingBalance?.toFixed(2) ?? null,
+        beforeOpeningBalanceDate: existing.openingBalanceDate,
+        beforeOpeningBalanceRemark: existing.openingBalanceRemark
+      } };
+    }),
     deletes: input.deletes,
     userId
   });

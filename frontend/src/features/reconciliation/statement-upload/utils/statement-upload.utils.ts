@@ -79,6 +79,7 @@ export function getDraftRowStatus(transaction: DraftTransaction, eventCodes: Eve
   if (transaction.excluded) return "NOT_APPLICABLE";
   if (!requiresEventClassification(transaction)) return "NOT_APPLICABLE";
   if (!transaction.eventCodeId) return "NEEDS_REVIEW";
+  if (transaction.direction === "DB") return "READY";
   const event = getEventCode(eventCodes, transaction.eventCodeId);
   if (event?.eventType === "CAMPAIGN" && !transaction.eventCampaignId) return "NEEDS_REVIEW";
   if (event?.eventType === "TIME_BASED") {

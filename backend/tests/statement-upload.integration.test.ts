@@ -112,6 +112,10 @@ test("isolated MySQL: upload, duplicate review, retry, withdrawal and approval",
   const flow = await response.json() as Awaited<ReturnType<typeof upload>>;
   assert.equal(flow.uploadResult.importedTransactions, 2);
   const transaction = flow.transactions[0];
+  const finalEventEndpoint = `http://127.0.0.1:${address.port}/api/reconciliation/statement-upload/${flow.statement!.id}/transactions/${transaction.id}/final-event`;
+  const finalEventBody = JSON.stringify({ eventCodeId: event.id, remark: "Synthetic review" });
+  assert.equal((await fetch(finalEventEndpoint, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: finalEventBody })).status, 401);
+  assert.equal((await fetch(finalEventEndpoint, { method: "PATCH", headers: { ...auth(approver.id), "Content-Type": "application/json" }, body: finalEventBody })).status, 403);
   assert.equal(transaction.suggestedEventCodeId, event.id);
   assert.equal(transaction.senderName, null);
   await service.updateFinalEvent(flow.statement!.id, transaction.id, { eventCodeId: event.id, eventCodeChildId: null, eventCampaignId: null, remark: "Synthetic review" }, operator.id);

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
-import { storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { storedTransactionIsExpense, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
 import { assertCampaignClassification } from "../campaign-classification.js";
 import { resolveTimeBasedUnits, selectTimeBasedClassificationRule } from "../time-based-classification.js";
 import { assertConfirmedItemSaleUnchanged } from "../../item-sale/item-sale.service.js";
@@ -291,7 +291,7 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
           requireComplete: true
         });
         const event = requested.eventCodeId ? selectedEventById.get(requested.eventCodeId) ?? null : null;
-        if (event?.eventType === "TIME_BASED") throw new HttpError(400, "TIME_BASED Event Codes are not available for manual adjustments because they have no MemberIdentity for sponsorship allocation.");
+        if (requested.direction === "INCOMING" && event?.eventType === "TIME_BASED") throw new HttpError(400, "TIME_BASED Event Codes are not available for manual adjustments because they have no MemberIdentity for sponsorship allocation.");
         const children = requested.eventCodeId ? childrenByParent.get(requested.eventCodeId) ?? [] : [];
         const childId = requested.eventCodeChildId ?? null;
         const child = childId ? children.find((item) => item.id === childId) ?? null : null;
@@ -303,11 +303,10 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
           requiresClassification: requested.direction === "INCOMING",
           requireComplete: true
         });
-        const effectiveChildId = childId ?? selectSingleEligibleChild(event, children);
+        const effectiveChildId = requested.direction === "INCOMING" ? childId ?? selectSingleEligibleChild(event, children) : null;
         const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
         const itemSaleQuantity = requested.itemSaleQuantity ?? null;
-        if (event?.eventType === "ITEM_SALE") {
-          if (requested.direction !== "INCOMING") throw new HttpError(400, "ITEM_SALE manual adjustment must be an incoming payment");
+        if (requested.direction === "INCOMING" && event?.eventType === "ITEM_SALE") {
           if (!itemSaleQuantity || !effectiveChild?.itemSaleConfig) throw new HttpError(400, "ITEM_SALE manual adjustment requires a configured item and positive quantity");
           const total = effectiveChild.itemSaleConfig.unitPrice.mul(itemSaleQuantity);
           if (new Prisma.Decimal(requested.amount).lessThan(total)) {
@@ -355,11 +354,15 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       }
 
       const requiresClassification = storedTransactionRequiresClassification(current);
-      if (requiresClassification && !requested.eventCodeId) {
-        throw new HttpError(400, "Final Event is required for every eligible incoming transaction.");
+      const isExpense = storedTransactionIsExpense(current);
+      if ((requiresClassification || isExpense) && !requested.eventCodeId) {
+        throw new HttpError(400, "Final Event is required for this transaction.");
       }
-      if (!requiresClassification && requested.eventCodeId) {
+      if (!requiresClassification && !isExpense && requested.eventCodeId) {
         throw new HttpError(400, "Final Event is not applicable to one or more selected bank transactions.");
+      }
+      if (isExpense && (requested.eventCodeChildId || requested.eventCampaignId || requested.itemSaleQuantity != null)) {
+        throw new HttpError(400, "Expense correction uses only a Final Event and remark.");
       }
 
       assertCampaignClassification({
@@ -384,12 +387,12 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
         requireComplete: true,
         historicalChildId: current.eventCodeId === requested.eventCodeId ? current.eventCodeChildId : null
       });
-      const effectiveChildId = childId ?? selectSingleEligibleChild(event, children);
+      const effectiveChildId = requiresClassification ? childId ?? selectSingleEligibleChild(event, children) : null;
       const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
-      resolveTimeBasedUnits({ eventCode: event, rule: selectTimeBasedClassificationRule(event, effectiveChild), transaction: current, requiresClassification });
-      const itemSaleQuantity = event?.eventType === "ITEM_SALE" ? requested.itemSaleQuantity ?? current.itemSalePurchase?.quantity ?? null : null;
+      if (requiresClassification) resolveTimeBasedUnits({ eventCode: event, rule: selectTimeBasedClassificationRule(event, effectiveChild), transaction: current, requiresClassification: true });
+      const itemSaleQuantity = requiresClassification && event?.eventType === "ITEM_SALE" ? requested.itemSaleQuantity ?? current.itemSalePurchase?.quantity ?? null : null;
       assertConfirmedItemSaleUnchanged(current.itemSalePurchase, { childId: effectiveChildId, quantity: itemSaleQuantity });
-      if (event?.eventType === "ITEM_SALE") {
+      if (requiresClassification && event?.eventType === "ITEM_SALE") {
         if (!itemSaleQuantity || !effectiveChild?.itemSaleConfig) throw new HttpError(400, "ITEM_SALE correction requires a configured item and positive quantity");
         const unitPrice = current.itemSalePurchase && current.eventCodeChildId === effectiveChildId
           ? current.itemSalePurchase.unitPriceSnapshot

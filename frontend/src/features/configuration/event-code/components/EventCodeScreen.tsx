@@ -63,7 +63,7 @@ export function EventCodeScreen() {
       <PageHeader
         breadcrumb={["Configuration", "Event Code"]}
         title="Event Code"
-        description="Maintain the editable 3-digit codes used to automatically classify incoming bank statement transactions."
+        description="Maintain Event Codes for income and expense classification, including each event's opening fund balance."
         actions={(
           <>
             <Button

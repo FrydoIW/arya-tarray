@@ -5,6 +5,7 @@ import {
 } from "./statement-upload.classifier.js";
 import {
   directionFromStoredTransactionType,
+  storedTransactionNeedsFinalEvent,
   storedTransactionRequiresClassification
 } from "../reconciliation-classification.js";
 import { normalizeAccountNumber, parseBcaStatementWorkbook, type ParsedStatementWorkbook } from "./statement-upload.parser.js";
@@ -74,7 +75,7 @@ function mapTransaction(transaction: CurrentTransaction) {
       status: transaction.itemSalePurchase.status,
       resolutionReason: transaction.itemSalePurchase.resolutionReason
     } : null,
-    requiresClassification: storedTransactionRequiresClassification(transaction)
+    requiresClassification: storedTransactionNeedsFinalEvent(transaction)
   };
 }
 
@@ -108,10 +109,10 @@ function mapSummary(rawStatements: RawSummaryRecords, childrenByParentId: Map<st
     totalTransactions += activeTransactions.length;
     let statementNeedsReview = 0;
     for (const transaction of activeTransactions) {
-      if (storedTransactionRequiresClassification(transaction) && (!transaction.eventCodeId || (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) {
+      if (storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) {
         statementNeedsReview += 1;
       } else if (transactionNeedsChildReview(transaction, childrenByParentId)
-        || (transaction.eventCode?.eventType === "ITEM_SALE" && (!transaction.itemSalePurchase || transaction.itemSalePurchase.status === "REVIEW_REQUIRED"))) {
+        || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "ITEM_SALE" && (!transaction.itemSalePurchase || transaction.itemSalePurchase.status === "REVIEW_REQUIRED"))) {
         statementNeedsReview += 1;
       }
     }
@@ -188,9 +189,9 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
     drafts: records.rawStatements.map((draft) => {
       const needsReview = draft.transactions.filter((transaction) => {
         if (transaction.reconciliationExcludedAt) return false;
-        if (storedTransactionRequiresClassification(transaction) && (!transaction.eventCodeId || (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) return true;
+        if (storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) return true;
         return transactionNeedsChildReview(transaction, childrenByParentId)
-          || (transaction.eventCode?.eventType === "ITEM_SALE" && (!transaction.itemSalePurchase || transaction.itemSalePurchase.status === "REVIEW_REQUIRED"));
+          || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "ITEM_SALE" && (!transaction.itemSalePurchase || transaction.itemSalePurchase.status === "REVIEW_REQUIRED"));
       }).length;
       return {
         id: draft.id,

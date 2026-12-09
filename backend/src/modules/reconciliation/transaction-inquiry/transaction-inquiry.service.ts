@@ -464,13 +464,11 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
         : null;
       return {
         date: formatDate(transaction.transactionDate),
-        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${transaction.description ?? transaction.senderName ?? "-"}${transaction.itemSalePurchase ? ` [ITEM_SALE ${transaction.itemSalePurchase.quantity} x ${formatIdr(transaction.itemSalePurchase.unitPriceSnapshot.toString())}; ${transaction.itemSalePurchase.status}]` : ""}`,
+        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${transaction.description ?? transaction.senderName ?? "-"}${transaction.itemSalePurchase ? ` [ITEM_SALE ${transaction.itemSalePurchase.quantity} x ${formatIdr(transaction.itemSalePurchase.unitPriceSnapshot.toString())}; ${transaction.itemSalePurchase.status}]` : ""}${transaction.remark && decimalToCents(transaction.originalAmount) < 0n ? ` · Expense remark: ${transaction.remark}` : ""}`,
         referenceNo: transaction.referenceNo ?? "-",
         type: decimalToCents(transaction.originalAmount) >= 0n ? "Incoming" : "Outgoing",
         amount: formatIdr(absDecimal(transaction.originalAmount)),
-        finalEvent: decimalToCents(transaction.originalAmount) < 0n
-          ? "Outgoing"
-          : transaction.eventCode ? `${transaction.eventCode.code} - ${transaction.eventCode.eventName}${child ? ` / ${child}` : ""}` : "N/A",
+        finalEvent: transaction.eventCode ? `${transaction.eventCode.code} - ${transaction.eventCode.eventName}${child ? ` / ${child}` : ""}` : "N/A",
         campaign: transaction.eventCampaign?.campaignName ?? "—",
         memberCode: member?.memberCode,
         member: member ? `${member.memberName}${member.activeFlag ? "" : " (Inactive)"}` : "Belum Terhubung",

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
-import { storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { storedTransactionIsExpense, storedTransactionNeedsFinalEvent, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
 import { loadActiveStatementApprovalConfigWithEligibleApprovers } from "../reconciliation-approval.js";
 import { discoverMemberIdentities } from "../../member/member-identity/member-identity.service.js";
 import { memberTransaction } from "../../member/member-identity/member-transaction.js";
@@ -685,8 +685,13 @@ export async function updateTransactionFinalEventAtomic(input: {
     if (current.reconciliationExcludedAt) {
       throw new HttpError(409, "This transaction was excluded by duplicate resolution and cannot be classified again.");
     }
-    if (!storedTransactionRequiresClassification(current) && input.eventCodeId) {
+    const incoming = storedTransactionRequiresClassification(current);
+    const expense = storedTransactionIsExpense(current);
+    if (!incoming && !expense && input.eventCodeId) {
       throw new HttpError(400, "Final Event is not applicable to this bank transaction.");
+    }
+    if (expense && (input.eventCodeChildId || input.eventCampaignId || input.itemSaleQuantity != null)) {
+      throw new HttpError(400, "Expense classification uses only a Final Event and remark.");
     }
 
     let effectiveChildId: string | null = null;
@@ -696,10 +701,10 @@ export async function updateTransactionFinalEventAtomic(input: {
         select: { id: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } }
       });
       if (!eventCode) throw new HttpError(400, "The selected Final Event is inactive or no longer available.");
-      const children = await tx.eventCodeChild.findMany({
+      const children = incoming ? await tx.eventCodeChild.findMany({
         where: { eventCodeId: eventCode.id },
         select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true, capacity: true, unitAmount: true, durationMonths: true }
-      });
+      }) : [];
       const childId = input.eventCodeChildId ?? null;
       const child = childId ? children.find((item) => item.id === childId) ?? null : null;
       assertChildClassification({
@@ -707,11 +712,11 @@ export async function updateTransactionFinalEventAtomic(input: {
         childId,
         child,
         children,
-        requiresClassification: storedTransactionRequiresClassification(current),
+        requiresClassification: incoming,
         requireComplete: false,
         historicalChildId: current.eventCodeId === input.eventCodeId ? current.eventCodeChildId : null
       });
-      effectiveChildId = childId ?? selectSingleEligibleChild(eventCode, children);
+      effectiveChildId = incoming ? childId ?? selectSingleEligibleChild(eventCode, children) : null;
       const campaign = input.eventCampaignId ? await tx.eventCampaign.findUnique({
         where: { id: input.eventCampaignId },
         select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true }
@@ -721,14 +726,14 @@ export async function updateTransactionFinalEventAtomic(input: {
         campaignId: input.eventCampaignId ?? null,
         campaign,
         transactionDate: current.transactionDate,
-        requiresClassification: storedTransactionRequiresClassification(current),
+        requiresClassification: incoming,
         requireComplete: false,
         historicalCampaignId: current.eventCodeId === input.eventCodeId ? current.eventCampaignId : null
       });
-      if (effectiveChildId || children.length === 0) {
+      if (incoming && (effectiveChildId || children.length === 0)) {
         const effectiveChild = children.find(item => item.id === effectiveChildId) ?? null;
         resolveTimeBasedUnits({ eventCode, rule: selectTimeBasedClassificationRule(eventCode, effectiveChild),
-          transaction: current, requiresClassification: storedTransactionRequiresClassification(current) });
+          transaction: current, requiresClassification: true });
       }
     } else {
       if (input.eventCodeChildId) {
@@ -808,6 +813,7 @@ export async function updateTransactionFinalEventAtomic(input: {
       }
     });
 
+    if (expense) return updated;
     if (updated.eventCode?.eventType === "ITEM_SALE") {
       // Selecting a Child before entering quantity must persist the
       // classification. A purchase can only be staged once both Child and a
@@ -897,7 +903,7 @@ export async function executeStatementAtomic(input: { statementId: string; userI
     }
 
     const unresolvedCount = activeTransactions.filter((transaction) =>
-      storedTransactionRequiresClassification(transaction) && (!transaction.eventCodeId || (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
+      storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
     ).length;
 
     if (unresolvedCount > 0) {
@@ -946,7 +952,7 @@ export async function executeStatementAtomic(input: { statementId: string; userI
       );
     }
 
-    await assertStatementItemSalesReady(tx, activeTransactions.map(transaction => transaction.id));
+    await assertStatementItemSalesReady(tx, activeTransactions.filter(storedTransactionRequiresClassification).map(transaction => transaction.id));
 
     for (const transaction of activeTransactions) {
       if (!storedTransactionRequiresClassification(transaction) || !transaction.eventCodeId) continue;
