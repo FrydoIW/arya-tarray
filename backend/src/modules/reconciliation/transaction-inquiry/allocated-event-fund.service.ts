@@ -8,7 +8,7 @@ const add = (map: Map<string, Prisma.Decimal>, key: string, amount: Prisma.Decim
 /** Evidence reconciliation only. Caller supplies the report's repeatable-read transaction. */
 export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   baseline: Baseline; start: Date; end: Date; postingCutoff: Date; currencySupported: boolean;
-  bankFilter: boolean; matchedBankIds: Set<string>; itemEvidenceComplete: boolean;
+  bankFilter: boolean; allBanksMatched: boolean; matchedBankIds: Set<string>; itemEvidenceComplete: boolean;
 }) {
   const opening = input.baseline.baseline;
   const from = opening?.effectiveDate ?? input.start;
@@ -179,7 +179,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     const applied = income.get(id) ?? zero, held = wallet.get(id) ?? zero;
     if (!(source.get(id) ?? zero).plus(transferNet.get(id) ?? zero).equals(applied.plus(held).plus(itemReserved.get(id) ?? zero)))
       issue.set(id, "EVENT_SOURCE_PARTITION_MISMATCH");
-    const movementVerified = input.currencySupported && !input.bankFilter && !issue.has(id)
+    const movementVerified = input.currencySupported && !input.bankFilter && input.allBanksMatched && !issue.has(id)
       && [...(accountIds.get(id) ?? [])].every(bankId => input.matchedBankIds.has(bankId));
     const baselineLine = opening?.lines.find(row => row.kind === "EVENT" && row.eventCodeId === id);
     const closingVerified = movementVerified && input.baseline.status === "VERIFIED" && baselineLine != null;

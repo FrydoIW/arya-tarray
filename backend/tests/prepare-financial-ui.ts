@@ -56,7 +56,7 @@ try {
       const menu = await tx.menu.create({ data: { menuCode, menuName, route, menuType: "PAGE",
         parentMenuId: groups.get(parent), displayOrder: (index + 1) * 10, activeFlag: true } });
       await tx.roleMenu.create({ data: { roleId: menuCode === "APPROVAL_SIGN" ? checkerRole.id : makerRole.id, menuId: menu.id } });
-      if (menuCode === "RECON_TRANSACTION_INQUIRY")
+      if (menuCode === "RECON_TRANSACTION_INQUIRY" || menuCode === "CONFIG_EVENT_CODE")
         await tx.roleMenu.create({ data: { roleId: checkerRole.id, menuId: menu.id } });
       if (menuCode === "RECON_STATEMENT_UPLOAD")
         await tx.approvalConfig.create({ data: { menuId: menu.id,

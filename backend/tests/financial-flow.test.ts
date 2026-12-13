@@ -99,6 +99,10 @@ test("isolated MySQL: nine-row allocation and correction", { skip: !url }, async
   const check = async (time: string, standardNet: string, wallet: string, progress: string) => {
     const report = await preview();
     assert.equal(report.structuredBaseline.status, "VERIFIED");
+    assert.equal(report.financialPartition.status, "VERIFIED");
+    assert.equal(report.bank[0].status, "MATCHED");
+    assert.equal(report.detail.total, 9);
+    assert.ok(report.event.every(row => row.allocationStatus === "VERIFIED"));
     const allocation = report.event.find(row => row.code === "017")!;
     assert.equal(allocation.allocatedFundClosing, time === "780051.00" ? "680000.00" : "700000.00", allocation.allocationReason);
     assert.equal(report.event.find(row => row.code === "018")?.allocatedFundClosing, "50000.00");
@@ -112,10 +116,10 @@ test("isolated MySQL: nine-row allocation and correction", { skip: !url }, async
     assert.match(pdf, /FINANCIAL PARTITION/);
     const event = (code: string) => report.event.find(e => e.code === code)!;
     assert.deepEqual([report.bank[0].calculatedClosing, report.bank[0].actualClosing, report.bank[0].difference,
-      report.wallet.timeBasedEvidence, report.wallet.itemSale.amount, event("019").allocatedActivityEvidence,
+      report.wallet.timeBasedEvidence, report.wallet.campaignEvidence, report.wallet.itemSale.amount, event("019").allocatedActivityEvidence,
       event("017").allocatedActivityEvidence, event("017").grossAttributedClosing, event("020").allocatedFundClosing,
       report.exceptions[0].unassignedExpense, report.exceptions[0].unresolvedIdentityIncome],
-      ["1670108.00","1670108.00","0.00",wallet,"18.00",progress,"200000.00",time,standardNet,"10000.00","50000.00"]);
+      ["1670108.00","1670108.00","0.00",wallet,"0.00","18.00",progress,"200000.00",time,standardNet,"10000.00","50000.00"]);
     assert.equal((await prisma.itemSaleConfig.findUniqueOrThrow({ where: { eventCodeChildId: sku.id } })).stockOnHand, 9);
   };
   await check("780051.00","150020.00","100051.00","200019.00");
@@ -156,4 +160,5 @@ test("isolated MySQL: nine-row allocation and correction", { skip: !url }, async
   const duplicate = await uploadStatement({ file: { ...file, originalname: "renamed.csv" }, bankAccountId: bank.id, userId: maker.id });
   assert.equal(duplicate.uploadResult.duplicateTransactions, 9);
   assert.equal(await prisma.bankTransaction.count(), 9);
+  await check("800051.00","130020.00","100051.00","200019.00");
 });

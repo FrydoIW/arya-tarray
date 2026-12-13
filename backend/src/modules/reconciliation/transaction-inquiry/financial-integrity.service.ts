@@ -258,7 +258,8 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         .minus(events.reduce((sum, row) => sum.plus(row.openingBalance!), zero)).toFixed(2) : null;
     const allocationProof = await allocatedEventFunds(tx, { baseline: structuredBaseline,
       start: period.start, end: period.end, postingCutoff, currencySupported: eventCurrencySupported,
-      bankFilter: Boolean(input.bankAccountId), matchedBankIds: new Set(bank.filter(row => row.status === "MATCHED").map(row => row.bankAccountId)),
+      bankFilter: Boolean(input.bankAccountId), allBanksMatched: bank.length > 0 && bank.every(row => row.status === "MATCHED"),
+      matchedBankIds: new Set(bank.filter(row => row.status === "MATCHED").map(row => row.bankAccountId)),
       itemEvidenceComplete });
     const proofByEvent = new Map(allocationProof.events.map(row => [row.eventCodeId, row]));
     const event = events.map(row => {
