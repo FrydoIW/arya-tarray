@@ -9,7 +9,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { PeriodPicker } from "@/components/ui/PeriodPicker";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatCurrency } from "@/lib/format";
 import type { TransactionInquiryBankAccount, TransactionInquiryCampaign, TransactionInquiryEvent, TransactionInquiryEventCodeChild, TransactionInquiryMember, TransactionInquiryMemberLinkStatus, TransactionInquiryPeriodMode, TransactionInquiryRow, TransactionInquiryStatus } from "../types";
 import { eventLabel, formatPeriodLabel, getLifecycleLabel, periodContext } from "../utils/transaction-inquiry.utils";
 import styles from "../styles/transaction-inquiry.module.css";
@@ -89,14 +89,14 @@ export function TransactionInquiryTable(props: Props) {
         <small>{row.member.memberName}{row.member.activeFlag ? "" : " · Inactive"}</small>
       </div>
     ) : <span className={styles.unlinkedMember}>Belum Terhubung</span> },
-    { key: "originalAmount", header: "Amount", minWidth: "130px", align: "right", render: (row) => <span className={`${styles.amountCell} ${Number(row.originalAmount) < 0 ? styles.debitAmount : ""}`}>{formatMoney(Math.abs(Number(row.originalAmount)))}</span> },
+    { key: "originalAmount", header: "Amount", minWidth: "130px", align: "right", render: (row) => <span className={`${styles.amountCell} ${Number(row.originalAmount) < 0 ? styles.debitAmount : ""}`}>{formatCurrency(row.originalAmount.replace(/^-/, ""), row.bankAccount.currencyCode)}</span> },
     { key: "type", header: "Type", minWidth: "96px", render: (row) => <span className={`${styles.typeBadge} ${typeOf(row) === "Incoming" ? styles.credit : styles.debit}`}>{typeOf(row)}</span> },
     { key: "suggestedEvent", header: "Suggested Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{typeOf(row) === "Outgoing" ? "Manual expense" : eventDisplay(row.suggestedEvent)}</span> },
     { key: "finalEvent", header: "Final Event", minWidth: "160px", render: (row) => <span className={styles.eventText}>{eventDisplay(row.finalEvent)}</span> },
     { key: "remark", header: "Remark", minWidth: "180px", render: (row) => <span className={styles.eventText}>{row.remark || "—"}</span> },
     { key: "eventCodeChild", header: "Child", minWidth: "140px", render: (row) => <span className={styles.eventText}>{childDisplay(row)}</span> },
     { key: "eventCampaign", header: "Campaign", minWidth: "170px", render: (row) => <span className={styles.eventText}>{row.eventCampaign?.campaignName ?? "—"}</span> },
-    { key: "itemSale", header: "Item Sale", minWidth: "190px", render: (row) => row.itemSale ? <div className={styles.descriptionCell}><strong>{row.itemSale.quantity} × {formatMoney(row.itemSale.unitPrice)}</strong><small>{formatMoney(row.itemSale.totalAmount)} · {row.itemSale.status}</small></div> : <span className={styles.eventText}>—</span> },
+    { key: "itemSale", header: "Item Sale", minWidth: "190px", render: (row) => row.itemSale ? <div className={styles.descriptionCell}><strong>{row.itemSale.quantity} × {formatCurrency(row.itemSale.unitPrice, row.bankAccount.currencyCode)}</strong><small>{formatCurrency(row.itemSale.totalAmount, row.bankAccount.currencyCode)} · {row.itemSale.status}</small></div> : <span className={styles.eventText}>—</span> },
     { key: "status", header: "Status", minWidth: "135px", render: (row) => <span className={`${styles.statusBadge} ${styles[`status${row.status}`]}`}>{getLifecycleLabel(row.status)}</span> },
     { key: "action", header: "Action", minWidth: "90px", sticky: "right", align: "center", render: (row) => <Button type="button" variant="outline" size="sm" icon={<Eye size={13} />} disabled={props.detailLoading} onClick={() => props.onView(row.id)}>View</Button> }
   ], [props.canViewMemberData, props.detailLoading, props.onView]);

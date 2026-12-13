@@ -1,5 +1,7 @@
 "use client";
 
+import { FinancialBaselineSection } from "./FinancialBaselineSection";
+
 import { useState } from "react";
 import { RotateCcw, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -120,6 +122,7 @@ export function EventCodeScreen() {
       <EventCodeChildSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
       <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
       <ItemSaleInventorySection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+      <FinancialBaselineSection />
       <EventTimeRuleSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
       <BulkUploadEventCodesModal
         open={bulkOpen}

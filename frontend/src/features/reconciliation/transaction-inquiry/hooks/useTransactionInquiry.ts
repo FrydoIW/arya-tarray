@@ -25,7 +25,8 @@ const CURRENT_MONTH = getCurrentMonthValue();
 const CURRENT_DAY = getCurrentDayValue();
 const EMPTY_WORKSPACE: TransactionInquiryWorkspace = {
   filters: { periodMode: "MONTH", month: CURRENT_MONTH, date: CURRENT_DAY, search: "", status: "FINALIZED", bankAccountId: null, finalEventId: null, eventCodeChildId: null, eventCampaignId: null, memberId: null, memberLinkStatus: "ALL" },
-  summary: { totalTransactions: 0, totalCredit: "0.00", totalDebit: "0.00", completeTransactions: 0, incomingTransactions: 0, outgoingTransactions: 0 },
+  summary: { totalTransactions: 0,
+    currencyTotals: [], totalCredit: "0.00", totalDebit: "0.00", completeTransactions: 0, incomingTransactions: 0, outgoingTransactions: 0 },
   bankAccounts: [],
   eventOptions: [],
   eventCodeChildOptions: [],

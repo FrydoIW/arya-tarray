@@ -30,6 +30,14 @@ export function classifyParsedTransaction(
     };
   }
 
+  // Fractional rupiah can be classified by an operator, but it has no valid
+  // transfer suffix. Never truncate cents to infer an Event Code.
+  if (source.amountCents % 100n !== 0n) {
+    return { requiresClassification: true, suffixCode: null,
+      suggestedEventCodeId: null, eventCodeId: null,
+      baseAmount: centsToDecimalString(source.amountCents) };
+  }
+
   const suffixCode = suffixCodeFromCents(source.amountCents);
   const matched = eventCodeByCode.get(suffixCode) ?? null;
 

@@ -130,7 +130,6 @@ export function parseBcaStatementCsv(buffer: Buffer): ParsedStatementWorkbook {
   const footerIndex = rows.findIndex(({ fields }, i) => i > cursor && /^Saldo Awal\s*:/.test(fields[0].trim()));
   if (footerIndex < 0) invalid(rows.at(-1)!.rowNo, "Missing opening balance footer.");
   const transactions = rows.slice(cursor + 1, footerIndex).map(({ fields, rowNo }) => parseTransaction(fields, rowNo, from, to));
-  if (transactions.length === 0) invalid(header.rowNo, "No BCA transactions found.");
   const footer = FOOTER.map((label, index) => {
     const row = rows[footerIndex + index];
     if (!row) invalid(rows.at(-1)!.rowNo, `Missing ${label} footer.`);

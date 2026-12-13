@@ -5,6 +5,9 @@ export type BankBalanceMovement = {
   finalizedIncoming: MoneyValue;
   finalizedOutgoing: MoneyValue;
   pendingMovement: MoneyValue;
+  observedMovement: MoneyValue;
+  excludedMovement: MoneyValue;
+  manualMovement: MoneyValue;
 };
 
 function moneyToCents(value: MoneyValue) {
@@ -27,6 +30,9 @@ export function calculateBankBalance(input: {
   finalizedIncoming?: MoneyValue;
   finalizedOutgoing?: MoneyValue;
   pendingMovement?: MoneyValue;
+  observedMovement?: MoneyValue;
+  excludedMovement?: MoneyValue;
+  manualMovement?: MoneyValue;
 }) {
   if (input.openingBalance == null || input.openingBalanceDate == null) {
     return {
@@ -34,7 +40,10 @@ export function calculateBankBalance(input: {
       finalizedIncoming: null,
       finalizedOutgoing: null,
       reconciledBalance: null,
-      pendingMovement: null
+      pendingMovement: null,
+      observedMovement: null,
+      excludedMovement: null,
+      manualMovement: null
     };
   }
 
@@ -48,7 +57,10 @@ export function calculateBankBalance(input: {
     finalizedIncoming: centsToMoney(incomingCents),
     finalizedOutgoing: centsToMoney(outgoingCents),
     reconciledBalance: centsToMoney(openingCents + incomingCents - outgoingCents),
-    pendingMovement: centsToMoney(pendingCents)
+    pendingMovement: centsToMoney(pendingCents),
+    observedMovement: centsToMoney(moneyToCents(input.observedMovement)),
+    excludedMovement: centsToMoney(moneyToCents(input.excludedMovement)),
+    manualMovement: centsToMoney(moneyToCents(input.manualMovement))
   };
 }
 

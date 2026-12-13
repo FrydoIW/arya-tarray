@@ -1,3 +1,4 @@
+import { effectiveSenderName } from "../sender-name.js";
 import { currentBusinessDayValue, currentBusinessMonthValue, formatBusinessDateTime } from "../../../lib/business-time.js";
 import { HttpError } from "../../../lib/http.js";
 import { centsToDecimal } from "../../../lib/money.js";
@@ -88,14 +89,16 @@ function formatDateTime(value: Date) {
   return formatBusinessDateTime(value, "en-GB");
 }
 
-export function formatIdr(value: string) {
+export function formatReportMoney(value: string, currencyCode: string) {
   const cents = decimalToCents(value);
   const negative = cents < 0n;
   const absolute = negative ? -cents : cents;
   const whole = (absolute / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  const fraction = (absolute % 100n).toString().padStart(2, "0").replace(/0+$/, "");
-  return `${negative ? "-" : ""}Rp${whole}${fraction ? `,${fraction}` : ""}`;
+  const fraction = (absolute % 100n).toString().padStart(2, "0");
+  return `${negative ? "-" : ""}${currencyCode === "IDR" ? "Rp" : currencyCode + " "}${whole},${fraction}`;
 }
+
+export const formatIdr = (value: string) => formatReportMoney(value, "IDR");
 
 function mapTransaction(item: Awaited<ReturnType<typeof loadTransactionInquiryWorkspaceRecords>>["transactions"][number]) {
   const member = resolveCanonicalTransactionMember(item.memberIdentity);
@@ -105,7 +108,8 @@ function mapTransaction(item: Awaited<ReturnType<typeof loadTransactionInquiryWo
     transactionDate: item.transactionDate,
     transactionType: item.transactionType,
     referenceNo: item.referenceNo,
-    senderName: item.senderName,
+    senderName: effectiveSenderName(item),
+    originalSenderName: item.senderName,
     description: item.description,
     originalAmount: decimalToString(item.originalAmount),
     suffixCode: item.suffixCode,
@@ -173,8 +177,9 @@ export async function getTransactionInquiryWorkspace(input: TransactionInquiryWo
     },
     summary: {
       totalTransactions: records.total,
-      totalCredit: decimalToString(records.totalCredit),
-      totalDebit: absDecimal(records.totalDebit),
+      totalCredit: records.currencyTotals.length > 1 ? null : decimalToString(records.totalCredit),
+      currencyTotals: records.currencyTotals,
+      totalDebit: records.currencyTotals.length > 1 ? null : absDecimal(records.totalDebit),
       completeTransactions: records.completeTransactions,
       incomingTransactions: records.incomingTransactions,
       outgoingTransactions: records.outgoingTransactions
@@ -269,7 +274,8 @@ export async function getTransactionInquiryDetail(transactionId: string) {
       transactionDate: transaction.transactionDate,
       transactionType: transaction.transactionType,
       referenceNo: transaction.referenceNo,
-      senderName: transaction.senderName,
+      senderName: effectiveSenderName(transaction),
+      originalSenderName: transaction.senderName,
       description: transaction.description,
       originalAmount: decimalToString(transaction.originalAmount),
       suffixCode: transaction.suffixCode,
@@ -381,6 +387,12 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
   if (records.count > REPORT_LIMIT || records.transactions.length > REPORT_LIMIT) {
     throw new HttpError(400, `Report contains more than ${REPORT_LIMIT.toLocaleString("en-US")} transactions. Narrow the filters and try again.`);
   }
+  const currencies = new Set(records.transactions.map(row => row.statementUpload.bankAccount.currencyCode));
+  if (currencies.size > 1) {
+    throw new HttpError(400, "This transaction report spans multiple currencies. Select one bank account or a single-currency period.");
+  }
+  const reportCurrency = [...currencies][0] ?? records.bankAccounts[0]?.currencyCode ?? "IDR";
+  const reportMoney = (value: string) => formatReportMoney(value, reportCurrency);
 
   let totalCredit = 0n;
   let totalDebit = 0n;
@@ -418,13 +430,13 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
       code: item.code,
       eventName: item.eventName,
       transactions: item.transactions,
-      amount: formatIdr(centsToDecimal(item.cents))
+      amount: reportMoney(centsToDecimal(item.cents))
     }));
   classificationRows.push({
     code: "TOTAL",
     eventName: "All incoming classifications",
     transactions: incomingTransactions,
-    amount: formatIdr(centsToDecimal(totalCredit))
+    amount: reportMoney(centsToDecimal(totalCredit))
   });
 
   const bankLabel = filter.bankAccountId
@@ -449,9 +461,9 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
     generatedAt: formatDateTime(new Date()),
     summary: {
       totalTransactions: records.transactions.length,
-      totalCredit: formatIdr(centsToDecimal(totalCredit)),
-      totalDebit: formatIdr(centsToDecimal(totalDebit)),
-      netMovement: formatIdr(centsToDecimal(totalCredit - totalDebit)),
+      totalCredit: reportMoney(centsToDecimal(totalCredit)),
+      totalDebit: reportMoney(centsToDecimal(totalDebit)),
+      netMovement: reportMoney(centsToDecimal(totalCredit - totalDebit)),
       incomingTransactions,
       outgoingTransactions,
       completeTransactions
@@ -464,10 +476,10 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
         : null;
       return {
         date: formatDate(transaction.transactionDate),
-        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${transaction.description ?? transaction.senderName ?? "-"}${transaction.itemSalePurchase ? ` [ITEM_SALE ${transaction.itemSalePurchase.quantity} x ${formatIdr(transaction.itemSalePurchase.unitPriceSnapshot.toString())}; ${transaction.itemSalePurchase.status}]` : ""}${transaction.remark && decimalToCents(transaction.originalAmount) < 0n ? ` · Expense remark: ${transaction.remark}` : ""}`,
+        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${[transaction.description, effectiveSenderName(transaction)].filter(Boolean).join(" · ") || "-"}${transaction.itemSalePurchase ? ` [ITEM_SALE ${transaction.itemSalePurchase.quantity} x ${reportMoney(transaction.itemSalePurchase.unitPriceSnapshot.toString())}; ${transaction.itemSalePurchase.status}]` : ""}${transaction.remark && decimalToCents(transaction.originalAmount) < 0n ? ` · Expense remark: ${transaction.remark}` : ""}`,
         referenceNo: transaction.referenceNo ?? "-",
         type: decimalToCents(transaction.originalAmount) >= 0n ? "Incoming" : "Outgoing",
-        amount: formatIdr(absDecimal(transaction.originalAmount)),
+        amount: reportMoney(absDecimal(transaction.originalAmount)),
         finalEvent: transaction.eventCode ? `${transaction.eventCode.code} - ${transaction.eventCode.eventName}${child ? ` / ${child}` : ""}` : "N/A",
         campaign: transaction.eventCampaign?.campaignName ?? "—",
         memberCode: member?.memberCode,

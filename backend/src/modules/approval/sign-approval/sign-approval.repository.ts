@@ -347,6 +347,7 @@ export async function decideSignApprovalAtomic(input: {
         id: true,
         status: true,
         submittedAt: true,
+        submittedById: true,
         statementUploadId: true,
         statementUpload: {
           select: { id: true, status: true }
@@ -375,6 +376,7 @@ export async function decideSignApprovalAtomic(input: {
                 beforeRemark: true,
                 proposedRemark: true,
                 correctionReason: true,
+                proposedExclusionCategory: true, beforeExcludedAt: true, beforeExclusionCategory: true,
                 manualTransactionDate: true,
                 manualTransactionType: true,
                 manualDescription: true,
@@ -386,7 +388,7 @@ export async function decideSignApprovalAtomic(input: {
                     eventCodeChildId: true,
                     eventCampaignId: true,
                     remark: true,
-                    reconciliationExcludedAt: true,
+                    reconciliationExcludedAt: true, exclusionCategory: true,
                     transactionDate: true,
                     transactionType: true,
                     originalAmount: true,
@@ -407,6 +409,10 @@ export async function decideSignApprovalAtomic(input: {
 
     if (!current) throw new HttpError(404, "Approval request not found");
     const correctionProposal = current.correctionProposals[0] ?? null;
+    const requestMakerId = correctionProposal?.proposedById ?? current.submittedById;
+    if (requestMakerId === input.userId) {
+      throw new HttpError(403, "The request maker cannot approve or reject their own request.");
+    }
     requireApprovalSnapshotMembership(correctionProposal?.approvers ?? current.approvers, input.userId);
     if (current.status !== "PENDING") throw new HttpError(409, ALREADY_DECIDED_MESSAGE);
     if (current.statementUpload.status !== "CHECK") {
@@ -519,19 +525,25 @@ export async function decideSignApprovalAtomic(input: {
               } });
             }
           } else if (item.action === "EXCLUDED") {
-            if (!item.bankTransaction || item.bankTransaction.reconciliationExcludedAt) {
+            if (!item.bankTransaction
+              || (item.bankTransaction.reconciliationExcludedAt?.getTime() ?? null) !== (item.beforeExcludedAt?.getTime() ?? null)
+              || (item.bankTransaction.exclusionCategory ?? null) !== (item.beforeExclusionCategory ?? null)) {
               throw new HttpError(409, "An excluded transaction changed after this correction was proposed. No correction was applied.");
             }
             await tx.bankTransaction.update({
               where: { id: item.bankTransaction.id },
-              data: {
+              data: item.beforeExcludedAt ? { exclusionCategory: item.proposedExclusionCategory ?? "UNRESOLVED" } : {
                 reconciliationExcludedAt: now,
                 reconciliationExcludedById: input.userId,
-                reconciliationExclusionReason: item.correctionReason
+                reconciliationExclusionReason: item.correctionReason,
+                exclusionCategory: item.proposedExclusionCategory ?? "UNRESOLVED"
               }
             });
+            await tx.bankTransactionHistory.create({ data: { bankTransactionId: item.bankTransaction.id,
+              fieldName: "exclusion_category", oldValue: item.beforeExclusionCategory, newValue: item.proposedExclusionCategory ?? "UNRESOLVED",
+              remark: item.correctionReason, changedAt: now, changedById: input.userId } });
             itemSaleQuantities.set(item.bankTransaction.id, null);
-            await tx.bankTransactionHistory.create({ data: {
+            if (!item.beforeExcludedAt) await tx.bankTransactionHistory.create({ data: {
               bankTransactionId: item.bankTransaction.id,
               fieldName: "reconciliation_excluded_at",
               oldValue: null,

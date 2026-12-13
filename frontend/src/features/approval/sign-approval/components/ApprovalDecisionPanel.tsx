@@ -55,7 +55,8 @@ export function ApprovalDecisionPanel({
           <p>
             {canDecide
               ? "Approve immediately or reject with a required remark. The first valid decision is final for this request."
-              : `This request is already ${approvalStatusLabel(detail.approval.status).toLowerCase()} and is now read-only.`}
+              : detail.approval.decisionBlockedReason
+                ?? `This request is already ${approvalStatusLabel(detail.approval.status).toLowerCase()} and is now read-only.`}
           </p>
         </div>
       </div>

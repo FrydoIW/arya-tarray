@@ -13,6 +13,8 @@ export type CarryTransferRecord = {
   sourceCampaignId?: string | null;
   destinationSubscriptionId: string | null;
   destinationCampaignId?: string | null;
+  sourceStandardEventId?: string | null;
+  destinationStandardEventId?: string | null;
   amount: { toString(): string };
   status: string;
   idempotencyKey: string;
@@ -102,10 +104,10 @@ export function validateCarryTransferIntegrity(input: {
       violations.push({ code: "non_positive_transfer_amount", transferId: transfer.id, detail: "Transfer amount must be positive." });
     const source = transfer.sourceSubscriptionId ? subscriptionById.get(transfer.sourceSubscriptionId) : null;
     const destination = transfer.destinationSubscriptionId ? subscriptionById.get(transfer.destinationSubscriptionId) : null;
-    const sourceOwned = transfer.sourceCampaignId ? true : Boolean(source && source.memberId === transfer.memberId);
-    const destinationOwned = transfer.destinationCampaignId ? true : Boolean(destination && destination.memberId === transfer.memberId);
+    const sourceOwned = transfer.sourceStandardEventId || transfer.sourceCampaignId ? true : Boolean(source && source.memberId === transfer.memberId);
+    const destinationOwned = transfer.destinationStandardEventId || transfer.destinationCampaignId ? true : Boolean(destination && destination.memberId === transfer.memberId);
     if (!sourceOwned || !destinationOwned
-      || (!transfer.sourceCampaignId && !source) || (!transfer.destinationCampaignId && !destination))
+      || (!transfer.sourceStandardEventId && !transfer.sourceCampaignId && !source) || (!transfer.destinationStandardEventId && !transfer.destinationCampaignId && !destination))
       violations.push({ code: "transfer_member_subscription_mismatch", transferId: transfer.id, detail: "Transfer endpoints must belong to the transfer Member." });
     const prior = idempotency.get(transfer.idempotencyKey);
     if (prior) {
@@ -139,6 +141,8 @@ export function validateCarryTransferIntegrity(input: {
       const swapped = Boolean(original)
         && transfer.sourceSubscriptionId === (original!.destinationSubscriptionId ?? null)
         && (transfer.sourceCampaignId ?? null) === (original!.destinationCampaignId ?? null)
+        && (transfer.sourceStandardEventId ?? null) === (original!.destinationStandardEventId ?? null)
+        && (transfer.destinationStandardEventId ?? null) === (original!.sourceStandardEventId ?? null)
         && transfer.destinationSubscriptionId === (original!.sourceSubscriptionId ?? null)
         && (transfer.destinationCampaignId ?? null) === (original!.sourceCampaignId ?? null);
       if (!original || cents(original.amount) !== cents(transfer.amount) || !swapped)
@@ -283,6 +287,9 @@ export function assertNoUnresolvedDependencies(dependencies: Array<{ resolved: b
 }
 
 export type TransferReversibilityInput = {
+  destinationStandardEventId?: string | null;
+  standardAvailableCents?: bigint | null;
+  standardAllocationCents?: bigint | null;
   status: string;
   hasReversal: boolean;
   isReversal: boolean;
@@ -305,6 +312,12 @@ export function resolveTransferReversibility(input: TransferReversibilityInput):
   if (input.status !== "ACTIVE") return blocked("Transfer is not active.");
   if (input.hasReversal) return blocked("This Carry Transfer already has a reversal.");
   if (input.isReversal) return blocked("A reversal transfer cannot be reversed again.");
+  if (input.destinationStandardEventId) {
+    if (input.standardAllocationCents !== input.amountCents) return blocked("STANDARD allocation evidence is incomplete.");
+    if (input.standardAvailableCents == null || input.standardAvailableCents < input.amountCents)
+      return blocked("STANDARD funds have downstream usage and cannot cover this reversal.");
+    return { reversible: true, reversalBlockedReason: null };
+  }
   if (input.destinationCampaignId) {
     if (input.destinationAllocationStatus !== "ACTIVE") return blocked("Campaign allocation evidence is incomplete.");
     return { reversible: true, reversalBlockedReason: null };

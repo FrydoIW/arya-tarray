@@ -78,6 +78,7 @@ export function childNeedsReview(transaction: DraftTransaction, children: EventC
 export function getDraftRowStatus(transaction: DraftTransaction, eventCodes: EventCodeOption[] = [], children: EventCodeChildOption[] = []): DraftRowStatus {
   if (transaction.excluded) return "NOT_APPLICABLE";
   if (!requiresEventClassification(transaction)) return "NOT_APPLICABLE";
+  if (transaction.senderNameComplete === false) return "NEEDS_REVIEW";
   if (!transaction.eventCodeId) return "NEEDS_REVIEW";
   if (transaction.direction === "DB") return "READY";
   const event = getEventCode(eventCodes, transaction.eventCodeId);

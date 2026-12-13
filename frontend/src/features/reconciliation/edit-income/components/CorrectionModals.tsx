@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExclusionCategory } from "../types";
 import { useEffect, useState } from "react";
 import { Plus, ShieldMinus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -55,7 +56,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
       setError("Date, description, and a positive amount with at most 2 decimals are required.");
       return;
     }
-    if (!eventCodeId) {
+    if (direction === "INCOMING" && !eventCodeId) {
       setError("Final Event is required for an adjustment.");
       return;
     }
@@ -100,7 +101,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
           <label className={styles.field}><span>Direction</span><select value={direction} disabled={props.disabled} onChange={(event) => { setDirection(event.target.value as "INCOMING" | "OUTGOING"); setEventCodeId(""); }}><option value="INCOMING">Incoming</option><option value="OUTGOING">Outgoing</option></select></label>
           <label className={styles.field}><span>Date</span><input type="date" value={transactionDate} disabled={props.disabled} onChange={(event) => setTransactionDate(event.target.value)} /></label>
           <label className={styles.field}><span>Amount</span><MoneyInput value={amount} disabled={props.disabled} placeholder="500000" onValueChange={setAmount} /></label>
-          <label className={styles.field}><span>Final Event</span><select value={eventCodeId} disabled={props.disabled} onChange={(event) => { setEventCodeId(event.target.value); setEventCodeChildId(""); setEventCampaignId(""); }}><option value="">Select Event...</option>{props.eventCodes.filter(eventCode => direction === "OUTGOING" || eventCode.eventType !== "TIME_BASED").map((eventCode) => <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</select></label>
+          <label className={styles.field}><span>Final Event {direction === "OUTGOING" ? "(optional)" : ""}</span><select value={eventCodeId} disabled={props.disabled} onChange={(event) => { setEventCodeId(event.target.value); setEventCodeChildId(""); setEventCampaignId(""); }}><option value="">{direction === "OUTGOING" ? "Unallocated expense" : "Select Event..."}</option>{props.eventCodes.filter(eventCode => direction === "OUTGOING" || eventCode.eventType !== "TIME_BASED").map((eventCode) => <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</select></label>
           {direction === "INCOMING" && eligibleChildren.length > 1 && <label className={styles.field}><span>Child</span><select value={eventCodeChildId} disabled={props.disabled} onChange={(event) => setEventCodeChildId(event.target.value)}><option value="">Select Child...</option>{eligibleChildren.map((child) => <option key={child.id} value={child.id}>{child.childCode} - {child.childName}</option>)}</select></label>}
           {direction === "INCOMING" && eligibleChildren.length === 1 && <label className={styles.field}><span>Child</span><input value={`${eligibleChildren[0].childCode} - ${eligibleChildren[0].childName} (auto)`} disabled readOnly /></label>}
           {direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" && <label className={styles.field}><span>Campaign</span><select value={eventCampaignId} disabled={props.disabled} onChange={(event) => setEventCampaignId(event.target.value)}><option value="">Select Campaign...</option>{props.campaigns.filter((item) => item.eventCodeId === eventCodeId && item.activeFlag && (!item.startDate || transactionDate >= item.startDate) && (!item.endDate || transactionDate <= item.endDate)).map((item) => <option key={item.id} value={item.id}>{item.campaignName}</option>)}</select></label>}
@@ -121,15 +122,16 @@ export function ExcludeTransactionModal(props: {
   transaction: EditIncomeTransaction | null;
   disabled: boolean;
   onClose: () => void;
-  onSubmit: (transactionId: string, reason: string) => void;
+  onSubmit: (transactionId: string, reason: string, exclusionCategory?: ExclusionCategory) => void;
 }) {
+  const [category, setCategory] = useState<ExclusionCategory>("UNRESOLVED");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   useEffect(() => { if (props.transaction) { setReason(""); setError(""); } }, [props.transaction]);
   function submit() {
     if (!props.transaction) return;
     if (!reason.trim()) { setError("Correction Reason is required."); return; }
-    props.onSubmit(props.transaction.id, reason.trim());
+    props.onSubmit(props.transaction.id, reason.trim(), category);
     props.onClose();
   }
   return (
@@ -137,6 +139,12 @@ export function ExcludeTransactionModal(props: {
       <div className={styles.modalBody}>
         {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
         <div className={styles.excludeEvidence}><strong>{props.transaction?.description || "Bank transaction"}</strong><span>{props.transaction ? formatMoney(props.transaction.originalAmount) : ""}</span></div>
+        <label className={styles.field}><span>Bank evidence classification</span><select value={category} onChange={event => setCategory(event.target.value as ExclusionCategory)} disabled={props.disabled}>
+          <option value="UNRESOLVED">Unresolved evidence</option>
+          <option value="VALID_BANK_ALLOCATION_EXCLUDED">Valid bank movement, exclude business allocation</option>
+          <option value="INVALID_DUPLICATE">Duplicate bank record</option>
+          <option value="INVALID_EVIDENCE">Invalid bank evidence, not a valid movement</option>
+        </select></label>
         <label className={styles.field}><span>Correction Reason</span><textarea autoFocus value={reason} maxLength={1000} disabled={props.disabled} placeholder="Duplicate import, imported incorrectly, or another operator reason" onChange={(event) => setReason(event.target.value)} /></label>
       </div>
       <div className={styles.modalFooter}><Button type="button" variant="secondary" disabled={props.disabled} onClick={props.onClose}>Cancel</Button><Button type="button" variant="danger" icon={<ShieldMinus size={15} />} disabled={props.disabled} onClick={submit}>Exclude</Button></div>

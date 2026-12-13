@@ -1,9 +1,11 @@
+import { standardFundAvailable } from "./standard-fund.balance.js";
+import { currentBusinessDayValue } from "../../../lib/business-time.js";
 import type { Prisma } from "@prisma/client";
 import { decimalStringToCents } from "../../../lib/money.js";
 import { resolveTransferReversibility } from "./member-carry-transfer.foundation.js";
 
 export type CarryTransferReadClient = Pick<Prisma.TransactionClient,
-  "member" | "memberEventCarryTransfer" | "memberEventBalanceLedger" | "memberEventCampaignAllocation">;
+  "$queryRaw" | "standardFundAllocation" | "member" | "memberEventCarryTransfer" | "memberEventBalanceLedger" | "memberEventCampaignAllocation">;
 
 const subscriptionView = {
   id: true, referenceNo: true, displayName: true,
@@ -30,6 +32,10 @@ export async function loadMemberCarryTransfers(
     take: pageSize,
     orderBy: [{ effectiveDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     select: {
+      sourceStandardEventId: true, destinationStandardEventId: true,
+      sourceStandardEvent: { select: { id: true, code: true, eventName: true } },
+      destinationStandardEvent: { select: { id: true, code: true, eventName: true } },
+      standardAllocation: { select: { amountDelta: true } },
       id: true, memberId: true, sourceSubscriptionId: true, sourceCampaignId: true, destinationSubscriptionId: true, destinationCampaignId: true,
       amount: true, effectiveDate: true, reason: true, status: true, reversalOfTransferId: true,
       destinationUnitAmountSnapshot: true, destinationDurationMonthsSnapshot: true,
@@ -77,12 +83,20 @@ export async function loadMemberCarryTransfers(
   const downstreamStatusById = new Map(downstream.map(row => [row.id, row.status]));
   const carryBySubscription = new Map(balanceGroups.map(row =>
     [row.subscriptionId, decimalStringToCents(row._sum.amountDelta?.toString() ?? "0")] as const));
+  const standardAvailable = new Map<string, bigint | null>();
+  for (const eventId of new Set(rows.flatMap(row => row.destinationStandardEventId ? [row.destinationStandardEventId] : []))) {
+    const amount = await standardFundAvailable(client, eventId, new Date(currentBusinessDayValue()));
+    standardAvailable.set(eventId, amount ? decimalStringToCents(amount.toFixed(2)) : null);
+  }
   return { member, rows: rows.map(row => {
     const inbound = inboundByTransfer.get(row.id) ?? null;
     const decision = resolveTransferReversibility({
       status: row.status,
       hasReversal: Boolean(row.reversal),
       isReversal: Boolean(row.reversalOfTransferId),
+      destinationStandardEventId: row.destinationStandardEventId,
+      standardAvailableCents: row.destinationStandardEventId ? standardAvailable.get(row.destinationStandardEventId) : null,
+      standardAllocationCents: row.standardAllocation ? decimalStringToCents(row.standardAllocation.amountDelta.toFixed(2)) : null,
       destinationSubscriptionId: row.destinationSubscriptionId,
       destinationCampaignId: row.destinationCampaignId,
       amountCents: decimalStringToCents(row.amount.toString()),

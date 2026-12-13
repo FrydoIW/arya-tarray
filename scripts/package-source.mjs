@@ -21,8 +21,9 @@ const rootFiles = new Set([
   "frontend/tsconfig.json", "scripts/package-source.mjs"
 ]);
 const approvedDirs = [
-  ".github/workflows/", "backend/src/", "backend/scripts/",
-  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "docs/"
+  ".github/workflows/", "backend/src/", "backend/scripts/", "backend/tests/",
+  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "docs/",
+  "database/", "desktop/"
 ];
 const forbiddenSegments = new Set([
   ".git", ".agents", ".playwright-mcp", ".idea", ".vscode", "node_modules",
@@ -51,6 +52,10 @@ function forbidden(relative) {
 }
 
 function approved(relative) {
+  // Local-only Markdown documentation is part of the financial handoff package.
+  if (!relative.includes("/") && relative.endsWith(".md")) return true;
+  if (/^docs\/[^/]+\.md$/.test(relative)) return true;
+  if (relative === "backend/API.md") return true;
   return rootFiles.has(relative) || approvedDirs.some(prefix => relative.startsWith(prefix));
 }
 
@@ -70,10 +75,28 @@ async function walkApprovedDirectory(relativeDir, output) {
   }
 }
 
+async function localMarkdownCandidates() {
+  // *.md is gitignored on purpose; the handoff still requires the local documentation.
+  const output = [];
+  const roots = [["", "."], ["docs", "docs"], ["backend", "backend"]];
+  for (const [prefix, dir] of roots) {
+    try {
+      for (const entry of await fs.readdir(path.join(root, dir), { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+        const relative = normalize(prefix ? `${prefix}/${entry.name}` : entry.name);
+        if (prefix === "backend" && entry.name !== "API.md") continue;
+        if (!forbidden(relative)) output.push(relative);
+      }
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  return output;
+}
+
 async function repositoryCandidates() {
+  const markdown = await localMarkdownCandidates();
   const result = run("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { encoding: "buffer" });
   if (!result.error && result.status === 0) {
-    const listed = [...new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(normalize))];
+    const listed = [...new Set([...result.stdout.toString("utf8").split("\0").filter(Boolean).map(normalize), ...markdown])];
     const existing = [];
     for (const relative of listed) {
       try {
@@ -86,7 +109,7 @@ async function repositoryCandidates() {
     return existing.sort();
   }
   // A source export may lack .git. Walk only the named source roots, never the checkout at large.
-  const output = new Set();
+  const output = new Set(markdown);
   for (const relative of rootFiles) {
     try { if ((await fs.lstat(path.join(root, relative))).isFile()) output.add(relative); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -113,8 +136,15 @@ function assertRequired(manifest) {
   for (const relative of required) {
     if (!files.has(relative)) throw new Error(`Required source is missing from staging: ${relative}`);
   }
-  for (const prefix of ["frontend/src/", "frontend/public/", "backend/src/", "backend/scripts/"]) {
+  for (const prefix of ["frontend/src/", "frontend/public/", "backend/src/", "backend/scripts/", "backend/tests/"]) {
     if (!manifest.some(relative => relative.startsWith(prefix))) throw new Error(`Required source directory is empty: ${prefix}`);
+  }
+  for (const relative of [
+    "backend/tests/financial-flow.test.ts", "backend/tests/financial-completion.test.ts",
+    "backend/tests/fixtures/financial-integrity-nine-rows-20261213.csv",
+    "docs/ENHANCEMENT5_CHECKPOINT.md", "docs/TECHNICAL_REVIEW_FINDINGS.md"
+  ]) {
+    if (!files.has(relative)) throw new Error(`Required handoff evidence is missing from staging: ${relative}`);
   }
 }
 

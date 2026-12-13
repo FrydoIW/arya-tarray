@@ -21,7 +21,6 @@ function normalizeType(value: string | null) {
 
 export function isEligibleIncomingTransaction(source: ClassificationSource) {
   if (source.direction !== "CR" || source.amountCents <= 0n) return false;
-  if (source.amountCents % 100n !== 0n) return false;
   return !NON_CLASSIFICATION_CREDIT_TYPES.has(normalizeType(source.transactionType));
 }
 
@@ -63,5 +62,7 @@ export function storedTransactionNeedsFinalEvent(input: {
   transactionType: string | null;
   originalAmount: { toString(): string };
 }) {
-  return storedTransactionRequiresClassification(input) || storedTransactionIsExpense(input);
+  // Debit can be a valid bank expense without a known Event Code. Keep it
+  // visible as unallocated expense until the operator classifies it.
+  return storedTransactionRequiresClassification(input);
 }

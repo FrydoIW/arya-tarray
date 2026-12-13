@@ -43,6 +43,14 @@ export function updateDraftTransactionFinalEvent(
   );
 }
 
+export function updateDraftTransactionSenderName(input: { statementId: string; transactionId: string;
+  senderName: string | null; reason: string }): Promise<StatementUploadWorkspace> {
+  return apiFetch<StatementUploadWorkspace>(
+    `/reconciliation/statement-upload/${encodeURIComponent(input.statementId)}/transactions/${encodeURIComponent(input.transactionId)}/sender-name`,
+    { method: "PATCH", body: JSON.stringify({ senderName: input.senderName, reason: input.reason }) }
+  );
+}
+
 export function executeStatementDraft(statementId: string): Promise<StatementUploadWorkspace> {
   return apiFetch<StatementUploadWorkspace>(
     `/reconciliation/statement-upload/${encodeURIComponent(statementId)}/execute`,

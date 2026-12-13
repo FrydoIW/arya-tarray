@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { useAuthSession } from "@/features/auth/context/AuthSessionContext";
 import { useTransactionInquiry } from "../hooks/useTransactionInquiry";
 import { GenerateReportModal } from "./GenerateReportModal";
+import { FinancialIntegrityPreviewModal } from "./FinancialIntegrityPreviewModal";
 import { TransactionDetailModal } from "./TransactionDetailModal";
 import { TransactionInquirySummary } from "./TransactionInquirySummary";
 import { TransactionInquiryTable } from "./TransactionInquiryTable";
@@ -18,14 +19,16 @@ export function TransactionInquiryScreen() {
   const canViewMemberData = user.menuCodes.includes("MEMBER_DATA");
   const canRetryItemSale = user.menuCodes.includes("RECON_EDIT_INCOME");
   const [reportOpen, setReportOpen] = useState(false);
+  const [financialOpen, setFinancialOpen] = useState(false);
 
   return (
     <div className={`${styles.page} page-stack`}>
       <PageHeader
         breadcrumb={["Reconciliation", "Transaction Inquiry"]}
         title="Transaction Inquiry"
-        description="Search and review reconciliation transactions, then generate a financial PDF report."
-        actions={<Button type="button" icon={<FileDown size={16} />} disabled={inquiry.loading || inquiry.workspace.summary.totalTransactions === 0} onClick={() => setReportOpen(true)}>Generate Report</Button>}
+        description="Review transactions, download the existing transaction PDF, or inspect financial evidence by bank and event."
+        actions={<><Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setFinancialOpen(true)}>Financial Integrity Preview</Button>
+          <Button type="button" icon={<FileDown size={16} />} disabled={inquiry.loading || inquiry.workspace.summary.totalTransactions === 0} onClick={() => setReportOpen(true)}>Generate Report</Button></>}
       />
       {inquiry.error ? <div className="ui-alert ui-alert-error">{inquiry.error}</div> : null}
       <TransactionInquirySummary summary={inquiry.workspace.summary} periodMode={inquiry.period.mode} month={inquiry.period.month} date={inquiry.period.date} />
@@ -74,7 +77,7 @@ export function TransactionInquiryScreen() {
         onReload={() => void inquiry.refresh()}
         onView={(id) => void inquiry.openDetail(id)}
       />
-      <div className={styles.infoNote}><strong>Report information</strong><span>PDF reports use all active filters, including Member and Member Link Status, and always query the full filtered dataset rather than only the visible table page.</span></div>
+      <div className={styles.infoNote}><strong>Report information</strong><span>The existing PDF uses all active inquiry filters. Financial Integrity Preview uses the selected period and bank account, shows global Event attribution, and marks unverified allocation and wallet totals clearly.</span></div>
       <TransactionDetailModal detail={inquiry.detail} open={Boolean(inquiry.detail)} canViewMemberData={canViewMemberData} canRetryItemSale={canRetryItemSale} retrying={inquiry.detailLoading} onRetry={(id) => void inquiry.retryItemSale(id)} onClose={inquiry.closeDetail} />
       <GenerateReportModal
         open={reportOpen}
@@ -95,6 +98,7 @@ export function TransactionInquiryScreen() {
         onClose={() => setReportOpen(false)}
         onGenerate={inquiry.generateReport}
       />
+      <FinancialIntegrityPreviewModal open={financialOpen} onClose={() => setFinancialOpen(false)} period={inquiry.period} bankAccountId={inquiry.bankAccountId} />
     </div>
   );
 }

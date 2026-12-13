@@ -22,6 +22,25 @@ test("reads decimal CR/DB, physical lines, multiline quotes, BOM and cross-year 
   assert.equal(parsed.csvEvidence?.closingBalanceCents, 120000n);
 });
 
+test("accepts a genuine zero-movement CSV only with consistent bank footers", () => {
+  const empty = statementCsv({ period: "01/01/2026 - 07/01/2026", rows: [],
+    debit: '"Mutasi Debet : 0.00",0', credit: '"Mutasi Kredit : 0.00",0', closing: "1,000.00" });
+  const parsed = parseBcaStatementCsv(empty);
+  assert.equal(parsed.transactions.length, 0);
+  assert.equal(parsed.csvEvidence?.openingBalanceCents, 100000n);
+  assert.equal(parsed.csvEvidence?.closingBalanceCents, 100000n);
+  assert.throws(() => parseBcaStatementCsv(Buffer.from(empty.toString().replace("Saldo Akhir : 1,000.00", "Saldo Akhir : 1,001.00"))), /Closing balance/);
+  assert.throws(() => parseBcaStatementCsv(Buffer.from(empty.toString().replace('"Mutasi Kredit : 0.00",0', '"Mutasi Kredit : 1.00",0'))), /Credit total/);
+});
+
+test("keeps the current-date nine-row synthetic fixture separate from history", async () => {
+  const fixture = await readFile(new URL("./fixtures/financial-integrity-nine-rows-20261210.csv", import.meta.url));
+  const parsed = parseBcaStatementCsv(fixture);
+  assert.equal(parsed.periodFrom.toISOString().slice(0, 10), "2026-12-10");
+  assert.equal(parsed.transactions.length, 9);
+  assert.equal(parsed.csvEvidence?.closingBalanceCents, 167010800n);
+});
+
 test("rejects malformed CSV, wrong signature, incorrect metadata and broken financial evidence", () => {
   const valid = statementCsv().toString();
   for (const [input, reason] of [
@@ -42,13 +61,15 @@ test("rejects malformed CSV, wrong signature, incorrect metadata and broken fina
   ] as const) assert.throws(() => parseBcaStatementCsv(Buffer.from(input)), reason);
 });
 
-test("keeps existing event eligibility for fractional credits, interest, debits and whole-rupiah transfers", () => {
+test("requires manual Event classification for fractional donation credit without truncating its suffix", () => {
   const events = new Map([["123", { id: "event-123", code: "123" }]]);
   for (const row of [
-    { direction: "CR", transactionType: "BI-FAST CR", amountCents: 112301n },
     { direction: "CR", transactionType: "BUNGA", amountCents: 112300n },
     { direction: "DB", transactionType: "PAJAK BUNGA", amountCents: -112300n }
   ] as const) assert.equal(classifyParsedTransaction(row, events).suggestedEventCodeId, null);
+  const fractional = classifyParsedTransaction({ direction: "CR", transactionType: "BI-FAST CR", amountCents: 112350n }, events);
+  assert.deepEqual(fractional, { requiresClassification: true, suffixCode: null,
+    suggestedEventCodeId: null, eventCodeId: null, baseAmount: "1123.50" });
   assert.equal(classifyParsedTransaction({ direction: "CR", transactionType: "BI-FAST CR", amountCents: 112300n }, events).suggestedEventCodeId, "event-123");
 });
 

@@ -49,6 +49,7 @@ type Props = {
   onReload: () => void;
   onFinalEventChange: (transactionId: string, eventCodeId: string | null, eventCodeChildId?: string | null, eventCampaignId?: string | null) => void;
   onRemarkChange: (transactionId: string, remark: string | null) => void;
+  onSenderNameChange: (transactionId: string, senderName: string | null, reason: string) => Promise<boolean> | void;
   onItemSaleQuantityChange: (transactionId: string, quantity: number | null) => Promise<boolean> | void;
 };
 
@@ -89,6 +90,37 @@ function RemarkCell({ row, disabled, onCommit }: { row: DraftTransaction; disabl
       onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
     />
   );
+}
+
+function SenderNameCell({ row, disabled, onSave }: { row: DraftTransaction; disabled: boolean;
+  onSave: (name: string | null, reason: string) => Promise<boolean> | void }) {
+  const effective = row.operatorSenderName ?? row.senderName ?? "";
+  const [name, setName] = useState(effective);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => { setName(effective); setReason(""); setError(""); }, [effective]);
+  if (!row.requiresClassification || row.excluded) return <span>{row.senderName || "—"}</span>;
+  const changed = name.trim() !== effective;
+  async function save() {
+    const value = name.replace(/\s+/g, " ").trim();
+    if (!value) { setError("Enter the sender name."); return; }
+    if (reason.trim().length < 3) { setError("Enter a reason of at least 3 characters."); return; }
+    setError("");
+    const ok = await onSave(value === row.senderName ? null : value, reason.trim());
+    if (ok) setReason("");
+  }
+  return <div className={styles.descriptionCell}>
+    <small>Bank parsed: {row.senderName || "—"}</small>
+    <input className="ui-table-input" aria-label={`Sender name row ${row.rowNo}`}
+      value={name} maxLength={255} disabled={disabled} placeholder="Enter sender name"
+      onChange={event => setName(event.target.value)} />
+    {changed && <><input className="ui-table-input" aria-label={`Sender correction reason row ${row.rowNo}`}
+      value={reason} maxLength={1000} disabled={disabled} placeholder="Reason for correction"
+      onChange={event => setReason(event.target.value)} />
+      <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save()}>Save name</Button></>}
+    {row.senderNameComplete === false && <small className={styles.noMatch}>Sender name required before Execute.</small>}
+    {error && <small className={styles.noMatch}>{error}</small>}
+  </div>;
 }
 
 function ItemSaleQuantityCell({
@@ -244,7 +276,7 @@ export function DraftTransactionReview({
   onReload,
   onFinalEventChange,
   onRemarkChange
-  ,onItemSaleQuantityChange
+  ,onItemSaleQuantityChange, onSenderNameChange
 }: Props) {
   const columns = useMemo<DataTableColumn<DraftTransaction>[]>(() => [
     {
@@ -276,6 +308,13 @@ export function DraftTransactionReview({
           {row.runningBalance != null ? formatStatementMoney(row.originalAmount) : formatMoney(row.originalAmount)}
         </span>
       )
+    },
+    {
+      key: "senderName",
+      header: "Sender Name",
+      minWidth: "230px",
+      render: row => <SenderNameCell row={row} disabled={disabled}
+        onSave={(name, reason) => onSenderNameChange(row.id, name, reason)} />
     },
     {
       key: "suffixCode",
@@ -434,7 +473,7 @@ export function DraftTransactionReview({
       sticky: "right",
       render: (row) => <RowStatus status={getDraftRowStatus(row, eventCodes, eventCodeChildren)} />
     }
-  ], [disabled, eventCodes, eventCodeChildren, campaigns, onFinalEventChange, onRemarkChange, onItemSaleQuantityChange]);
+  ], [disabled, eventCodes, eventCodeChildren, campaigns, onFinalEventChange, onRemarkChange, onItemSaleQuantityChange, onSenderNameChange]);
 
   return (
     <CollapsibleSection

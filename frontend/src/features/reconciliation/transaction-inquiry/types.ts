@@ -51,6 +51,7 @@ export type TransactionInquiryRow = {
   transactionType: string | null;
   referenceNo: string | null;
   senderName: string | null;
+  originalSenderName: string | null;
   description: string | null;
   originalAmount: string;
   suffixCode: string | null;
@@ -87,8 +88,9 @@ export type TransactionInquiryWorkspace = {
   };
   summary: {
     totalTransactions: number;
-    totalCredit: string;
-    totalDebit: string;
+    totalCredit: string | null;
+    currencyTotals: { currencyCode: string; credit: string; debit: string }[];
+    totalDebit: string | null;
     completeTransactions: number;
     incomingTransactions: number;
     outgoingTransactions: number;
@@ -126,6 +128,7 @@ export type TransactionInquiryDetail = {
     transactionType: string | null;
     referenceNo: string | null;
     senderName: string | null;
+  originalSenderName: string | null;
     description: string | null;
     originalAmount: string;
     suffixCode: string | null;

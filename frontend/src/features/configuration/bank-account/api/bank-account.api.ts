@@ -29,6 +29,9 @@ type BankAccountApiItem = {
     finalizedOutgoing: string | null;
     reconciledBalance: string | null;
     pendingMovement: string | null;
+    observedMovement: string | null;
+    excludedMovement: string | null;
+    manualMovement: string | null;
   };
   activeFlag: boolean;
   statementCount: number;

@@ -11,7 +11,7 @@ export async function lockEventCodeRows(tx: Prisma.TransactionClient, ids: strin
 }
 
 export async function finalizedEventMovementExists(tx: Prisma.TransactionClient, eventCodeId: string, from: Date) {
-  return Boolean(await tx.bankTransaction.findFirst({
+  const bankMovement = await tx.bankTransaction.findFirst({
     where: {
       eventCodeId,
       status: "FINALIZED",
@@ -20,7 +20,28 @@ export async function finalizedEventMovementExists(tx: Prisma.TransactionClient,
       statementUpload: { status: { not: "WITHDRAWN" } }
     },
     select: { id: true }
+  });
+  if (bankMovement) return true;
+  return Boolean(await tx.memberEventCarryTransfer.findFirst({
+    where: { effectiveDate: { gte: from }, OR: [
+      { sourceStandardEventId: eventCodeId }, { destinationStandardEventId: eventCodeId },
+      { sourceSubscription: { is: { eventCodeId } } },
+      { destinationSubscription: { is: { eventCodeId } } },
+      { sourceCampaign: { is: { eventCodeId } } },
+      { destinationCampaign: { is: { eventCodeId } } }
+    ] }, select: { id: true }
   }));
+}
+
+/** Caller holds Event Code row locks; rollback also rolls back this lock marker. */
+export async function lockEventOpeningBalancesForInternalMovement(tx: Prisma.TransactionClient, ids: string[], effectiveDate: Date) {
+  const ordered = [...new Set(ids)].sort();
+  if (!ordered.length) return;
+  await tx.$executeRaw`
+    UPDATE arya_event_code SET opening_balance_locked_at = CURRENT_TIMESTAMP(3)
+    WHERE event_code_id IN (${Prisma.join(ordered)})
+      AND opening_balance IS NOT NULL AND opening_balance_date IS NOT NULL
+      AND opening_balance_date <= ${effectiveDate} AND opening_balance_locked_at IS NULL`;
 }
 
 /** Called inside the approval transaction after the official transaction state is written. */
@@ -57,7 +78,7 @@ export type EventFinancialBalance = {
 };
 
 /** Inclusive period; prior movements are counted once, from the configured opening date. */
-export async function loadEventFinancialBalances(client: Client, eventCodeIds: string[], periodFrom: Date, periodTo: Date): Promise<EventFinancialBalance[]> {
+export async function loadEventFinancialBalances(client: Pick<Client, "$queryRaw">, eventCodeIds: string[], periodFrom: Date, periodTo: Date): Promise<EventFinancialBalance[]> {
   if (periodFrom > periodTo) throw new Error("periodFrom must not be after periodTo");
   const ids = [...new Set(eventCodeIds)];
   if (!ids.length) return [];

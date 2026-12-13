@@ -41,7 +41,7 @@ export function GenerateReportModal(props: {
   }
 
   return (
-    <Modal open={props.open} title="Generate Transaction Report" description="Generate a proper PDF reconciliation report using the current inquiry filters." onClose={props.onClose}>
+    <Modal open={props.open} title="Generate Transaction Report" description="Download the existing filtered transaction PDF. Use Financial Integrity Preview for independent bank statement evidence." onClose={props.onClose}>
       <div className={styles.reportModalBody}>
         <div className={styles.reportFilters}>
           <div><span>Period</span><strong>{formatPeriodLabel(props.period.mode, props.period.month, props.period.date)}</strong></div>

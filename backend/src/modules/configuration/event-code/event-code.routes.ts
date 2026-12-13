@@ -1,3 +1,4 @@
+import { financialBaselineRouter } from "../financial-baseline/financial-baseline.routes.js";
 import { Router } from "express";
 import { asyncHandler } from "../../../lib/http.js";
 import { createMemoryUpload } from "../../../middleware/upload.js";
@@ -17,6 +18,7 @@ import {
 import * as itemSaleController from "../../item-sale/item-sale.controller.js";
 
 export const eventCodeRouter = Router();
+eventCodeRouter.use("/financial-baselines", financialBaselineRouter);
 const eventCodeUpload = createMemoryUpload(5);
 
 eventCodeRouter.get("/", asyncHandler(listEventCodesController));

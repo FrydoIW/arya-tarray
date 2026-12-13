@@ -1,3 +1,4 @@
+import { standardFundAvailable } from "./standard-fund.balance.js";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { currentBusinessDayValue } from "../../../lib/business-time.js";
@@ -6,6 +7,7 @@ import { prisma } from "../../../lib/prisma.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
 import { memberTransaction } from "../member-identity/member-transaction.js";
 import { allocatePostingSequences, assertNoUnresolvedDependencies, laterSubscriptionDependencies, lockSubscriptionsForPosting } from "./member-carry-transfer.foundation.js";
+import { lockEventCodeRows, lockEventOpeningBalancesForInternalMovement } from "../../configuration/event-code/event-opening-balance.js";
 import { loadMemberCarryTransfers } from "./member-carry-transfer.repository.js";
 import { addCalendarMonthsInclusive, refreshSubscriptionStartDate, refreshSubscriptionValidity } from "./member-time-based.service.js";
 import { childConfigurationComplete, subscriptionOccupiesSlot, businessDayUtcStart, tryResolveChildSlot } from "./time-based-child-domain.js";
@@ -15,6 +17,7 @@ import { allocateCampaignWalletPostingSequences, campaignTransferAmountIsAllowed
 type Tx = Prisma.TransactionClient;
 
 const transferHeaderSelect = {
+  sourceStandardEventId: true, destinationStandardEventId: true,
   id: true, memberId: true, sourceSubscriptionId: true, sourceCampaignId: true, destinationSubscriptionId: true, destinationCampaignId: true,
   amount: true, effectiveDate: true, reason: true, status: true, idempotencyKey: true,
   requestHash: true, reversalOfTransferId: true, destinationUnitAmountSnapshot: true,
@@ -36,6 +39,7 @@ const destinationEventSelect = {
 } as const;
 
 export type CarryTransferCreateInput = {
+  destinationStandardEventId?: string;
   destinationSubscriptionId?: string;
   destinationCampaignId?: string;
   amount: string;
@@ -51,12 +55,14 @@ export type CarryTransferReverseInput = {
 export type CarryTransferView = {
   transferId: string;
   memberId: string;
-  sourceType: "TIME_BASED" | "CAMPAIGN";
+  sourceType: "TIME_BASED" | "CAMPAIGN" | "STANDARD";
   sourceSubscriptionId: string | null;
   sourceCampaignId: string | null;
-  destinationType: "TIME_BASED" | "CAMPAIGN";
+  destinationType: "TIME_BASED" | "CAMPAIGN" | "STANDARD";
   destinationSubscriptionId: string | null;
   destinationCampaignId: string | null;
+  destinationStandardEventId: string | null;
+  sourceStandardEventId: string | null;
   amount: string;
   effectiveDate: string;
   reason: string;
@@ -69,7 +75,8 @@ export type CarryTransferWalletBalanceView = { type: "TIME_BASED"; subscriptionI
 export type CarryTransferCampaignWalletBalanceView = { type: "CAMPAIGN"; campaignId: string; carryBefore: string; carryAfter: string };
 export type CarryTransferCampaignAllocationView = { type: "CAMPAIGN"; campaignId: string;
   allocation: { allocationId: string; amountDelta: string; allocationType: string } };
-export type CarryTransferDestinationView = CarryTransferWalletBalanceView & { allocation: CarryTransferAllocationView | null }
+export type StandardAllocationView = { type: "STANDARD"; eventCodeId: string; allocation: { allocationId: string; amountDelta: string; allocationType: string } };
+export type CarryTransferDestinationView = StandardAllocationView | CarryTransferWalletBalanceView & { allocation: CarryTransferAllocationView | null }
   | CarryTransferCampaignAllocationView;
 
 export type CarryTransferAllocationView = {
@@ -90,10 +97,11 @@ export type CarryTransferReversalResult = {
   original: CarryTransferView;
   reversal: CarryTransferView;
   restoringDestination: CarryTransferWalletBalanceView | CarryTransferCampaignWalletBalanceView;
-  reversingSource: CarryTransferWalletBalanceView | CarryTransferCampaignWalletBalanceView | CarryTransferCampaignAllocationView;
+  reversingSource: CarryTransferWalletBalanceView | CarryTransferCampaignWalletBalanceView | CarryTransferCampaignAllocationView | StandardAllocationView;
 };
 
 type TransferHeader = {
+  sourceStandardEventId: string | null; destinationStandardEventId: string | null;
   id: string; memberId: string; sourceSubscriptionId: string | null; sourceCampaignId: string | null; destinationSubscriptionId: string | null; destinationCampaignId: string | null;
   amount: Prisma.Decimal; effectiveDate: Date; reason: string; status: string; idempotencyKey: string;
   requestHash: string; reversalOfTransferId: string | null; destinationUnitAmountSnapshot: Prisma.Decimal;
@@ -123,12 +131,13 @@ export function carryTransferRequestHash(payload: {
   transferId?: string;
   reason: string;
   destinationCampaignId?: string;
+  destinationStandardEventId?: string;
 }) {
   const canonical = payload.kind === "CARRY_TRANSFER"
     ? JSON.stringify({ v: 1, kind: payload.kind, memberId: payload.memberId,
       sourceSubscriptionId: payload.sourceSubscriptionId, sourceCampaignId: payload.sourceCampaignId,
       destinationSubscriptionId: payload.destinationSubscriptionId,
-      destinationCampaignId: payload.destinationCampaignId,
+      destinationCampaignId: payload.destinationCampaignId, destinationStandardEventId: payload.destinationStandardEventId,
       amount: payload.amount, reason: payload.reason })
     : JSON.stringify({ v: 1, kind: payload.kind, memberId: payload.memberId, transferId: payload.transferId, reason: payload.reason });
   return createHash("sha256").update(canonical).digest("hex");
@@ -142,12 +151,13 @@ function toTransferView(row: TransferHeader): CarryTransferView {
   return {
     transferId: row.id,
     memberId: row.memberId,
-    sourceType: row.sourceCampaignId ? "CAMPAIGN" : "TIME_BASED",
+    sourceType: row.sourceStandardEventId ? "STANDARD" : row.sourceCampaignId ? "CAMPAIGN" : "TIME_BASED",
     sourceSubscriptionId: row.sourceSubscriptionId,
     sourceCampaignId: row.sourceCampaignId,
-    destinationType: row.destinationCampaignId ? "CAMPAIGN" : "TIME_BASED",
+    destinationType: row.destinationStandardEventId ? "STANDARD" : row.destinationCampaignId ? "CAMPAIGN" : "TIME_BASED",
     destinationSubscriptionId: row.destinationSubscriptionId,
     destinationCampaignId: row.destinationCampaignId,
+    destinationStandardEventId: row.destinationStandardEventId, sourceStandardEventId: row.sourceStandardEventId,
     amount: row.amount.toFixed(2),
     effectiveDate: dateOnly(row.effectiveDate),
     reason: row.reason,
@@ -277,7 +287,9 @@ async function replayForwardTransfer(tx: Tx, row: TransferHeader,
       : null;
   if (!source) throw new HttpError(409, "Carry Transfer source evidence is incomplete.");
   let resultDestination: CarryTransferDestinationView;
-  if (row.destinationCampaignId) {
+  if (row.destinationStandardEventId) {
+    resultDestination = await standardAllocationSnapshot(tx, row);
+  } else if (row.destinationCampaignId) {
     resultDestination = { type: "CAMPAIGN", campaignId: row.destinationCampaignId,
       allocation: await campaignAllocationSnapshot(tx, row.id) };
   } else if (row.destinationSubscriptionId) {
@@ -292,9 +304,19 @@ async function replayForwardTransfer(tx: Tx, row: TransferHeader,
   };
 }
 
+async function lockTransferEventOpeningBalances(tx: Tx, subscriptionIds: string[], campaignIds: string[], standardIds: string[] = []) {
+  const [subscriptions, campaigns] = await Promise.all([
+    tx.memberEventSubscription.findMany({ where: { id: { in: subscriptionIds } }, select: { eventCodeId: true } }),
+    tx.eventCampaign.findMany({ where: { id: { in: campaignIds } }, select: { eventCodeId: true } })
+  ]);
+  const eventIds = [...standardIds, ...subscriptions.map(row => row.eventCodeId), ...campaigns.map(row => row.eventCodeId)];
+  await lockEventCodeRows(tx, eventIds);
+  await lockEventOpeningBalancesForInternalMovement(tx, eventIds, businessDayDateValue());
+}
+
 /** Core forward transfer. Must run inside the caller's serializable transaction. */
 export async function forwardCarryTransferRecord(tx: Tx, input: {
-  memberId: string; sourceSubscriptionId?: string; sourceCampaignId?: string; destinationSubscriptionId?: string; destinationCampaignId?: string;
+  memberId: string; sourceSubscriptionId?: string; sourceCampaignId?: string; destinationSubscriptionId?: string; destinationCampaignId?: string; destinationStandardEventId?: string;
   amount: string; reason: string; idempotencyKey: string; userId: string;
 }): Promise<CarryTransferResult> {
   const reason = input.reason.trim();
@@ -306,19 +328,24 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
   if (amountCents <= 0n) throw new HttpError(400, "Carry Transfer amount must be greater than zero.");
   if (Boolean(input.sourceSubscriptionId) === Boolean(input.sourceCampaignId))
     throw new HttpError(400, "Choose exactly one source subscription or Campaign wallet.");
-  if (Boolean(input.destinationSubscriptionId) === Boolean(input.destinationCampaignId))
-    throw new HttpError(400, "Choose exactly one destination subscription or Campaign.");
+  if ([input.destinationSubscriptionId, input.destinationCampaignId, input.destinationStandardEventId].filter(Boolean).length !== 1)
+    throw new HttpError(400, "Choose exactly one destination subscription, Campaign or STANDARD Event.");
   if (input.sourceCampaignId && input.destinationCampaignId && input.sourceCampaignId === input.destinationCampaignId)
     throw new HttpError(400, "Campaign wallet source and destination must differ.");
   const requestHash = carryTransferRequestHash({ kind: "CARRY_TRANSFER", memberId: input.memberId,
     sourceSubscriptionId: input.sourceSubscriptionId, sourceCampaignId: input.sourceCampaignId,
     destinationSubscriptionId: input.destinationSubscriptionId,
-    destinationCampaignId: input.destinationCampaignId,
+    destinationCampaignId: input.destinationCampaignId, destinationStandardEventId: input.destinationStandardEventId,
     amount: centsToDecimal(amountCents), reason });
 
+  if (input.destinationStandardEventId) await requireCarryOperator(tx, input.userId);
   const existing = await tx.memberEventCarryTransfer.findUnique({ where: { idempotencyKey }, select: transferHeaderSelect });
   if (existing) return replayForwardTransfer(tx, existing, { memberId: input.memberId, requestHash });
 
+  await lockTransferEventOpeningBalances(tx,
+    [input.sourceSubscriptionId, input.destinationSubscriptionId].filter((id): id is string => Boolean(id)),
+    [input.sourceCampaignId, input.destinationCampaignId].filter((id): id is string => Boolean(id)),
+    input.destinationStandardEventId ? [input.destinationStandardEventId] : []);
   await lockSubscriptionsForPosting(tx, [...(input.sourceSubscriptionId ? [input.sourceSubscriptionId] : []), ...(input.destinationSubscriptionId ? [input.destinationSubscriptionId] : [])]);
   await lockCampaignsForPosting(tx, [input.sourceCampaignId, input.destinationCampaignId]
     .filter((id): id is string => Boolean(id)));
@@ -339,6 +366,32 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
   const sourceCarryBefore = source ? await activeCarryCents(tx, source.id) : await campaignWalletCents(tx, input.memberId, sourceCampaign!.id);
   if (amountCents > sourceCarryBefore)
     throw new HttpError(409, "Sumber wallet tidak memiliki saldo carry yang cukup untuk transfer ini.");
+
+  if (input.destinationStandardEventId) {
+    await requireCarryOperator(tx, input.userId);
+    const target = await tx.eventCode.findUnique({ where: { id: input.destinationStandardEventId } });
+    if (!target || target.eventType !== "STANDARD" || !target.activeFlag || target.openingBalance == null
+      || !target.openingBalanceDate || target.openingBalanceDate > businessDayDateValue())
+      throw new HttpError(409, "STANDARD destination must be active with a configured effective opening.");
+    const created = await tx.memberEventCarryTransfer.create({ data: {
+      memberId: input.memberId, sourceSubscriptionId: source?.id ?? null, sourceCampaignId: sourceCampaign?.id ?? null,
+      destinationStandardEventId: target.id, amount: centsToDecimal(amountCents), effectiveDate: businessDayDateValue(),
+      reason, status: "ACTIVE", idempotencyKey, requestHash, destinationUnitAmountSnapshot: "0.00",
+      destinationDurationMonthsSnapshot: 0, createdById: input.userId
+    }, select: transferHeaderSelect });
+    if (source) {
+      const [sequence] = await allocatePostingSequences(tx, source.id, 1);
+      await tx.memberEventBalanceLedger.create({ data: { subscriptionId: source.id, carryTransferId: created.id,
+        entryType: "TRANSFER_OUT", entryStatus: "ACTIVE", amountDelta: centsToDecimal(-amountCents),
+        effectiveDate: created.effectiveDate, postingSequence: sequence, createdById: input.userId } });
+    } else await postCampaignWalletEntry(tx, { memberId: input.memberId, eventCampaignId: sourceCampaign!.id,
+      carryTransferId: created.id, amountDelta: -amountCents, entryType: "TRANSFER_OUT",
+      effectiveDate: created.effectiveDate, reason, userId: input.userId });
+    await tx.standardFundAllocation.create({ data: { eventCodeId: target.id, memberId: input.memberId,
+      carryTransferId: created.id, amountDelta: created.amount, effectiveDate: created.effectiveDate,
+      reason, createdById: input.userId } });
+    return replayForwardTransfer(tx, created, { memberId: input.memberId, requestHash });
+  }
 
   if (input.destinationCampaignId) {
     const target = await requireCampaignCarryDestination(tx, input.destinationCampaignId);
@@ -530,7 +583,9 @@ async function replayReversal(tx: Tx, existing: TransferHeader,
   } else restoring = null;
   if (!restoring) throw new HttpError(409, "Carry Transfer source evidence is incomplete.");
   let reversingSource: CarryTransferReversalResult["reversingSource"];
-  if (original.destinationCampaignId) {
+  if (original.destinationStandardEventId) {
+    reversingSource = await standardAllocationSnapshot(tx, existing);
+  } else if (original.destinationCampaignId) {
     reversingSource = { type: "CAMPAIGN", campaignId: original.destinationCampaignId,
       allocation: await campaignAllocationSnapshot(tx, existing.id) };
   } else if (original.destinationSubscriptionId) {
@@ -558,10 +613,15 @@ export async function reverseCarryTransferRecord(tx: Tx, input: {
   const requestHash = carryTransferRequestHash({ kind: "CARRY_TRANSFER_REVERSAL", memberId: input.memberId, transferId: input.transferId, reason });
 
   const existing = await tx.memberEventCarryTransfer.findUnique({ where: { idempotencyKey }, select: transferHeaderSelect });
+  if (existing?.sourceStandardEventId) await requireCarryOperator(tx, input.userId);
   if (existing) return replayReversal(tx, existing, { memberId: input.memberId, transferId: input.transferId, requestHash });
 
   const found = await tx.memberEventCarryTransfer.findUnique({ where: { id: input.transferId }, select: transferHeaderSelect });
   if (!found || found.memberId !== input.memberId) throw new HttpError(404, "Carry Transfer was not found for this Member.");
+  await lockTransferEventOpeningBalances(tx,
+    [found.sourceSubscriptionId, found.destinationSubscriptionId].filter((id): id is string => Boolean(id)),
+    [found.sourceCampaignId, found.destinationCampaignId].filter((id): id is string => Boolean(id)),
+    [found.sourceStandardEventId, found.destinationStandardEventId].filter((id): id is string => Boolean(id)));
   await lockSubscriptionsForPosting(tx, [...(found.sourceSubscriptionId ? [found.sourceSubscriptionId] : []), ...(found.destinationSubscriptionId ? [found.destinationSubscriptionId] : [])]);
   await lockCampaignsForPosting(tx, [found.sourceCampaignId, found.destinationCampaignId]
     .filter((id): id is string => Boolean(id)));
@@ -572,6 +632,33 @@ export async function reverseCarryTransferRecord(tx: Tx, input: {
   if (alreadyReversed) throw new HttpError(409, "This Carry Transfer already has a reversal.");
   if (original.status !== "ACTIVE") throw new HttpError(409, "Only an active Carry Transfer can be reversed.");
   if (original.reversalOfTransferId) throw new HttpError(409, "A reversal transfer cannot be reversed again.");
+
+  if (original.destinationStandardEventId) {
+    await requireCarryOperator(tx, input.userId);
+    const allocation = await tx.standardFundAllocation.findUnique({ where: { carryTransferId: original.id } });
+    if (!allocation || !allocation.amountDelta.equals(original.amount)) throw new HttpError(409, "STANDARD allocation evidence is incomplete.");
+    const available = await standardFundAvailable(tx, allocation.eventCodeId, businessDayDateValue());
+    if (!available || available.lessThan(original.amount))
+      throw new HttpError(409, "STANDARD funds have downstream usage and cannot cover this reversal.");
+    const reversal = await tx.memberEventCarryTransfer.create({ data: {
+      memberId: original.memberId, sourceStandardEventId: allocation.eventCodeId,
+      destinationSubscriptionId: original.sourceSubscriptionId, destinationCampaignId: original.sourceCampaignId,
+      amount: original.amount, effectiveDate: businessDayDateValue(), reason, status: "ACTIVE", idempotencyKey, requestHash,
+      reversalOfTransferId: original.id, destinationUnitAmountSnapshot: "0.00", destinationDurationMonthsSnapshot: 0, createdById: input.userId
+    }, select: transferHeaderSelect });
+    if (original.sourceSubscriptionId) {
+      const [sequence] = await allocatePostingSequences(tx, original.sourceSubscriptionId, 1);
+      await tx.memberEventBalanceLedger.create({ data: { subscriptionId: original.sourceSubscriptionId, carryTransferId: reversal.id,
+        entryType: "TRANSFER_IN", entryStatus: "ACTIVE", amountDelta: original.amount, effectiveDate: reversal.effectiveDate,
+        postingSequence: sequence, createdById: input.userId } });
+    } else await postCampaignWalletEntry(tx, { memberId: original.memberId, eventCampaignId: original.sourceCampaignId!,
+      carryTransferId: reversal.id, amountDelta: decimalStringToCents(original.amount.toString()), entryType: "TRANSFER_IN",
+      effectiveDate: reversal.effectiveDate, reason, userId: input.userId });
+    await tx.standardFundAllocation.create({ data: { eventCodeId: allocation.eventCodeId, memberId: original.memberId,
+      carryTransferId: reversal.id, amountDelta: original.amount.negated(), effectiveDate: reversal.effectiveDate, reason, createdById: input.userId } });
+    await tx.memberEventCarryTransfer.update({ where: { id: original.id }, data: { status: "REVERSED", reversedAt: new Date(), reversedById: input.userId } });
+    return replayReversal(tx, reversal, { memberId: input.memberId, transferId: original.id, requestHash });
+  }
 
   // A Campaign source is a donor wallet, not Campaign target capacity. Reversal
   // compensates that wallet and (where relevant) the destination application.
@@ -801,11 +888,13 @@ export function mapCarryTransferRow(row: CarryTransferReadRow) {
     createdBy: row.createdBy ? { userId: row.createdBy.id, fullName: row.createdBy.fullName } : null,
     reversedAt: row.reversedAt?.toISOString() ?? null,
     reversedBy: row.reversedBy ? { userId: row.reversedBy.id, fullName: row.reversedBy.fullName } : null,
-    sourceType: row.sourceCampaignId ? "CAMPAIGN" : "TIME_BASED",
+    sourceType: row.sourceStandardEventId ? "STANDARD" : row.sourceCampaignId ? "CAMPAIGN" : "TIME_BASED",
     source: subscriptionView(row.sourceSubscription),
     sourceCampaign: row.sourceCampaign ? { campaignId: row.sourceCampaign.id, campaignName: row.sourceCampaign.campaignName,
       eventCodeId: row.sourceCampaign.eventCode.id, eventCode: row.sourceCampaign.eventCode.code, eventName: row.sourceCampaign.eventCode.eventName } : null,
     destination: subscriptionView(row.destinationSubscription),
+    destinationStandard: row.destinationStandardEvent,
+    sourceStandard: row.sourceStandardEvent,
     destinationCampaign: row.destinationCampaign ? { campaignId: row.destinationCampaign.id, campaignName: row.destinationCampaign.campaignName,
       eventCodeId: row.destinationCampaign.eventCode.id, eventCode: row.destinationCampaign.eventCode.code, eventName: row.destinationCampaign.eventCode.eventName } : null,
     reversalOf: row.reversalOf ? { transferId: row.reversalOf.id, status: row.reversalOf.status, effectiveDate: dateOnly(row.reversalOf.effectiveDate) } : null,
@@ -813,4 +902,18 @@ export function mapCarryTransferRow(row: CarryTransferReadRow) {
     isReversible: row.isReversible,
     reversalBlockedReason: row.reversalBlockedReason
   };
+}
+
+async function requireCarryOperator(tx: Tx, userId: string) {
+  const permitted = await tx.user.count({ where: { id: userId, status: "ACTIVE", userRoles: { some: {
+    role: { is: { activeFlag: true, roleMenus: { some: { menu: { is: { menuCode: "MEMBER_DATA", activeFlag: true, menuType: "PAGE" } } } } } }
+  } } } });
+  if (!permitted) throw new HttpError(403, "Member Data permission is required for STANDARD allocation.");
+}
+
+async function standardAllocationSnapshot(tx: Tx, transfer: TransferHeader): Promise<StandardAllocationView> {
+  const allocation = await tx.standardFundAllocation.findUnique({ where: { carryTransferId: transfer.id } });
+  if (!allocation) throw new HttpError(409, "STANDARD allocation evidence is missing.");
+  return { type: "STANDARD", eventCodeId: allocation.eventCodeId, allocation: { allocationId: allocation.id,
+    amountDelta: allocation.amountDelta.toFixed(2), allocationType: transfer.reversalOfTransferId ? "CARRY_REVERSAL" : "CARRY_TRANSFER" } };
 }

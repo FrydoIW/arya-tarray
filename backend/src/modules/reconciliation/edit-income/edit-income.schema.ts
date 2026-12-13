@@ -36,6 +36,7 @@ const modifiedCorrectionSchema = z.object({
 
 const excludedCorrectionSchema = z.object({
   action: z.literal("EXCLUDED"),
+  exclusionCategory: z.enum(["VALID_BANK_ALLOCATION_EXCLUDED", "INVALID_DUPLICATE", "INVALID_EVIDENCE", "UNRESOLVED"]).default("UNRESOLVED"),
   transactionId: z.string().uuid(),
   reason: z.string().trim().min(1, "Correction Reason is required").max(1000)
 });
@@ -67,7 +68,7 @@ export const executeEditIncomeSchema = z.object({
 }).superRefine((value, context) => {
   const ids = new Set<string>();
   value.corrections.forEach((change, index) => {
-    if (change.action === "ADDED" && !change.eventCodeId) {
+    if (change.action === "ADDED" && change.direction === "INCOMING" && !change.eventCodeId) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an adjustment" });
     }
     if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCodeChildId || change.eventCampaignId || change.itemSaleQuantity)) {

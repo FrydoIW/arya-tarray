@@ -128,6 +128,7 @@ export type SignApprovalDetail = {
     decidedBy: ApprovalPerson | null;
     remark: string | null;
     canDecide: boolean;
+    decisionBlockedReason: string | null;
   };
   statement: {
     id: string;

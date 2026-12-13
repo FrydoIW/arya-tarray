@@ -440,7 +440,7 @@ export async function getSponsorship(memberId: string) {
       configurationComplete
     };
   });
-  return { subscriptions, contributions, campaigns,
+  return { standardDestinations: result.standardDestinations, subscriptions, contributions, campaigns,
     carrySummary, childOptions,
     availableCampaigns: result.campaignOptions.filter(campaign => {
       const state = targetState.get(campaign.id);

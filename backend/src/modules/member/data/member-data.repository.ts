@@ -276,7 +276,10 @@ export function loadMemberSponsorship(memberId: string) {
       tx.memberEventCampaignAllocation.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, allocationStatus: "ACTIVE" }, _sum: { amountDelta: true } }),
       tx.bankTransaction.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, status: "FINALIZED", reconciliationExcludedAt: null, originalAmount: { gt: 0 }, memberEventCampaignAllocations: { none: {} } }, _sum: { originalAmount: true } })
     ]) : [[], []];
-    return { member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
+    const standardDestinations = await tx.eventCode.findMany({ where: { eventType: "STANDARD", activeFlag: true,
+      openingBalance: { not: null }, openingBalanceDate: { lte: new Date() } },
+      select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } });
+    return { standardDestinations, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
       contributionCampaigns, campaignMasters: contributionCampaigns, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions,
       campaignAppliedGroups, campaignLegacyAppliedGroups, timeBasedChildren, childSlotGroups };
   });

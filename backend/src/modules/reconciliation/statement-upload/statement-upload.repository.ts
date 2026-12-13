@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import { storedTransactionIsExpense, storedTransactionNeedsFinalEvent, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { effectiveSenderName, validDonationSenderName } from "../sender-name.js";
 import { loadActiveStatementApprovalConfigWithEligibleApprovers } from "../reconciliation-approval.js";
 import { discoverMemberIdentities } from "../../member/member-identity/member-identity.service.js";
 import { memberTransaction } from "../../member/member-identity/member-transaction.js";
@@ -95,6 +96,8 @@ export function loadRawStatementsForSummary() {
         select: {
           transactionType: true,
           originalAmount: true,
+          senderName: true,
+          operatorSenderName: true,
           reconciliationExcludedAt: true,
           eventCodeId: true,
           eventCodeChildId: true,
@@ -286,6 +289,13 @@ export type PersistParsedStatementResult = {
 };
 
 export async function persistParsedStatement(input: PersistParsedStatementInput): Promise<PersistParsedStatementResult> {
+  const validEmptyEvidence = input.sourceFileFormat === "CSV" && input.transactions.length === 0
+    && input.totalTransaction === 0 && input.totalCredit === "0.00" && input.totalDebit === "0.00"
+    && input.sourceOpeningBalance != null && input.sourceOpeningBalance === input.sourceClosingBalance
+    && input.sourceCurrencyCode != null;
+  if (input.transactions.length === 0 && !validEmptyEvidence) {
+    throw new HttpError(400, "An empty statement requires verified CSV account, currency, period, and equal opening and closing footers.");
+  }
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
       return await prisma.$transaction(async (tx) => {
@@ -332,6 +342,14 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
         }) : [];
 
         const { exactDuplicates, possibleDuplicates, newRows } = matchDuplicateTransactions(input.transactions, existingEvidence);
+        const existingEmpty = validEmptyEvidence ? await tx.bankStatementUploadAttempt.findFirst({ where: {
+          bankAccountId: input.bankAccountId, sourceFileFormat: "CSV", sourceTotalTransaction: 0,
+          sourcePeriodFrom: input.periodFrom, sourcePeriodTo: input.periodTo,
+          sourceCurrencyCode: input.sourceCurrencyCode,
+          sourceOpeningBalance: new Prisma.Decimal(input.sourceOpeningBalance!),
+          sourceClosingBalance: new Prisma.Decimal(input.sourceClosingBalance!),
+          statementUpload: { is: { status: { not: "WITHDRAWN" }, totalTransaction: 0 } }
+        }, select: { id: true } }) : null;
 
         const attemptRecord = await tx.bankStatementUploadAttempt.create({
           data: {
@@ -357,7 +375,7 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
         const importedBySourceNo = new Map<number, string>();
         let importedCreditCents = 0n;
         let importedDebitCents = 0n;
-        if (newRows.length > 0) {
+        if (newRows.length > 0 || (validEmptyEvidence && !existingEmpty)) {
           for (const transaction of newRows) {
             const cents = signedAmountCents(transaction.originalAmount);
             if (cents >= 0n) importedCreditCents += cents;
@@ -402,7 +420,7 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
             childrenByParent.set(child.eventCodeId, group);
           }
 
-          await tx.bankTransaction.createMany({
+          if (newRows.length > 0) await tx.bankTransaction.createMany({
             data: newRows.map((transaction) => ({
               statementUploadId: createdStatement.id,
               rowNo: transaction.sourceTransactionNo,
@@ -598,6 +616,7 @@ export async function resolveStatementDuplicateAtomic(input: {
         data: {
           reconciliationExcludedAt: now,
           reconciliationExcludedById: input.userId,
+          exclusionCategory: "INVALID_DUPLICATE",
           reconciliationExclusionReason: `Duplicate of ${duplicate.matchedBankTransactionId}: ${reason}`
         }
       });
@@ -653,6 +672,33 @@ export async function resolveStatementDuplicateAtomic(input: {
 export function resolveRemarkUpdate(current: string | null, incoming: string | undefined) {
   const next = incoming === undefined ? current : incoming.trim() || null;
   return { next: next ?? null, changed: (current ?? null) !== (next ?? null) };
+}
+
+export async function updateTransactionSenderNameAtomic(input: {
+  statementId: string; transactionId: string; senderName: string | null; reason: string; userId: string;
+}) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT statement_upload_id FROM arya_bank_statement_upload
+      WHERE statement_upload_id = ${input.statementId} FOR UPDATE`;
+    const current = await tx.bankTransaction.findFirst({
+      where: { id: input.transactionId, statementUploadId: input.statementId },
+      include: { statementUpload: { select: { status: true } } }
+    });
+    if (!current) throw new HttpError(404, "Bank transaction not found in the selected statement.");
+    if (current.statementUpload.status !== "RAW" || current.reconciliationExcludedAt)
+      throw new HttpError(409, "Sender name can only be edited on an active Draft transaction.");
+    if (!storedTransactionRequiresClassification(current))
+      throw new HttpError(400, "Sender name correction applies only to donation income requiring classification.");
+    if (input.senderName !== null && !validDonationSenderName(input.senderName))
+      throw new HttpError(400, "Enter a real sender name; generic QRIS or anonymous placeholders are not valid.");
+    const next = input.senderName?.replace(/\s+/g, " ").trim() ?? null;
+    if (current.operatorSenderName === next) return current;
+    const updated = await tx.bankTransaction.update({ where: { id: current.id }, data: { operatorSenderName: next } });
+    await tx.bankTransactionHistory.create({ data: { bankTransactionId: current.id,
+      fieldName: "operator_sender_name", oldValue: current.operatorSenderName, newValue: next,
+      remark: input.reason.trim(), changedById: input.userId } });
+    return updated;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export async function updateTransactionFinalEventAtomic(input: {
@@ -849,10 +895,19 @@ export async function executeStatementAtomic(input: { statementId: string; userI
       select: {
         id: true,
         status: true,
+        totalTransaction: true,
+        periodFrom: true,
+        periodTo: true,
+        bankAccount: { select: { currencyCode: true } },
+        uploadAttempt: { select: { sourceFileFormat: true, sourceTotalTransaction: true,
+          sourceTotalCredit: true, sourceTotalDebit: true, sourcePeriodFrom: true, sourcePeriodTo: true,
+          sourceCurrencyCode: true, sourceOpeningBalance: true, sourceClosingBalance: true,
+          importedTransactionCount: true, duplicateTransactionCount: true } },
         transactions: {
           select: {
             id: true,
             senderName: true,
+            operatorSenderName: true,
             statementUploadId: true,
             createdAt: true,
             memberIdentityId: true,
@@ -895,11 +950,18 @@ export async function executeStatementAtomic(input: { statementId: string; userI
       throw new HttpError(400, `${unresolvedDuplicates} POSSIBLE duplicate${unresolvedDuplicates === 1 ? " requires" : "s require"} an admin decision before Execute.`);
     }
     const activeTransactions = statement.transactions.filter(transaction => !transaction.reconciliationExcludedAt);
-    if (activeTransactions.length === 0) {
-      throw new HttpError(400, "This statement has no transactions to submit for approval.");
-    }
-    if (statement.transactions.length === 0) {
-      throw new HttpError(400, "This statement has no transactions to submit for approval.");
+    const evidence = statement.uploadAttempt;
+    const verifiedEmpty = statement.transactions.length === 0 && statement.totalTransaction === 0
+      && evidence?.sourceFileFormat === "CSV" && evidence.sourceTotalTransaction === 0
+      && evidence.importedTransactionCount === 0 && evidence.duplicateTransactionCount === 0
+      && evidence.sourceTotalCredit.equals(0) && evidence.sourceTotalDebit.equals(0)
+      && evidence.sourceCurrencyCode === statement.bankAccount.currencyCode
+      && evidence.sourceOpeningBalance != null && evidence.sourceClosingBalance != null
+      && evidence.sourceOpeningBalance.equals(evidence.sourceClosingBalance)
+      && evidence.sourcePeriodFrom?.getTime() === statement.periodFrom?.getTime()
+      && evidence.sourcePeriodTo?.getTime() === statement.periodTo?.getTime();
+    if (activeTransactions.length === 0 && !verifiedEmpty) {
+      throw new HttpError(400, "This statement has no active transactions or verified empty-statement evidence to submit for approval.");
     }
 
     const unresolvedCount = activeTransactions.filter((transaction) =>
@@ -911,6 +973,13 @@ export async function executeStatementAtomic(input: { statementId: string; userI
         400,
         `${unresolvedCount} transaction${unresolvedCount === 1 ? "" : "s"} still require Final Event classification.`
       );
+    }
+
+    const missingSender = activeTransactions.filter(transaction =>
+      storedTransactionRequiresClassification(transaction)
+      && !validDonationSenderName(effectiveSenderName(transaction)));
+    if (missingSender.length > 0) {
+      throw new HttpError(400, `${missingSender.length} donation income transaction${missingSender.length === 1 ? "" : "s"} require a sender name before Execute. Review the QRIS or unknown-sender rows.`);
     }
 
     const childParentIds = [...new Set(activeTransactions.map((transaction) => transaction.eventCodeId).filter((value): value is string => Boolean(value)))];
@@ -977,6 +1046,9 @@ export async function executeStatementAtomic(input: { statementId: string; userI
     if (approvalConfig.approvers.length === 0) {
       throw new HttpError(400, "No current eligible configured approver is available for Statement Upload.");
     }
+    if (!approvalConfig.approvers.some((approver) => approver.approverUserId !== input.userId)) {
+      throw new HttpError(409, "A different eligible checker must be configured before this request can be submitted.");
+    }
 
     const now = new Date();
     const statementUpdate = await tx.bankStatementUpload.updateMany({
@@ -1042,7 +1114,9 @@ export async function executeStatementAtomic(input: { statementId: string; userI
       }
     });
 
-    const memberDiscovery = await discoverMemberIdentities(tx, activeTransactions, input.userId);
+    const memberDiscovery = await discoverMemberIdentities(tx, activeTransactions.map(transaction => ({
+      ...transaction, senderName: effectiveSenderName(transaction)
+    })), input.userId);
     return { statementId: statement.id, approvalId, memberDiscovery };
   });
 }
@@ -1096,11 +1170,12 @@ export async function withdrawStatementAtomic(input: { statementId: string; reas
 
         let openingBalanceUnlocked = false;
         if (remainingStatementCount === 0) {
-          await tx.bankAccount.updateMany({
-            where: { id: statement.bankAccountId, openingBalanceLockedAt: { not: null } },
+          const unlocked = await tx.bankAccount.updateMany({
+            where: { id: statement.bankAccountId, openingBalanceLockedAt: { not: null },
+              financialBaselineLines: { none: { baseline: { status: "APPROVED" } } } },
             data: { openingBalanceLockedAt: null }
           });
-          openingBalanceUnlocked = true;
+          openingBalanceUnlocked = unlocked.count === 1;
         }
 
         return { statementId: statement.id, bankAccountId: statement.bankAccountId, remainingStatementCount, openingBalanceUnlocked };

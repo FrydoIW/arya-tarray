@@ -151,7 +151,7 @@ export type EditIncomeCorrectionInput = {
   userId: string;
   corrections: Array<
     | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCodeChildId?: string | null; eventCampaignId?: string | null; itemSaleQuantity?: number | null; remark: string | null }
-    | { action: "EXCLUDED"; transactionId: string; reason: string }
+    | { action: "EXCLUDED"; transactionId: string; reason: string; exclusionCategory?: string }
     | {
         action: "ADDED";
         clientId: string;
@@ -207,7 +207,8 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
             eventCampaignId: true,
             transactionDate: true,
             remark: true,
-            reconciliationExcludedAt: true
+            reconciliationExcludedAt: true,
+            exclusionCategory: true
             ,itemSalePurchase: { select: { eventCodeChildId: true, quantity: true, unitPriceSnapshot: true, status: true, walletAppliedAmount: true } }
           }
         }
@@ -330,13 +331,17 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       }
 
       const current = currentById.get(requested.transactionId)!;
-      if (current.reconciliationExcludedAt) {
+      if (current.reconciliationExcludedAt && requested.action !== "EXCLUDED") {
         throw new HttpError(400, "An already excluded transaction cannot be corrected again.");
       }
       if (requested.action === "EXCLUDED") {
+        if (current.reconciliationExcludedAt && (current.exclusionCategory ?? "UNRESOLVED") === (requested.exclusionCategory ?? "UNRESOLVED"))
+          throw new HttpError(400, "Choose a different evidence classification for this excluded transaction.");
         assertConfirmedItemSaleUnchanged(current.itemSalePurchase, null);
         proposalItems.push({
           action: "EXCLUDED",
+          proposedExclusionCategory: requested.exclusionCategory ?? "UNRESOLVED",
+          beforeExcludedAt: current.reconciliationExcludedAt, beforeExclusionCategory: current.exclusionCategory,
           bankTransactionId: current.id,
           beforeEventCodeId: current.eventCodeId,
           beforeEventCodeChildId: current.eventCodeChildId,
@@ -355,7 +360,7 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
 
       const requiresClassification = storedTransactionRequiresClassification(current);
       const isExpense = storedTransactionIsExpense(current);
-      if ((requiresClassification || isExpense) && !requested.eventCodeId) {
+      if (requiresClassification && !requested.eventCodeId) {
         throw new HttpError(400, "Final Event is required for this transaction.");
       }
       if (!requiresClassification && !isExpense && requested.eventCodeId) {
@@ -436,6 +441,9 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
     }
     if (approvalConfig.approvers.length === 0) {
       throw new HttpError(400, "No current eligible configured approver is available for Statement Upload.");
+    }
+    if (!approvalConfig.approvers.some((approver) => approver.approverUserId !== input.userId)) {
+      throw new HttpError(409, "A different eligible checker must be configured before this correction can be submitted.");
     }
 
     const now = new Date();

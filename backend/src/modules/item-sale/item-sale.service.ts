@@ -28,7 +28,7 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
   await tx.$queryRaw(Prisma.sql`SELECT bank_transaction_id FROM arya_bank_transaction
     WHERE bank_transaction_id = ${transactionId} FOR UPDATE`);
   const row = await tx.bankTransaction.findUnique({ where: { id: transactionId }, select: {
-    id: true, status: true, originalAmount: true, reconciliationExcludedAt: true,
+    id: true, transactionDate: true, status: true, originalAmount: true, reconciliationExcludedAt: true,
     eventCode: { select: { eventType: true } },
     memberIdentity: { select: { memberId: true, verificationStatus: true } },
     itemSalePurchase: { select: { id: true, status: true, totalAmount: true, walletAppliedAmount: true, version: true } },
@@ -56,7 +56,9 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
       unallocatedAmount: row.originalAmount, status: "OPEN", createdById: userId, updatedById: userId
     } });
     await tx.itemSaleFundLedger.create({ data: {
-      fundId: fund.id, purchaseId: row.itemSalePurchase?.id ?? null, entryType: "SOURCE_RECEIPT",
+      fundId: fund.id, postingOwnerMemberId: ownerMemberId, postingOwnershipStatus: ownershipStatus,
+      purchaseTotalSnapshot: row.itemSalePurchase?.totalAmount, purchaseVersionSnapshot: row.itemSalePurchase?.version,
+      economicEffectiveDate: row.transactionDate, purchaseId: row.itemSalePurchase?.id ?? null, entryType: "SOURCE_RECEIPT",
       amountDelta: row.originalAmount, balanceAfter: row.originalAmount,
       idempotencyKey: `ITEM_SALE_SOURCE:${row.id}`, reason, createdById: userId
     } });
@@ -76,7 +78,9 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
     }, select: { id: true } });
     if (conflict) throw new HttpError(409, "Resolve active ITEM_SALE wallet allocations before changing the wallet owner.");
     await tx.itemSaleFundLedger.create({ data: {
-      fundId: fund.id, purchaseId: row.itemSalePurchase?.id ?? fund.purchaseId, entryType: "OWNERSHIP_UPDATE",
+      fundId: fund.id, postingOwnerMemberId: ownerMemberId, postingOwnershipStatus: ownershipStatus,
+      purchaseTotalSnapshot: row.itemSalePurchase?.totalAmount, purchaseVersionSnapshot: row.itemSalePurchase?.version,
+      purchaseId: row.itemSalePurchase?.id ?? fund.purchaseId, entryType: "OWNERSHIP_UPDATE",
       amountDelta: 0, balanceAfter: fund.unallocatedAmount,
       idempotencyKey: `ITEM_SALE_OWNER:${fund.id}:${ownerMemberId ?? "SUSPENSE"}`,
       reason, createdById: userId
@@ -98,7 +102,9 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
       : fund.status === "REVERSED" ? "SOURCE_REINSTATEMENT"
         : allocationDelta.greaterThan(0) ? "SALE_ALLOCATION" : "SALE_RELEASE";
     await tx.itemSaleFundLedger.create({ data: {
-      fundId: fund.id, purchaseId: row.itemSalePurchase?.id ?? fund.purchaseId,
+      fundId: fund.id, postingOwnerMemberId: ownerMemberId, postingOwnershipStatus: ownershipStatus,
+      purchaseTotalSnapshot: row.itemSalePurchase?.totalAmount, purchaseVersionSnapshot: row.itemSalePurchase?.version,
+      purchaseId: row.itemSalePurchase?.id ?? fund.purchaseId,
       entryType,
       amountDelta: balanceDelta,
       balanceAfter: unallocatedAmount,
@@ -122,7 +128,7 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
  */
 async function releasePurchaseWalletAllocations(tx: Tx, purchaseId: string, userId: string, reason: string, requestedAmount?: Prisma.Decimal, exactAllocationId?: string) {
   await tx.$queryRaw`SELECT item_sale_purchase_id FROM arya_item_sale_purchase WHERE item_sale_purchase_id = ${purchaseId} FOR UPDATE`;
-  const purchase = await tx.itemSalePurchase.findUnique({ where: { id: purchaseId }, select: { id: true, walletAppliedAmount: true, buyerMemberId: true, status: true } });
+  const purchase = await tx.itemSalePurchase.findUnique({ where: { id: purchaseId }, select: { id: true, walletAppliedAmount: true, buyerMemberId: true, status: true, totalAmount: true, version: true } });
   if (!purchase) throw new HttpError(404, "Item purchase not found");
   if (exactAllocationId && purchase.status === "CONFIRMED") throw new HttpError(409, "Reverse the confirmed purchase before reversing its wallet funding.");
   if (exactAllocationId && (!requestedAmount?.greaterThan(0) || requestedAmount.greaterThan(purchase.walletAppliedAmount))) {
@@ -155,7 +161,9 @@ async function releasePurchaseWalletAllocations(tx: Tx, purchaseId: string, user
       status: unallocated.equals(0) ? "SETTLED" : "OPEN", version: { increment: 1 }, updatedById: userId
     } });
     await tx.itemSaleFundLedger.create({ data: {
-      fundId: fund.id, purchaseId, entryType: "WALLET_RELEASE", amountDelta: take, balanceAfter: unallocated,
+      fundId: fund.id, postingOwnerMemberId: fund.ownerMemberId, postingOwnershipStatus: fund.ownershipStatus,
+      purchaseTotalSnapshot: purchase.totalAmount, purchaseVersionSnapshot: purchase.version,
+      purchaseId, entryType: "WALLET_RELEASE", amountDelta: take, balanceAfter: unallocated,
       idempotencyKey: `ITEM_SALE_WALLET_RELEASE:${allocation.id}:${allocation.amount.toString()}:${take.toString()}`,
       reason, createdById: userId
     } });
@@ -254,7 +262,9 @@ export function allocateItemSaleWallet(input: ItemSaleWalletAllocationInput) {
       status: unallocated.equals(0) ? "SETTLED" : "OPEN", version: { increment: 1 }, updatedById: input.userId
     } });
     await tx.itemSaleFundLedger.create({ data: {
-      fundId: fund.id, purchaseId: purchase.id, entryType: "WALLET_ALLOCATION", amountDelta: amount.negated(),
+      fundId: fund.id, postingOwnerMemberId: fund.ownerMemberId, postingOwnershipStatus: fund.ownershipStatus,
+      purchaseTotalSnapshot: purchase.totalAmount, purchaseVersionSnapshot: purchase.version,
+      purchaseId: purchase.id, entryType: "WALLET_ALLOCATION", amountDelta: amount.negated(),
       balanceAfter: unallocated, idempotencyKey: `ITEM_SALE_WALLET_ALLOCATION:${allocation.id}`,
       reason: input.reason.trim(), createdById: input.userId
     } });

@@ -1,3 +1,4 @@
+export type ExclusionCategory = "VALID_BANK_ALLOCATION_EXCLUDED" | "INVALID_DUPLICATE" | "INVALID_EVIDENCE" | "UNRESOLVED";
 import type { EventType } from "@/lib/event-type";
 import type { TimeBasedPaymentPreview } from "@/lib/time-based-preview";
 
@@ -94,6 +95,7 @@ export type EditIncomeTransaction = {
   correctionReason: string | null;
   reconciliationExcludedAt: string | null;
   reconciliationExclusionReason: string | null;
+  exclusionCategory?: ExclusionCategory;
   correctionAction?: "ADDED" | "EXCLUDED";
 };
 
@@ -116,7 +118,7 @@ export type EditIncomeDetail = {
 
 export type EditIncomeCorrectionRequest =
   | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCodeChildId: string | null; eventCampaignId: string | null; itemSaleQuantity: number | null; remark: string | null }
-  | { action: "EXCLUDED"; transactionId: string; reason: string }
+  | { action: "EXCLUDED"; transactionId: string; reason: string; exclusionCategory?: ExclusionCategory }
   | {
       action: "ADDED";
       clientId: string;

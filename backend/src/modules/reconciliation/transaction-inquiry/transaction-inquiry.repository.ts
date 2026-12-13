@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 
 const eventCodeSelect = {
@@ -26,6 +26,7 @@ const transactionListSelect = {
   transactionType: true,
   referenceNo: true,
   senderName: true,
+  operatorSenderName: true,
   description: true,
   originalAmount: true,
   suffixCode: true,
@@ -103,6 +104,7 @@ export function buildTransactionInquiryWhere(filter: TransactionInquiryFilter): 
         { description: { contains: search } },
         { referenceNo: { contains: search } },
         { senderName: { contains: search } },
+        { operatorSenderName: { contains: search } },
         { transactionType: { contains: search } },
         { statementUpload: { is: { fileName: { contains: search } } } },
         { statementUpload: { is: { bankAccount: { is: { accountNo: { contains: search } } } } } },
@@ -147,12 +149,14 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
       skip,
       take: input.pageSize
     }),
-    prisma.bankTransaction.aggregate({
+    prisma.bankTransaction.groupBy({
+      by: ["statementUploadId"],
       where: { AND: [where, { originalAmount: { gt: 0 } }] },
       _sum: { originalAmount: true },
       _count: { _all: true }
     }),
-    prisma.bankTransaction.aggregate({
+    prisma.bankTransaction.groupBy({
+      by: ["statementUploadId"],
       where: { AND: [where, { originalAmount: { lt: 0 } }] },
       _sum: { originalAmount: true },
       _count: { _all: true }
@@ -187,14 +191,36 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
     })
   ]);
 
+  const statementIds = [...new Set([...totalCredit, ...totalDebit].map(row => row.statementUploadId))];
+  const statementCurrencies = await prisma.bankStatementUpload.findMany({
+    where: { id: { in: statementIds } },
+    select: { id: true, bankAccount: { select: { currencyCode: true } } }
+  });
+  const currencyByStatement = new Map(statementCurrencies.map(row => [row.id, row.bankAccount.currencyCode]));
+  const grouped = new Map<string, { currencyCode: string; credit: Prisma.Decimal; debit: Prisma.Decimal }>();
+  for (const row of statementCurrencies) {
+    const currencyCode = row.bankAccount.currencyCode;
+    grouped.set(currencyCode, { currencyCode, credit: new Prisma.Decimal(0), debit: new Prisma.Decimal(0) });
+  }
+  for (const row of totalCredit) {
+    const group = grouped.get(currencyByStatement.get(row.statementUploadId)!)!;
+    group.credit = group.credit.plus(row._sum.originalAmount ?? 0);
+  }
+  for (const row of totalDebit) {
+    const group = grouped.get(currencyByStatement.get(row.statementUploadId)!)!;
+    group.debit = group.debit.minus(row._sum.originalAmount ?? 0);
+  }
+  const currencyTotals = [...grouped.values()].sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  const single = currencyTotals.length === 1 ? currencyTotals[0] : null;
   return {
     transactions,
     total,
     page,
-    totalCredit: totalCredit._sum.originalAmount,
-    totalDebit: totalDebit._sum.originalAmount,
-    incomingTransactions: totalCredit._count._all,
-    outgoingTransactions: totalDebit._count._all,
+    currencyTotals: currencyTotals.map(row => ({ currencyCode: row.currencyCode, credit: row.credit.toFixed(2), debit: row.debit.toFixed(2) })),
+    totalCredit: single?.credit ?? null,
+    totalDebit: single?.debit.negated() ?? null,
+    incomingTransactions: totalCredit.reduce((count, row) => count + row._count._all, 0),
+    outgoingTransactions: totalDebit.reduce((count, row) => count + row._count._all, 0),
     completeTransactions,
     bankAccounts,
     eventOptions,

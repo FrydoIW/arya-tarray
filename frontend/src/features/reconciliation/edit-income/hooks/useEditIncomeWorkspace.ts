@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExclusionCategory } from "../types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "@/lib/api";
 import { getWorkspaceCache, invalidateWorkspaceCache, readWorkspace, workspaceCacheKey } from "@/lib/workspace-cache";
@@ -323,10 +324,10 @@ export function useEditIncomeWorkspace() {
     setError("");
   }
 
-  function excludeTransaction(transactionId: string, reason: string) {
+  function excludeTransaction(transactionId: string, reason: string, exclusionCategory?: ExclusionCategory) {
     if (!canEdit || !reason.trim()) return;
     setDraftTransactions((current) => current.map((transaction) => transaction.id === transactionId
-      ? { ...transaction, correctionAction: "EXCLUDED", correctionReason: reason.trim() }
+      ? { ...transaction, correctionAction: "EXCLUDED", exclusionCategory: exclusionCategory ?? "UNRESOLVED", correctionReason: reason.trim() }
       : transaction));
     setMessage("");
     setError("");

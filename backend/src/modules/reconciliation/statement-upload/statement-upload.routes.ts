@@ -6,6 +6,7 @@ import {
   getStatementUploadWorkspaceController,
   resolveDuplicateController,
   updateFinalEventController,
+  updateSenderNameController,
   uploadStatementController,
   withdrawStatementController
 } from "./statement-upload.controller.js";
@@ -19,6 +20,7 @@ statementUploadRouter.patch(
   "/:statementId/transactions/:transactionId/final-event",
   asyncHandler(updateFinalEventController)
 );
+statementUploadRouter.patch("/:statementId/transactions/:transactionId/sender-name", asyncHandler(updateSenderNameController));
 statementUploadRouter.post("/:statementId/execute", asyncHandler(executeStatementController));
 statementUploadRouter.post("/:statementId/withdraw", asyncHandler(withdrawStatementController));
 statementUploadRouter.post("/:statementId/duplicates/:duplicateId/resolve", asyncHandler(resolveDuplicateController));

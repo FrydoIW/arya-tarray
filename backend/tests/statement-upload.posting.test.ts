@@ -31,8 +31,11 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   const operatorRole = await prisma.role.create({ data: { roleCode: "POST_OP", roleName: "Posting Operator" } });
   const approverRole = await prisma.role.create({ data: { roleCode: "POST_SIGN", roleName: "Posting Signer" } });
   await prisma.userRole.createMany({ data: [{ userId: operator.id, roleId: operatorRole.id }, { userId: approver.id, roleId: approverRole.id }] });
-  await prisma.roleMenu.createMany({ data: [{ roleId: operatorRole.id, menuId: uploadMenu.id }, { roleId: approverRole.id, menuId: signMenu.id }] });
-  await prisma.approvalConfig.create({ data: { menuId: uploadMenu.id, approvers: { create: { approverUserId: approver.id } } } });
+  await prisma.roleMenu.createMany({ data: [{ roleId: operatorRole.id, menuId: uploadMenu.id },
+    { roleId: operatorRole.id, menuId: signMenu.id }, { roleId: approverRole.id, menuId: signMenu.id }] });
+  await prisma.approvalConfig.create({ data: { menuId: uploadMenu.id, approvers: { create: [
+    { approverUserId: operator.id }, { approverUserId: approver.id }
+  ] } } });
 
   const events = {} as Record<"TIME_BASED" | "CAMPAIGN" | "ITEM_SALE" | "STANDARD", { id: string }>;
   for (const [code, eventType] of [["101", "TIME_BASED"], ["102", "CAMPAIGN"], ["103", "ITEM_SALE"], ["104", "STANDARD"]] as const) {
@@ -52,7 +55,7 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   }
   const csv = statementCsv({ period: "04/01/2026 - 04/01/2026", opening: "0.00", rows,
     credit: '"Mutasi Kredit : 500.00",5', debit: '"Mutasi Debet : 40.00",4', closing: "460.00" });
-  const { uploadStatement, updateFinalEvent, executeStatement } = await import("../src/modules/reconciliation/statement-upload/statement-upload.service.js");
+  const { uploadStatement, updateFinalEvent, updateSenderName, executeStatement } = await import("../src/modules/reconciliation/statement-upload/statement-upload.service.js");
   const file: Express.Multer.File = { originalname: "posting.csv", buffer: csv, size: csv.length, fieldname: "file",
     encoding: "7bit", mimetype: "text/csv", stream: Readable.from(csv), destination: "", filename: "", path: "" };
   const uploaded = await uploadStatement({ file, bankAccountId: bank.id, userId: operator.id });
@@ -70,7 +73,9 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
       itemSaleQuantity: kind === "ITEM_SALE" ? 1 : null,
       remark: "Synthetic classification" }, operator.id);
   }
-  await assert.rejects(executeStatement(statementId, operator.id), /4 transactions still require Final Event/);
+  const { storedTransactionNeedsFinalEvent } = await import("../src/modules/reconciliation/reconciliation-classification.js");
+  assert.equal(transactions.slice(5).filter(storedTransactionNeedsFinalEvent).length, 0,
+    "A bank debit without Final Event remains a valid unallocated expense.");
   await assert.rejects(updateFinalEvent(statementId, transactions[5].id, { eventCodeId: randomUUID(), remark: "Invalid" }, operator.id), /inactive or no longer available/);
   await assert.rejects(updateFinalEvent(statementId, transactions[5].id, { eventCodeId: events.TIME_BASED.id, eventCodeChildId: timeChild.id }, operator.id), /only a Final Event and remark/);
   await assert.rejects(updateFinalEvent(statementId, transactions[6].id, { eventCodeId: events.CAMPAIGN.id, eventCampaignId: campaign.id }, operator.id), /only a Final Event and remark/);
@@ -87,11 +92,19 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   const review = await prisma.bankTransaction.findMany({ where: { statementUploadId: statementId, originalAmount: { lt: 0 } }, include: { history: true } });
   assert.equal(review.length, 4);
   assert.ok(review.every(row => row.history.some(change => change.fieldName === "event_code_id") && row.history.some(change => change.fieldName === "remark")));
+  await assert.rejects(executeStatement(statementId, operator.id), /require a sender name/);
+  await updateSenderName(statementId, transactions[4].id, { senderName: "Synthetic QRIS Donor", reason: "Operator verified source details" }, operator.id);
+  const reviewedSender = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: transactions[4].id }, include: { history: true } });
+  assert.equal(reviewedSender.senderName, null, "Original parsed bank sender remains untouched.");
+  assert.equal(reviewedSender.operatorSenderName, "Synthetic QRIS Donor");
+  assert.ok(reviewedSender.history.some(row => row.fieldName === "operator_sender_name" && row.remark === "Operator verified source details"));
   await executeStatement(statementId, operator.id);
   const discovered = await prisma.bankTransaction.findMany({ where: { statementUploadId: statementId }, orderBy: { rowNo: "asc" }, include: { memberIdentity: true } });
   assert.equal(discovered.length, 9);
   assert.equal(discovered[4].senderName, null);
-  assert.equal(discovered[4].memberIdentityId, null);
+  assert.equal(discovered[4].operatorSenderName, "Synthetic QRIS Donor");
+  assert.ok(discovered[4].memberIdentityId);
+  assert.equal((await prisma.memberIdentity.findUniqueOrThrow({ where: { id: discovered[4].memberIdentityId! } })).memberId, null);
   assert.ok(discovered.slice(5).every(row => row.memberIdentityId === null && row.originalAmount.toString() === "-10" && row.transactionType === "BIAYA ADM"));
   const { attach } = await import("../src/modules/member/data/member-data.service.js");
   for (const row of discovered.slice(0, 4)) {
@@ -100,10 +113,16 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   }
   const approval = await prisma.reconciliationApproval.findUniqueOrThrow({ where: { statementUploadId: statementId } });
   const { approveSignApproval, rejectSignApproval } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
+  const { getSignApprovalDetail } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
+  assert.equal((await getSignApprovalDetail(approval.id, operator.id)).approval.canDecide, false);
+  await assert.rejects(approveSignApproval(approval.id, { remark: "Self approval" }, operator.id), /request maker cannot approve or reject/);
+  await assert.rejects(rejectSignApproval(approval.id, { remark: "Self rejection" }, operator.id), /request maker cannot approve or reject/);
+  assert.equal((await prisma.reconciliationApproval.findUniqueOrThrow({ where: { id: approval.id } })).status, "PENDING");
   assert.equal((await rejectSignApproval(approval.id, { remark: "Synthetic review rejection" }, approver.id)).status, "REJECTED");
   assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, status: "FINALIZED" } }), 0);
   await executeStatement(statementId, operator.id);
   assert.equal((await prisma.reconciliationApproval.findUniqueOrThrow({ where: { id: approval.id } })).status, "PENDING");
+  await assert.rejects(approveSignApproval(approval.id, { remark: "Self approval after resubmission" }, operator.id), /request maker cannot approve or reject/);
   assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic posting approval" }, approver.id)).status, "APPROVED");
   assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, status: "FINALIZED" } }), 9);
   assert.equal(await prisma.memberEventBalanceLedger.count({ where: { bankTransactionId: discovered[0].id, entryType: "PAYMENT", entryStatus: "ACTIVE" } }), 1);
@@ -172,7 +191,13 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
     action: "MODIFIED", transactionId: row.id, eventCodeId: events.STANDARD.id,
     eventCodeChildId: null, eventCampaignId: null, itemSaleQuantity: null, remark: "Corrected to standard"
   })), { action: "MODIFIED", transactionId: discovered[5].id, eventCodeId: events.CAMPAIGN.id,
-    eventCodeChildId: null, eventCampaignId: null, itemSaleQuantity: null, remark: "Expense corrected to campaign" }] });
+    eventCodeChildId: null, eventCampaignId: null, itemSaleQuantity: null, remark: "Expense corrected to campaign" },
+  { action: "MODIFIED", transactionId: discovered[8].id, eventCodeId: null,
+    eventCodeChildId: null, eventCampaignId: null, itemSaleQuantity: null, remark: "Unallocated expense" },
+  { action: "ADDED", clientId: randomUUID(), direction: "OUTGOING", transactionDate: "2026-01-04",
+    description: "Synthetic manual business adjustment", amount: "7.25", eventCodeId: null,
+    eventCodeChildId: null, eventCampaignId: null, itemSaleQuantity: null,
+    remark: "Unallocated business adjustment", reason: "Reconcile manual expense" }] });
   await executeEditIncome(statementId, correction, operator.id);
   assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic correction approval" }, approver.id)).status, "APPROVED");
   for (const item of before.slice(0, 2)) {
@@ -196,6 +221,10 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   assert.equal(await prisma.memberEventCampaignWalletLedger.count({ where: { bankTransactionId: discovered[1].id, entryStatus: "ACTIVE" } }), 0);
   const correctedExpense = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: discovered[5].id }, include: { history: true } });
   assert.equal(correctedExpense.eventCodeId, events.CAMPAIGN.id);
+  assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: discovered[8].id } })).eventCodeId, null);
+  const manualExpense = await prisma.bankTransaction.findFirstOrThrow({ where: { statementUploadId: statementId, sourceType: "MANUAL" } });
+  assert.equal(manualExpense.eventCodeId, null);
+  assert.equal(manualExpense.originalAmount.toFixed(2), "-7.25");
   assert.equal(correctedExpense.remark, "Expense corrected to campaign");
   assert.equal(correctedExpense.originalAmount.toString(), "-10");
   assert.equal(correctedExpense.transactionType, "BIAYA ADM");
@@ -210,5 +239,38 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   const renamed = await uploadStatement({ file: { ...file, originalname: "posting-after-correction.csv" }, bankAccountId: bank.id, userId: operator.id });
   assert.equal(renamed.uploadResult.importedTransactions, 0);
   assert.equal(renamed.uploadResult.duplicateTransactions, 9);
-  assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId } }), 9);
+  assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, sourceType: "BANK" } }), 9);
+  assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, sourceType: "MANUAL" } }), 1);
+
+  const unallocatedCsv = statementCsv({ period: "05/01/2026 - 05/01/2026", opening: "460.00",
+    rows: ['05/01,"BIAYA ADM UNALLOCATED TEST",0042,10.00 DB,450.00'],
+    debit: '"Mutasi Debet : 10.00",1', credit: '"Mutasi Kredit : 0.00",0', closing: "450.00" });
+  const unallocatedFile: Express.Multer.File = { ...file, originalname: "unallocated-expense.csv",
+    buffer: unallocatedCsv, size: unallocatedCsv.length, stream: Readable.from(unallocatedCsv) };
+  const unallocated = await uploadStatement({ file: unallocatedFile, bankAccountId: bank.id, userId: operator.id });
+  assert.equal(unallocated.uploadResult.importedTransactions, 1);
+  const unallocatedStatementId = unallocated.statement!.id;
+  await executeStatement(unallocatedStatementId, operator.id);
+  const unallocatedApproval = await prisma.reconciliationApproval.findUniqueOrThrow({ where: { statementUploadId: unallocatedStatementId } });
+  assert.equal((await approveSignApproval(unallocatedApproval.id, { remark: "Unallocated expense is valid" }, approver.id)).status, "APPROVED");
+  const expenseWithoutEvent = await prisma.bankTransaction.findFirstOrThrow({ where: { statementUploadId: unallocatedStatementId } });
+  assert.equal(expenseWithoutEvent.eventCodeId, null);
+  assert.equal(expenseWithoutEvent.originalAmount.toString(), "-10");
+  assert.equal(expenseWithoutEvent.status, "FINALIZED");
+
+  const emptyCsv = statementCsv({ period: "06/01/2026 - 07/01/2026", opening: "450.00",
+    rows: [], debit: '"Mutasi Debet : 0.00",0', credit: '"Mutasi Kredit : 0.00",0', closing: "450.00" });
+  const emptyFile: Express.Multer.File = { ...file, originalname: "empty-bank-evidence.csv",
+    buffer: emptyCsv, size: emptyCsv.length, stream: Readable.from(emptyCsv) };
+  const emptyUpload = await uploadStatement({ file: emptyFile, bankAccountId: bank.id, userId: operator.id });
+  assert.equal(emptyUpload.uploadResult.importedTransactions, 0);
+  const emptyStatementId = emptyUpload.statement!.id;
+  await executeStatement(emptyStatementId, operator.id);
+  const emptyApproval = await prisma.reconciliationApproval.findUniqueOrThrow({ where: { statementUploadId: emptyStatementId } });
+  assert.equal((await approveSignApproval(emptyApproval.id, { remark: "Verified empty statement" }, approver.id)).status, "APPROVED");
+  assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: emptyStatementId } }), 0);
+  const emptyReupload = await uploadStatement({ file: { ...emptyFile, originalname: "empty-bank-evidence-renamed.csv" },
+    bankAccountId: bank.id, userId: operator.id });
+  assert.equal(emptyReupload.uploadResult.importedTransactions, 0);
+  assert.equal(await prisma.bankStatementUpload.count({ where: { bankAccountId: bank.id, totalTransaction: 0 } }), 1);
 });

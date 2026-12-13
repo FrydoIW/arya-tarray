@@ -205,8 +205,8 @@ export async function assertCorrectionApprovalCampaignValid(tx: Prisma.Transacti
     if (correctionItemIsExpense(item)) {
       const eventId = item.proposedEventCodeId;
       const event = eventId ? eventCodeById.get(eventId) : null;
-      if (!eventId || !event || (!event.activeFlag && item.beforeEventCodeId !== eventId)) {
-        throw new HttpError(409, "Expense Final Event is missing, inactive, or no longer available.");
+      if (eventId && (!event || (!event.activeFlag && item.beforeEventCodeId !== eventId))) {
+        throw new HttpError(409, "Expense Final Event is inactive or no longer available.");
       }
       if (item.proposedEventCodeChildId || item.proposedEventCampaignId || item.proposedItemSaleQuantity != null) {
         throw new HttpError(409, "Expense classification uses only a Final Event and remark.");

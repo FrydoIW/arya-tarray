@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import type { BankBalanceMovement } from "./bank-account.balance.js";
+import { excludedBankMovement, finalizedBankMovement, manualBusinessMovement, observedBankMovement, pendingBankMovement } from "./bank-movement-policy.js";
 
 const bankAccountInclude = {
   updatedBy: {
@@ -36,9 +37,12 @@ async function loadBankBalanceMovements(client: Prisma.TransactionClient | typeo
   return client.$queryRaw<BankBalanceMovement[]>`
     SELECT
       ba.bank_account_id AS bankAccountId,
-      COALESCE(SUM(CASE WHEN bt.status = 'FINALIZED' AND bt.reconciliation_excluded_at IS NULL AND bt.original_amount > 0 THEN bt.original_amount ELSE 0 END), 0) AS finalizedIncoming,
-      COALESCE(SUM(CASE WHEN bt.status = 'FINALIZED' AND bt.reconciliation_excluded_at IS NULL AND bt.original_amount < 0 THEN -bt.original_amount ELSE 0 END), 0) AS finalizedOutgoing,
-      COALESCE(SUM(CASE WHEN bt.status IN ('RAW', 'CHECK') THEN bt.original_amount ELSE 0 END), 0) AS pendingMovement
+      COALESCE(SUM(CASE WHEN ${finalizedBankMovement} AND bt.original_amount > 0 THEN bt.original_amount ELSE 0 END), 0) AS finalizedIncoming,
+      COALESCE(SUM(CASE WHEN ${finalizedBankMovement} AND bt.original_amount < 0 THEN -bt.original_amount ELSE 0 END), 0) AS finalizedOutgoing,
+      COALESCE(SUM(CASE WHEN ${pendingBankMovement} THEN bt.original_amount ELSE 0 END), 0) AS pendingMovement,
+      COALESCE(SUM(CASE WHEN ${observedBankMovement} THEN bt.original_amount ELSE 0 END), 0) AS observedMovement,
+      COALESCE(SUM(CASE WHEN ${excludedBankMovement} THEN bt.original_amount ELSE 0 END), 0) AS excludedMovement,
+      COALESCE(SUM(CASE WHEN ${manualBusinessMovement} THEN bt.original_amount ELSE 0 END), 0) AS manualMovement
     FROM arya_bank_account ba
     LEFT JOIN arya_bank_statement_upload bs
       ON bs.bank_account_id = ba.bank_account_id

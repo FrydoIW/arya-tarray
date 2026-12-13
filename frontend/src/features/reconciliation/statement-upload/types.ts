@@ -82,6 +82,9 @@ export type DraftTransaction = {
   direction: TransactionDirection;
   referenceNo?: string | null;
   senderName?: string | null;
+  operatorSenderName?: string | null;
+  effectiveSenderName?: string | null;
+  senderNameComplete?: boolean;
   description: string;
   originalAmount: string;
   sourceWorksheetRow?: number | null;

@@ -11,6 +11,8 @@ import {
 import { normalizeAccountNumber, parseBcaStatementWorkbook, type ParsedStatementWorkbook } from "./statement-upload.parser.js";
 import { parseBcaStatementCsv } from "./statement-upload.csv.js";
 import type { UpdateFinalEventInput, WithdrawStatementInput } from "./statement-upload.schema.js";
+import type { UpdateSenderNameInput } from "./statement-upload.schema.js";
+import { effectiveSenderName, validDonationSenderName } from "../sender-name.js";
 import { storedChildNeedsAttention, type ChildOption } from "../event-child-classification.js";
 import {
   executeStatementAtomic,
@@ -22,6 +24,7 @@ import {
   persistParsedStatement,
   resolveStatementDuplicateAtomic,
   updateTransactionFinalEventAtomic,
+  updateTransactionSenderNameAtomic,
   withdrawStatementAtomic
 } from "./statement-upload.repository.js";
 
@@ -53,6 +56,10 @@ function mapTransaction(transaction: CurrentTransaction) {
     direction,
     referenceNo: transaction.referenceNo,
     senderName: transaction.senderName,
+    operatorSenderName: transaction.operatorSenderName,
+    effectiveSenderName: effectiveSenderName(transaction),
+    senderNameComplete: !storedTransactionRequiresClassification(transaction)
+      || validDonationSenderName(effectiveSenderName(transaction)),
     description: transaction.description ?? transaction.transactionType ?? "",
     originalAmount: transaction.originalAmount.toString(),
     sourceWorksheetRow: transaction.sourceWorksheetRow,
@@ -109,7 +116,9 @@ function mapSummary(rawStatements: RawSummaryRecords, childrenByParentId: Map<st
     totalTransactions += activeTransactions.length;
     let statementNeedsReview = 0;
     for (const transaction of activeTransactions) {
-      if (storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) {
+      if (storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId
+        || !validDonationSenderName(effectiveSenderName(transaction))
+        || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))) {
         statementNeedsReview += 1;
       } else if (transactionNeedsChildReview(transaction, childrenByParentId)
         || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "ITEM_SALE" && (!transaction.itemSalePurchase || transaction.itemSalePurchase.status === "REVIEW_REQUIRED"))) {
@@ -117,7 +126,7 @@ function mapSummary(rawStatements: RawSummaryRecords, childrenByParentId: Map<st
       }
     }
     needsReview += statementNeedsReview;
-    if (activeTransactions.length > 0 && statementNeedsReview === 0) readyForSubmission += 1;
+    if ((activeTransactions.length > 0 || statement.totalTransaction === 0) && statementNeedsReview === 0) readyForSubmission += 1;
   }
 
   return {
@@ -463,6 +472,13 @@ export async function updateFinalEvent(
     transaction: mapTransaction(updatedTransaction),
     summary: mapSummary(rawStatements, children)
   };
+}
+
+export async function updateSenderName(statementId: string, transactionId: string,
+  input: UpdateSenderNameInput, userId: string) {
+  await updateTransactionSenderNameAtomic({ statementId, transactionId,
+    senderName: input.senderName, reason: input.reason, userId });
+  return getStatementUploadWorkspace(statementId);
 }
 
 export async function executeStatement(statementId: string, userId: string) {

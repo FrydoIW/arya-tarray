@@ -108,6 +108,7 @@ export type SponsorshipWorkspace = {
     sourceType: "TIME_BASED" | "CAMPAIGN"; sourceSubscriptionId: string | null; sourceCampaignId: string | null;
     code: string; name: string; detail: string | null; balance: string; activeFlag: boolean; status: string;
   }> };
+  standardDestinations: Array<{ id: string; code: string; eventName: string }>;
   availableCampaigns: Array<{ campaignId: string; campaignName: string; eventCodeId: string; code: string; eventName: string }>;
   campaignParticipationOptions: Array<{ campaignId: string; campaignName: string; eventCodeId: string; code: string; eventName: string; startDate: string | null; endDate: string | null }>;
   contributionTotals: Record<string, { amount: string; transactionCount: number }>;
@@ -120,7 +121,7 @@ export type CarryTransferSubscription = {
 };
 export type CarryTransferView = {
   transferId: string; memberId: string; sourceType: "TIME_BASED" | "CAMPAIGN"; sourceSubscriptionId: string | null; sourceCampaignId: string | null;
-  destinationType: "TIME_BASED" | "CAMPAIGN"; destinationSubscriptionId: string | null; destinationCampaignId: string | null;
+  destinationType: "TIME_BASED" | "CAMPAIGN" | "STANDARD"; destinationSubscriptionId: string | null; destinationCampaignId: string | null;
   amount: string; effectiveDate: string; reason: string; destinationRule: { unitAmount: string; durationMonths: number };
   reversalOfTransferId: string | null; createdAt: string;
 };
@@ -130,6 +131,8 @@ export type CarryTransferRecord = {
   createdBy: { userId: string; fullName: string } | null; reversedAt: string | null; reversedBy: { userId: string; fullName: string } | null;
   source: CarryTransferSubscription | null; destination: CarryTransferSubscription | null;
   sourceType: "TIME_BASED" | "CAMPAIGN";
+  sourceStandard: { id: string; code: string; eventName: string } | null;
+  destinationStandard: { id: string; code: string; eventName: string } | null;
   sourceCampaign: { campaignId: string; campaignName: string; eventCodeId: string; eventCode: string; eventName: string } | null;
   destinationCampaign: { campaignId: string; campaignName: string; eventCodeId: string; eventCode: string; eventName: string } | null;
   reversalOf: { transferId: string; status: string; effectiveDate: string } | null;
@@ -144,7 +147,8 @@ export type CarryTransferHistory = {
 export type CarryTransferWalletBalance = { type: "TIME_BASED"; subscriptionId: string; carryBefore: string; carryAfter: string };
 export type CarryTransferCampaignWalletBalance = { type: "CAMPAIGN"; campaignId: string; carryBefore: string; carryAfter: string };
 export type CarryTransferCampaignAllocation = { type: "CAMPAIGN"; campaignId: string; allocation: { allocationId: string; amountDelta: string; allocationType: string } };
-export type CarryTransferDestination = (CarryTransferWalletBalance & { allocation: CarryTransferAllocation | null }) | CarryTransferCampaignAllocation;
+export type StandardAllocation = { type: "STANDARD"; eventCodeId: string; allocation: { allocationId: string; amountDelta: string; allocationType: string } };
+export type CarryTransferDestination = StandardAllocation | (CarryTransferWalletBalance & { allocation: CarryTransferAllocation | null }) | CarryTransferCampaignAllocation;
 export type CarryTransferAllocation = { units: number; amountApplied: string; unitAmount: string; durationMonths: number;
   coverage: { coverageId: string; coverageFrom: string; coverageTo: string } | null };
 export type CarryTransferResult = {
@@ -153,10 +157,10 @@ export type CarryTransferResult = {
 };
 export type CarryTransferReversalResult = {
   original: CarryTransferView; reversal: CarryTransferView;
-  restoringDestination: CarryTransferWalletBalance | CarryTransferCampaignWalletBalance; reversingSource: CarryTransferWalletBalance | CarryTransferCampaignWalletBalance | CarryTransferCampaignAllocation;
+  restoringDestination: CarryTransferWalletBalance | CarryTransferCampaignWalletBalance; reversingSource: StandardAllocation | CarryTransferWalletBalance | CarryTransferCampaignWalletBalance | CarryTransferCampaignAllocation;
 };
 export type CarrySummarySource = SponsorshipWorkspace["carrySummary"]["sources"][number];
-export type CarryTransferInput = { destinationSubscriptionId?: string; destinationCampaignId?: string; amount: string; reason: string; idempotencyKey: string };
+export type CarryTransferInput = { destinationStandardEventId?: string; destinationSubscriptionId?: string; destinationCampaignId?: string; amount: string; reason: string; idempotencyKey: string };
 export type CarryTransferReverseInput = { reason: string; idempotencyKey: string };
 export type SubscriptionInput = { eventCodeId: string; eventCodeChildId?: string; referenceNo: string | null; displayName: string | null; remark: string | null };
 export type SubscriptionMetadataInput = { referenceNo: string | null; displayName: string | null; remark: string | null };

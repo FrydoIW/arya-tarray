@@ -119,6 +119,9 @@ test("isolated MySQL: upload, duplicate review, retry, withdrawal and approval",
   assert.equal(transaction.suggestedEventCodeId, event.id);
   assert.equal(transaction.senderName, null);
   await service.updateFinalEvent(flow.statement!.id, transaction.id, { eventCodeId: event.id, eventCodeChildId: null, eventCampaignId: null, remark: "Synthetic review" }, operator.id);
+  await assert.rejects(service.executeStatement(flow.statement!.id, operator.id), /require a sender name/);
+  await service.updateSenderName(flow.statement!.id, transaction.id,
+    { senderName: "Synthetic Manual Sender", reason: "Verified by operator" }, operator.id);
   await service.executeStatement(flow.statement!.id, operator.id);
   const approval = await prisma.reconciliationApproval.findUniqueOrThrow({ where: { statementUploadId: flow.statement!.id }, include: { approvers: true } });
   assert.equal(approval.status, "PENDING");
@@ -127,7 +130,12 @@ test("isolated MySQL: upload, duplicate review, retry, withdrawal and approval",
   assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic approval" }, approver.id)).status, "APPROVED");
   const finalized = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
   assert.equal(finalized.status, "FINALIZED");
-  assert.equal(finalized.memberIdentityId, null);
+  assert.equal(finalized.senderName, null);
+  assert.equal(finalized.operatorSenderName, "Synthetic Manual Sender");
+  assert.ok(finalized.memberIdentityId);
+  const discoveredSender = await prisma.memberIdentity.findUniqueOrThrow({ where: { id: finalized.memberIdentityId } });
+  assert.equal(discoveredSender.verificationStatus, "UNVERIFIED");
+  assert.equal(discoveredSender.memberId, null);
   const identified = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: flow.transactions[1].id }, include: { memberIdentity: true } });
   assert.equal(identified.memberIdentity?.verificationStatus, "UNVERIFIED");
   assert.equal(identified.memberIdentity?.memberId, null);

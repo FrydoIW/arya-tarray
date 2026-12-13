@@ -1,4 +1,5 @@
 "use client";
+import { ApprovalRecoveryPanel } from "./ApprovalRecoveryPanel";
 
 import { useState } from "react";
 import { Play, RotateCcw } from "lucide-react";
@@ -70,6 +71,7 @@ export function ApprovalScreen() {
       {workspace.message ? <div className="ui-alert ui-alert-success">{workspace.message}</div> : null}
       {workspace.error ? <div className="ui-alert ui-alert-error">{workspace.error}</div> : null}
 
+      <ApprovalRecoveryPanel />
       <ApprovalSummary
         total={workspace.summary.total}
         active={workspace.summary.active}

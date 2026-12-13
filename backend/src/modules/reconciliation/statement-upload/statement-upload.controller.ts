@@ -6,6 +6,7 @@ import {
   statementParamsSchema,
   transactionParamsSchema,
   updateFinalEventSchema,
+  updateSenderNameSchema,
   uploadStatementBodySchema,
   withdrawStatementSchema,
   workspaceQuerySchema
@@ -15,6 +16,7 @@ import {
   getStatementUploadWorkspace,
   resolveDuplicate,
   updateFinalEvent,
+  updateSenderName,
   uploadStatement,
   withdrawStatement
 } from "./statement-upload.service.js";
@@ -45,6 +47,12 @@ export async function updateFinalEventController(req: Request, res: Response) {
   const { statementId, transactionId } = transactionParamsSchema.parse(req.params);
   const input = updateFinalEventSchema.parse(req.body ?? {});
   res.json(await updateFinalEvent(statementId, transactionId, input, req.auth!.userId));
+}
+
+export async function updateSenderNameController(req: Request, res: Response) {
+  const { statementId, transactionId } = transactionParamsSchema.parse(req.params);
+  const input = updateSenderNameSchema.parse(req.body ?? {});
+  res.json(await updateSenderName(statementId, transactionId, input, req.auth!.userId));
 }
 
 export async function executeStatementController(req: Request, res: Response) {

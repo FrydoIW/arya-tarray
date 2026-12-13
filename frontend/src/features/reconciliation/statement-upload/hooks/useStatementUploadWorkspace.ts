@@ -10,6 +10,7 @@ import {
   resolveStatementDuplicate,
   uploadStatement,
   updateDraftTransactionFinalEvent,
+  updateDraftTransactionSenderName,
   withdrawStatementDraft
 } from "../api/statement-upload.api";
 import type { DraftRowStatusFilter, StatementUploadWorkspace, UploadAttemptResult } from "../types";
@@ -173,6 +174,7 @@ export function useStatementUploadWorkspace() {
         transaction.description,
         transaction.referenceNo ?? "",
         transaction.senderName ?? "",
+        transaction.operatorSenderName ?? "",
         transaction.transactionType
       ].some((value) => value.toLowerCase().includes(normalizedSearch));
       return matchesStatus && matchesEventCode && matchesSearch;
@@ -191,7 +193,7 @@ export function useStatementUploadWorkspace() {
   const canEditDraft = workspace.statement?.status === "RAW" && !busy;
   const canUpload = !loading && !busy;
   const canExecute = Boolean(
-    canEditDraft && workspace.statement?.id && workspace.transactions.length > 0 && needsReview === 0
+    canEditDraft && workspace.statement?.id && (workspace.transactions.length > 0 || workspace.statement.totalTransaction === 0) && needsReview === 0
       && workspace.duplicateSummary.pendingReview === 0
   );
 
@@ -266,6 +268,28 @@ export function useStatementUploadWorkspace() {
       eventCodeChildId: effectiveChildId,
       eventCampaignId: transaction?.direction === "DB" || parentChanged ? null : eventCampaignId
     }, "Final Event saved.");
+  }
+
+  async function updateSenderName(transactionId: string, senderName: string | null, reason: string) {
+    const statementId = workspace.statement?.id;
+    if (!canEditDraft || !statementId || savingTransactionId) return false;
+    setSavingTransactionId(transactionId);
+    setError("");
+    setMessage("");
+    try {
+      const next = await updateDraftTransactionSenderName({ statementId, transactionId, senderName, reason });
+      if (selectedStatementId.current !== statementId) return false;
+      invalidateWorkspaceCache(STATEMENT_WORKSPACE_PREFIX);
+      setWorkspaceCache(statementWorkspaceKey(statementId), next);
+      setWorkspace(next);
+      setMessage("Sender name review saved.");
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to save sender name.");
+      return false;
+    } finally {
+      setSavingTransactionId(null);
+    }
   }
 
   async function updateRemark(transactionId: string, remark: string | null) {
@@ -478,6 +502,7 @@ export function useStatementUploadWorkspace() {
     refresh,
     selectDraft,
     updateFinalEvent,
+    updateSenderName,
     updateRemark,
     updateItemSaleQuantity,
     upload,

@@ -72,6 +72,7 @@ export function buildCorrectionChanges(detail: EditIncomeDetail, draftTransactio
     });
     else if (item.correctionAction === "EXCLUDED") corrections.push({
       action: "EXCLUDED" as const,
+      exclusionCategory: item.exclusionCategory ?? "UNRESOLVED",
       transactionId: item.id,
       reason: item.correctionReason!
     });

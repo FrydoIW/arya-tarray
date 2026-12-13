@@ -1,19 +1,44 @@
 import { BUSINESS_TIME_ZONE } from "./business-time";
 
+
+
 export function formatMoney(value: string | number | null | undefined) {
-  const number = Number(value ?? 0);
-  return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(number);
+
+  return formatCurrency(value);
+
 }
 
+
+
 export function formatCurrency(value: string | number | null | undefined, currencyCode = "IDR") {
-  const number = Number(value ?? 0);
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: currencyCode,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2
-  }).format(number);
+
+  const raw = String(value ?? "0");
+
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
+
+  if (!match) return "—";
+
+  const [, sign, whole, fraction = ""] = match;
+
+  const formatter = new Intl.NumberFormat("id-ID", {
+
+    style: "currency", currency: currencyCode, minimumFractionDigits: 0, maximumFractionDigits: 0
+
+  });
+
+  const grouped = new Intl.NumberFormat("id-ID").format(BigInt(whole));
+
+  // Localize decimal strings without converting the amount to a floating-point number.
+
+  const decimal = fraction ? "," + fraction.padEnd(2, "0") : "";
+
+  const parts = formatter.formatToParts(sign ? -1 : 1);
+
+  return parts.map(part => part.type === "integer" ? grouped + decimal : part.value).join("");
+
 }
+
+
 
 const moneyInputNumber = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 

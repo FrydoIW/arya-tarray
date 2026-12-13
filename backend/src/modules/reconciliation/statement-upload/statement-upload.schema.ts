@@ -21,6 +21,11 @@ export const updateFinalEventSchema = z.object({
   remark: z.string().trim().max(1000).optional()
 });
 
+export const updateSenderNameSchema = z.object({
+  senderName: z.string().trim().min(1).max(255).nullable(),
+  reason: z.string().trim().min(3).max(1000)
+}).strict();
+
 export const statementParamsSchema = z.object({
   statementId: z.string().uuid()
 });
@@ -39,4 +44,5 @@ export const withdrawStatementSchema = z.object({
 });
 
 export type UpdateFinalEventInput = z.infer<typeof updateFinalEventSchema>;
+export type UpdateSenderNameInput = z.infer<typeof updateSenderNameSchema>;
 export type WithdrawStatementInput = z.infer<typeof withdrawStatementSchema>;

@@ -311,7 +311,7 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
 
     <TransferCarryModal open={carryModalOpen} sources={carrySources} busy={busy} error={transferError}
       destinations={data ? transferDestinationCandidates(data.subscriptions, "") : []}
-      campaigns={data?.availableCampaigns ?? []}
+      campaigns={data?.availableCampaigns ?? []} standards={data?.standardDestinations ?? []}
       onClose={() => !busy && setCarryModalOpen(false)} onSourceChange={() => setTransferError("")} onSubmit={submitTransfer} />
     <ReverseTransferModal open={Boolean(reverseTarget)} transfer={reverseTarget} busy={busy} error={reverseError}
       onClose={() => !busy && setReverseTarget(null)} onSubmit={submitReverse} />

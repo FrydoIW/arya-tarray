@@ -81,7 +81,7 @@ function truncate(text: string, maxWidth: number, size: number) {
   return `${result}...`;
 }
 
-class PdfPage {
+export class PdfPage {
   commands: string[] = [];
 
   text(x: number, top: number, value: string, size = 9, bold = false) {
@@ -104,7 +104,7 @@ class PdfPage {
   }
 }
 
-class PdfDocument {
+export class PdfDocument {
   pages: PdfPage[] = [];
   addPage() { const page = new PdfPage(); this.pages.push(page); return page; }
 
@@ -155,7 +155,7 @@ function sectionTitle(page: PdfPage, top: number, title: string) {
 
 function drawReportHeader(page: PdfPage, input: TransactionInquiryPdfInput) {
   page.text(MARGIN, 39, "ARYA TARRAY NUSANTARA", 11, true);
-  page.text(MARGIN, 66, "TRANSACTION INQUIRY REPORT", 20, true);
+  page.text(MARGIN, 66, "TRANSACTION ACTIVITY REPORT", 20, true);
   page.line(MARGIN, 80, PAGE_WIDTH - MARGIN, 80, 0.7);
 
   const labels = [
@@ -180,7 +180,7 @@ function drawReportHeader(page: PdfPage, input: TransactionInquiryPdfInput) {
 }
 
 function drawFinancialSummary(page: PdfPage, input: TransactionInquiryPdfInput, top: number) {
-  sectionTitle(page, top, "Financial Summary");
+  sectionTitle(page, top, "Filtered activity - credit, debit and net movement");
   const cards = [
     ["Total Transactions", String(input.summary.totalTransactions)],
     ["Total Credit", input.summary.totalCredit],

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExclusionCategory } from "../types";
 import { useMemo, useState } from "react";
 import { ArrowLeft, CheckCircle2, Eye, Pencil, Plus, RotateCw, ShieldMinus, Sparkles, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -42,7 +43,7 @@ type Props = {
   onInquiryMode: () => void;
   onTransactionChange: (transactionId: string, field: "eventCodeId" | "eventCodeChildId" | "eventCampaignId" | "itemSaleQuantity" | "remark", value: string | number | null) => void;
   onAddAdjustment: (input: ManualAdjustmentInput) => void;
-  onExclude: (transactionId: string, reason: string) => void;
+  onExclude: (transactionId: string, reason: string, exclusionCategory?: ExclusionCategory) => void;
   onRestore: (transactionId: string) => void;
 };
 
@@ -110,16 +111,16 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     } },
     {
       key: "eventCodeId", header: "Final Event", minWidth: "200px",
-      editable: (row) => props.canEdit && row.requiresClassification && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
+      editable: (row) => props.canEdit && (row.requiresClassification || row.originalAmount.startsWith("-")) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
       getValue: (row) => row.eventCodeId ?? "",
       renderEditor: ({ row, value, onChange }) => {
         const originalEventCodeId = props.originalById.get(row.id)?.eventCodeId ?? null;
         return <Select className={styles.eventSelect} value={String(value ?? "")} disabled={!props.canEdit || props.busy} onChange={(event) => onChange(event.target.value || null)} aria-label={`Final Event row ${row.rowNo || "manual"}`}><option value="">Select Event...</option>{detail.eventCodes.map((eventCode) => <option value={eventCode.id} key={eventCode.id} disabled={!eventCode.activeFlag && eventCode.id !== originalEventCodeId}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</Select>;
       },
       render: (row) => {
-        if (!row.requiresClassification) return <span className={styles.notApplicableText}>Not applicable</span>;
+        if (!row.requiresClassification && !row.originalAmount.startsWith("-")) return <span className={styles.notApplicableText}>Not applicable</span>;
         const current = getEventCode(detail.eventCodes, row.eventCodeId);
-        return <span className={current ? styles.finalEvent : styles.noMatch}>{current ? getEventCodeLabel(current) : "Select Event..."}</span>;
+        return <span className={current ? styles.finalEvent : row.originalAmount.startsWith("-") ? styles.notApplicableText : styles.noMatch}>{current ? getEventCodeLabel(current) : row.originalAmount.startsWith("-") ? "Unallocated expense" : "Select Event..."}</span>;
       }
     },
     {

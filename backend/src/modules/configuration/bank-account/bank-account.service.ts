@@ -51,7 +51,10 @@ function toResponse(item: BankAccountRecord, movement: BankAccountWorkspaceRecor
       openingBalanceDate: item.openingBalanceDate,
       finalizedIncoming: movement?.finalizedIncoming,
       finalizedOutgoing: movement?.finalizedOutgoing,
-      pendingMovement: movement?.pendingMovement
+      pendingMovement: movement?.pendingMovement,
+      observedMovement: movement?.observedMovement,
+      excludedMovement: movement?.excludedMovement,
+      manualMovement: movement?.manualMovement
     }),
     activeFlag: item.activeFlag,
     statementCount: item._count.statements,

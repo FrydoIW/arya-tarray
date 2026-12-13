@@ -83,6 +83,7 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
   const { approval, approvers } = ensureEligibleDetail(records);
   const statement = approval.statementUpload;
   const correctionProposal = records.correctionProposal;
+  const requestMakerId = correctionProposal?.proposedBy.id ?? approval.submittedBy.id;
   const correctionItems = correctionProposal?.items ?? [];
   // Statement total is gross bank activity (credit + absolute debit). Manual
   // and exclusion impact must therefore also use absolute movement amounts.
@@ -104,7 +105,9 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
       decidedAt: approval.decidedAt,
       decidedBy: approval.decidedBy,
       remark: approval.remark,
-      canDecide: approval.status === "PENDING"
+      canDecide: approval.status === "PENDING" && requestMakerId !== userId,
+      decisionBlockedReason: approval.status === "PENDING" && requestMakerId === userId
+        ? "The request maker cannot approve or reject their own request." : null
     },
     statement: {
       id: statement.id,

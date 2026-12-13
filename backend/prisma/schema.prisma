@@ -8,6 +8,10 @@ datasource db {
 }
 
 model Member {
+  itemFundOwnerEvidence ItemSaleFundLedger[] @relation("ItemFundPostingOwner")
+
+  standardAllocations StandardFundAllocation[]
+
   id                     String                             @id @default(uuid()) @map("member_id") @db.Char(36)
   memberCode             String                             @unique(map: "uk_member_code") @map("member_code") @db.VarChar(30)
   memberName             String                             @map("member_name") @db.VarChar(150)
@@ -138,6 +142,15 @@ model Role {
 }
 
 model User {
+  approvalRecoveries ApprovalRecovery[] @relation("RecoveryActor")
+  recoveryAssignments ApprovalRecovery[] @relation("RecoveryChecker")
+
+  standardAllocationActions StandardFundAllocation[]
+
+  financialBaselinesCreated FinancialBaseline[] @relation("FinancialBaselineMaker")
+  financialBaselinesDecided FinancialBaseline[] @relation("FinancialBaselineChecker")
+  financialBaselineActions FinancialBaselineAudit[]
+
   registeredMembers                        Member[]                           @relation("MemberRegisteredBy")
   createdMembers                           Member[]                           @relation("MemberCreatedBy")
   updatedMembers                           Member[]                           @relation("MemberUpdatedBy")
@@ -291,6 +304,12 @@ model RoleMenu {
 }
 
 model EventCode {
+  standardCarrySources MemberEventCarryTransfer[] @relation("CarryStandardSource")
+  standardCarryDestinations MemberEventCarryTransfer[] @relation("CarryStandardDestination")
+  standardAllocations StandardFundAllocation[]
+
+  financialBaselineLines FinancialBaselineLine[]
+
   id          String   @id @default(uuid()) @map("event_code_id") @db.Char(36)
   code        String   @db.Char(3)
   eventName   String   @map("event_name") @db.VarChar(150)
@@ -641,6 +660,14 @@ model ItemSaleFundAllocation {
 /// Append-only money movements inside an ITEM_SALE fund position. Positive
 /// deltas increase customer liability; negative deltas allocate it to a sale.
 model ItemSaleFundLedger {
+  purchaseTotalSnapshot Decimal? @map("purchase_total_snapshot") @db.Decimal(20,2)
+  purchaseVersionSnapshot Int? @map("purchase_version_snapshot") @db.UnsignedInt
+
+  postingOwnerMemberId String? @map("posting_owner_member_id") @db.Char(36)
+  postingOwnershipStatus String? @map("posting_ownership_status") @db.VarChar(20)
+  economicEffectiveDate DateTime? @map("economic_effective_date") @db.Date
+  postingOwner Member? @relation("ItemFundPostingOwner", fields: [postingOwnerMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   id                String   @id @default(uuid()) @map("item_sale_fund_ledger_id") @db.Char(36)
   fundId            String   @map("item_sale_fund_id") @db.Char(36)
   purchaseId        String?  @map("item_sale_purchase_id") @db.Char(36)
@@ -798,6 +825,12 @@ model MemberEventBalanceLedger {
 }
 
 model MemberEventCarryTransfer {
+  sourceStandardEventId String? @map("source_standard_event_id") @db.Char(36)
+  destinationStandardEventId String? @map("destination_standard_event_id") @db.Char(36)
+  sourceStandardEvent EventCode? @relation("CarryStandardSource", fields: [sourceStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationStandardEvent EventCode? @relation("CarryStandardDestination", fields: [destinationStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  standardAllocation StandardFundAllocation?
+
   id                                String    @id @default(uuid()) @map("member_event_carry_transfer_id") @db.Char(36)
   memberId                          String    @map("member_id") @db.Char(36)
   sourceSubscriptionId              String?   @map("source_subscription_id") @db.Char(36)
@@ -935,6 +968,8 @@ model MemberEventCampaignParticipation {
 }
 
 model BankAccount {
+  financialBaselineLines FinancialBaselineLine[]
+
   id                     String    @id @default(uuid()) @map("bank_account_id") @db.Char(36)
   bankCode               String    @map("bank_code") @db.VarChar(30)
   bankName               String    @map("bank_name") @db.VarChar(100)
@@ -1070,6 +1105,8 @@ model BankStatementUploadDuplicate {
 }
 
 model BankTransaction {
+  exclusionCategory String? @map("exclusion_category") @db.VarChar(40)
+
   memberIdentityId              String?         @map("member_identity_id") @db.Char(36)
   memberIdentity                MemberIdentity? @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_member_identity")
   id                            String          @id @default(uuid()) @map("bank_transaction_id") @db.Char(36)
@@ -1079,6 +1116,7 @@ model BankTransaction {
   transactionType               String?         @map("transaction_type") @db.VarChar(20)
   referenceNo                   String?         @map("reference_no") @db.VarChar(150)
   senderName                    String?         @map("sender_name") @db.VarChar(255)
+  operatorSenderName            String?         @map("operator_sender_name") @db.VarChar(255)
   description                   String?         @db.Text
   originalAmount                Decimal         @map("original_amount") @db.Decimal(20, 2)
   suffixCode                    String?         @map("suffix_code") @db.Char(3)
@@ -1149,6 +1187,8 @@ model BankTransactionHistory {
 }
 
 model ReconciliationApproval {
+  recoveries ApprovalRecovery[]
+
   id                String    @id @default(uuid()) @map("approval_id") @db.Char(36)
   statementUploadId String    @unique @map("statement_upload_id") @db.Char(36)
   status            String    @default("PENDING") @db.VarChar(20)
@@ -1186,6 +1226,8 @@ model ReconciliationApprovalApprover {
 }
 
 model ReconciliationCorrectionProposal {
+  approvalRecoveries ApprovalRecovery[]
+
   id                String    @id @default(uuid()) @map("correction_proposal_id") @db.Char(36)
   approvalId        String    @map("approval_id") @db.Char(36)
   statementUploadId String    @map("statement_upload_id") @db.Char(36)
@@ -1212,6 +1254,11 @@ model ReconciliationCorrectionProposal {
 }
 
 model ReconciliationCorrectionItem {
+  beforeExclusionCategory String? @map("before_exclusion_category") @db.VarChar(40)
+  beforeExcludedAt DateTime? @map("before_excluded_at") @db.DateTime(3)
+
+  proposedExclusionCategory String? @map("proposed_exclusion_category") @db.VarChar(40)
+
   id                       String    @id @default(uuid()) @map("correction_item_id") @db.Char(36)
   proposalId               String    @map("correction_proposal_id") @db.Char(36)
   action                   String    @db.VarChar(20)
@@ -1311,4 +1358,103 @@ model ApprovalConfigApprover {
 
   @@id([approvalConfigId, approverUserId])
   @@map("arya_approval_config_approver")
+}
+
+model FinancialBaseline {
+  unassignedExpensePolicy String @default("UNRESOLVED") @map("unassigned_expense_policy") @db.VarChar(20)
+
+  supersedesId String? @map("supersedes_id") @db.Char(36)
+  supersedes FinancialBaseline? @relation("BaselineVersion", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  successors FinancialBaseline[] @relation("BaselineVersion")
+
+  id String @id @default(uuid()) @map("financial_baseline_id") @db.Char(36)
+  effectiveDate DateTime @map("effective_date") @db.Date
+  currencyCode String @map("currency_code") @db.Char(3)
+  status String @default("PENDING") @db.VarChar(20)
+  approvedScope String? @unique(map: "uq_financial_baseline_scope") @map("approved_scope") @db.VarChar(40)
+  idempotencyKey String @unique(map: "uq_financial_baseline_request") @map("idempotency_key") @db.VarChar(100)
+  requestHash String @map("request_hash") @db.Char(64)
+  evidenceReference String @map("evidence_reference") @db.VarChar(1000)
+  remark String @db.VarChar(1000)
+  sourceSnapshot Json @map("source_snapshot")
+  approverSnapshot Json @map("approver_snapshot")
+  createdById String @map("created_by") @db.Char(36)
+  decidedById String? @map("decided_by") @db.Char(36)
+  decidedAt DateTime? @map("decided_at") @db.DateTime(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdBy User @relation("FinancialBaselineMaker", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("FinancialBaselineChecker", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines FinancialBaselineLine[]
+  audit FinancialBaselineAudit[]
+  @@index([currencyCode, effectiveDate, status], map: "idx_financial_baseline_date")
+  @@map("arya_financial_baseline")
+}
+
+model FinancialBaselineLine {
+  id String @id @default(uuid()) @map("financial_baseline_line_id") @db.Char(36)
+  baselineId String @map("financial_baseline_id") @db.Char(36)
+  kind String @db.VarChar(30)
+  amount Decimal @db.Decimal(20, 2)
+  bankAccountId String? @map("bank_account_id") @db.Char(36)
+  eventCodeId String? @map("event_code_id") @db.Char(36)
+  baseline FinancialBaseline @relation(fields: [baselineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventCode EventCode? @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([baselineId], map: "idx_financial_baseline_line")
+  @@index([bankAccountId], map: "idx_financial_baseline_bank")
+  @@index([eventCodeId], map: "idx_financial_baseline_event")
+  @@map("arya_financial_baseline_line")
+}
+
+model FinancialBaselineAudit {
+  id String @id @default(uuid()) @map("financial_baseline_audit_id") @db.Char(36)
+  baselineId String @map("financial_baseline_id") @db.Char(36)
+  action String @db.VarChar(20)
+  actorId String @map("actor_id") @db.Char(36)
+  reason String @db.VarChar(1000)
+  beforeStatus String? @map("before_status") @db.VarChar(20)
+  afterStatus String @map("after_status") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  baseline FinancialBaseline @relation(fields: [baselineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([baselineId, createdAt], map: "idx_financial_baseline_audit")
+  @@index([actorId], map: "idx_financial_baseline_actor")
+  @@map("arya_financial_baseline_audit")
+}
+
+model StandardFundAllocation {
+  id String @id @default(uuid()) @map("standard_fund_allocation_id") @db.Char(36)
+  eventCodeId String @map("event_code_id") @db.Char(36)
+  memberId String @map("member_id") @db.Char(36)
+  carryTransferId String @unique(map: "uq_standard_fund_transfer") @map("carry_transfer_id") @db.Char(36)
+  amountDelta Decimal @map("amount_delta") @db.Decimal(20,2)
+  effectiveDate DateTime @map("effective_date") @db.Date
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById String @map("created_by") @db.Char(36)
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  carryTransfer MemberEventCarryTransfer @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([eventCodeId,effectiveDate],map: "idx_standard_fund_date")
+  @@map("arya_standard_fund_allocation")
+}
+
+model ApprovalRecovery {
+  id String @id @default(uuid()) @map("approval_recovery_id") @db.Char(36)
+  approvalId String @map("approval_id") @db.Char(36)
+  correctionProposalId String? @map("correction_proposal_id") @db.Char(36)
+  newCheckerId String @map("new_checker_id") @db.Char(36)
+  actorId String @map("actor_id") @db.Char(36)
+  idempotencyKey String @unique(map: "uq_approval_recovery_request") @map("idempotency_key") @db.Char(36)
+  requestHash String @map("request_hash") @db.Char(64)
+  originalSnapshot Json @map("original_snapshot")
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  correctionProposal ReconciliationCorrectionProposal? @relation(fields: [correctionProposalId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approval ReconciliationApproval @relation(fields: [approvalId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  newChecker User @relation("RecoveryChecker", fields: [newCheckerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("RecoveryActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([approvalId,createdAt],map: "idx_approval_recovery")
+  @@map("arya_approval_recovery")
 }

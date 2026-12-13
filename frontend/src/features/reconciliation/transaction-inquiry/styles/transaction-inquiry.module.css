@@ -1,4 +1,14 @@
 .page { gap: 16px; }
+.financialPreview { padding: 18px 22px; display: grid; gap: 18px; max-height: 75vh; overflow: auto; font-size: 12px; }
+.financialPreview section { display: grid; gap: 8px; }
+.financialPreview h3, .financialPreview p { margin: 0; }
+.financialScroll { overflow: auto; max-width: 100%; }
+.financialScroll table { border-collapse: collapse; min-width: 850px; width: 100%; }
+.financialScroll th, .financialScroll td { border-bottom: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; white-space: nowrap; }
+.financialScroll td small { display: block; color: var(--muted); }
+.financialExceptionGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.financialExceptionGrid div { display: grid; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 9px; }
+.financialActions { display: flex; justify-content: flex-end; gap: 8px; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .tablePanel { overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); }
 .tableHeader { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 16px; }
