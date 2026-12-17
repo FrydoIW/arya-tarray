@@ -56,6 +56,11 @@ export function generateTransactionInquiryReport(
 }
 
 export type FinancialIntegrityPreview = {
+  eventProfit: EventProfitReport;
+  businessMovement: { bankNetMovement: string | null; classifiedEventMovement: string | null;
+    timeWalletMovement: string | null; campaignWalletMovement: string | null; itemWalletMovement: string | null;
+    netWalletMovement: string | null; otherEvidencedBankMovement: string | null; difference: string | null;
+    status: "RECONCILED" | "UNRESOLVED"; reason: string };
   structuredBaseline: { status: "VERIFIED" | "UNVERIFIED"; reasonCode: string; baseline: FinancialBaselineRecord | null };
   financialPartition: { accountedFund: string | null; unallocatedFund: string | null; difference: string | null; unresolvedUnassignedExpense: string; status: string };
   reportKind: string; completeness: "PARTIAL"; generatedAt: string; dataCutoff: string;
@@ -110,4 +115,38 @@ export function downloadFinancialIntegrityReport(query: { periodMode: "MONTH" | 
   params.set(query.periodMode === "MONTH" ? "month" : "date", query.periodMode === "MONTH" ? query.month : query.date);
   if (query.bankAccountId !== "ALL") params.set("bankAccountId", query.bankAccountId);
   return apiFetchBlob(`/reconciliation/transaction-inquiry/financial-integrity/report?${params}`);
+}
+
+export type EventProfitQuery = { periodMode: "MONTH" | "YEAR" | "CUSTOM" | "ALL_TIME";
+  month?: string; year?: string; from?: string; to?: string; eventCodeId?: string };
+export type EventProfitReport = {
+  reportKind: "EVENT_PROFIT_REPORT"; generatedAt: string; dataCutoff: string;
+  periodMode: EventProfitQuery["periodMode"]; period: { from: string; to: string }; currencyCode: "IDR";
+  aggregateAccumulatedProfit: string | null; aggregateStatus: string; notes: string[];
+  rows: Array<{ eventCodeId: string; childId: string | null; scope: "EVENT" | "CHILD" | "PARENT_TOTAL";
+    sharedPeriodExpense: string | null; sharedPeriodIncome: string | null; code: string; eventName: string; eventType: string; active: boolean;
+    initialAccumulatedProfit: string | null; lastProfitCalculationDate: string | null;
+    accumulatedProfitBeforePeriod: string | null; periodAllocatedIncome: string | null;
+    periodExpense: string | null; periodProfit: string | null; accumulatedProfit: string | null;
+    currencyCode: string; status: string; reason: string }>;
+};
+
+function eventProfitParams(query: EventProfitQuery) {
+  const params = new URLSearchParams({ periodMode: query.periodMode });
+  if (query.periodMode === "MONTH" && query.month) params.set("month", query.month);
+  if (query.periodMode === "YEAR" && query.year) params.set("year", query.year);
+  if (query.periodMode === "CUSTOM") {
+    if (query.from) params.set("from", query.from);
+    if (query.to) params.set("to", query.to);
+  }
+  if (query.eventCodeId) params.set("eventCodeId", query.eventCodeId);
+  return params;
+}
+
+export function getEventProfitReport(query: EventProfitQuery, signal?: AbortSignal) {
+  return apiFetch<EventProfitReport>(`/reconciliation/transaction-inquiry/event-profit?${eventProfitParams(query)}`, { signal });
+}
+
+export function downloadEventProfitReport(query: EventProfitQuery) {
+  return apiFetchBlob(`/reconciliation/transaction-inquiry/event-profit/report?${eventProfitParams(query)}`);
 }

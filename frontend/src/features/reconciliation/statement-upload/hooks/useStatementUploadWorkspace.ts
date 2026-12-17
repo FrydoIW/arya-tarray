@@ -260,7 +260,7 @@ export function useStatementUploadWorkspace() {
   ) {
     const transaction = workspace.transactions.find((item) => item.id === transactionId);
     const parentChanged = transaction && transaction.eventCodeId !== eventCodeId;
-    const effectiveChildId = transaction?.direction === "DB" ? null : parentChanged || eventCodeChildId !== null
+    const effectiveChildId = transaction?.direction === "DB" ? (parentChanged ? null : eventCodeChildId) : parentChanged || eventCodeChildId !== null
       ? eventCodeChildId
       : autoSelectChildId({ ...transaction!, eventCodeId }, workspace.eventCodeChildren);
     await saveTransaction(transactionId, {

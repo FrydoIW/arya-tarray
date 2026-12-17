@@ -24,6 +24,17 @@ export function buildFinancialIntegrityPdf(report: Report) {
     line(`Statement closing ${row.actualClosing ?? "UNAVAILABLE"} (${row.closingEvidenceStatus}) | calculated minus statement ${row.difference ?? "UNAVAILABLE"} | evidence ${row.evidenceCount}`);
     line(`Observed ${row.observedNet} | pending ${row.pendingNet} | excluded ${row.excludedNet} | manual ${row.manualNet}`);
   }
+  line("EVENT PROFIT REPORT - HISTORICAL VALUE, NOT BANK CASH", true);
+  for (const row of report.eventProfit.rows) {
+    line(`${row.code} ${row.eventName} (${row.scope === "PARENT_TOTAL" ? "PARENT TOTAL" : row.scope === "CHILD" ? "CHILD" : row.eventType}) | ${row.status}`, true);
+    line(`Initial ${row.initialAccumulatedProfit ?? "UNAVAILABLE"} through ${row.lastProfitCalculationDate ?? "UNAVAILABLE"} | before period ${row.accumulatedProfitBeforePeriod ?? "UNAVAILABLE"}`);
+    line(`Income ${row.periodAllocatedIncome ?? "UNAVAILABLE"} | expense ${row.periodExpense ?? "UNAVAILABLE"} | period profit ${row.periodProfit ?? "UNAVAILABLE"} | accumulated ${row.accumulatedProfit ?? "UNAVAILABLE"}`);
+    line(row.reason);
+  }
+  line("BUSINESS MOVEMENT RECONCILIATION", true);
+  line(`Bank net ${report.businessMovement.bankNetMovement ?? "UNAVAILABLE"} | Event net ${report.businessMovement.classifiedEventMovement ?? "UNAVAILABLE"} | wallet net ${report.businessMovement.netWalletMovement ?? "UNAVAILABLE"}`);
+  line(`Other evidenced bank movement ${report.businessMovement.otherEvidencedBankMovement ?? "UNAVAILABLE"} | difference ${report.businessMovement.difference ?? "UNAVAILABLE"} | ${report.businessMovement.status}`);
+  line(report.businessMovement.reason);
   line("EVENT FUND AND WALLET - GLOBAL IDR EVIDENCE", true);
   for (const row of report.event) {
     line(`${row.code} ${row.eventName} (${row.eventType}) | ${row.allocationStatus} | allocated closing ${row.allocatedFundClosing ?? "UNAVAILABLE"}`, true);
@@ -34,9 +45,10 @@ export function buildFinancialIntegrityPdf(report: Report) {
     line("Period allocated movement " + (row.periodAllocatedMovement ?? "UNAVAILABLE") + " | " + row.periodMovementStatus);
     line(`Transfer in ${row.internalTransferIn ?? "UNAVAILABLE"} | out ${row.internalTransferOut ?? "UNAVAILABLE"} | ${row.allocationReason}`);
   }
-  line("WALLET AND OPENING COMPOSITION", true);
-  line("Structured baseline " + report.structuredBaseline.status + " | " + report.structuredBaseline.reasonCode);
+  line("WALLET EVIDENCE", true);
   if (report.structuredBaseline.baseline) {
+    line("LEGACY OPENING COMPOSITION - OPTIONAL HISTORICAL EVIDENCE", true);
+    line("Structured baseline " + report.structuredBaseline.status + " | " + report.structuredBaseline.reasonCode);
     line("Effective date " + report.structuredBaseline.baseline.effectiveDate.toISOString().slice(0, 10)
       + " | currency " + report.structuredBaseline.baseline.currencyCode);
     line("Evidence " + report.structuredBaseline.baseline.evidenceReference);
@@ -44,17 +56,15 @@ export function buildFinancialIntegrityPdf(report: Report) {
       line(entry.kind + " | " + (entry.bankAccountId ?? entry.eventCodeId ?? "GLOBAL IDR") + " | " + entry.amount.toFixed(2));
   }
   line(`TIME_BASED ${report.wallet.timeBasedEvidence ?? "UNAVAILABLE"} | CAMPAIGN ${report.wallet.campaignEvidence ?? "UNAVAILABLE"} | ITEM_SALE ${report.wallet.itemSale.amount ?? "UNAVAILABLE"}`);
-  line(`ITEM_SALE ${report.wallet.itemSale.status}, posting cutoff ${report.wallet.itemSale.cutoff}; opening composition ${report.structuredBaseline.status}.`);
+  line(`ITEM_SALE ${report.wallet.itemSale.status}, posting cutoff ${report.wallet.itemSale.cutoff}.`);
   if (report.wallet.itemSale.processingLimitExceeded) line("ITEM_SALE exceeds 20,000 ledger entries. Verification unavailable.");
-  line(`Opening discrepancy ${report.openingDiscrepancy.amount ?? "UNAVAILABLE"} (${report.openingDiscrepancy.status})`);
-  line(report.openingDiscrepancy.reason);
-  line("Verified unallocated opening " + (report.openingDiscrepancy.verifiedUnallocatedOpening ?? "UNAVAILABLE"));
-  line("FINANCIAL PARTITION", true);
-  line("Accounted fund " + (report.financialPartition.accountedFund ?? "UNAVAILABLE") + " | bank minus accounted "
-    + (report.financialPartition.difference ?? "UNAVAILABLE") + " | " + report.financialPartition.status);
-  line("Unallocated closing " + (report.financialPartition.unallocatedFund ?? "UNAVAILABLE")
-    + " | unresolved unassigned expense " + report.financialPartition.unresolvedUnassignedExpense);
-  line("Date basis TIME_BASED/CAMPAIGN/STANDARD effective date; ITEM_SALE posting time. Opening wallet amounts use approved source evidence.");
+  if (report.structuredBaseline.baseline) {
+    line(`Legacy opening discrepancy ${report.openingDiscrepancy.amount ?? "UNAVAILABLE"} (${report.openingDiscrepancy.status})`);
+    line(report.openingDiscrepancy.reason);
+    line("Legacy fund partition " + report.financialPartition.status + " | bank minus accounted "
+      + (report.financialPartition.difference ?? "UNAVAILABLE"));
+  }
+  line("Date basis TIME_BASED/CAMPAIGN/STANDARD effective date; ITEM_SALE posting time.");
   line("UNRESOLVED AND UNALLOCATED EVIDENCE", true);
   for (const row of report.exceptions) line(`${row.currencyCode}: unassigned income ${row.unassignedIncome}, donor ${row.unresolvedIdentityIncome}, expense ${row.unassignedExpense}`);
   for (const note of report.notes) line(note);

@@ -18,6 +18,9 @@ export const eventCodeExecuteValueSchema = z.object({
   openingBalance: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/, "Opening Balance must have at most 17 integer and 2 decimal digits.").nullable().optional(),
   openingBalanceDate: z.string().refine(isValidPeriodDate, "Opening Balance Date must be a valid YYYY-MM-DD date.").nullable().optional(),
   openingBalanceRemark: z.string().trim().max(1000).nullable().optional(),
+  initialAccumulatedProfit: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/, "Initial Accumulated Profit must have at most 17 integer and 2 decimal digits.").nullable().optional(),
+  lastProfitCalculationDate: z.string().refine(isValidPeriodDate, "Last Profit Calculation Date must be a valid YYYY-MM-DD date.").nullable().optional(),
+  initialProfitRemark: z.string().trim().max(1000).nullable().optional(),
   activeFlag: z.boolean()
 });
 

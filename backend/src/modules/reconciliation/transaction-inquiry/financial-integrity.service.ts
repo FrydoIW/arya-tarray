@@ -8,6 +8,7 @@ import { loadEventFinancialBalances } from "../../configuration/event-code/event
 import { unresolvedExcludedBankMovement, excludedBankMovement, finalizedBankMovement, manualBusinessMovement, observedBankMovement, pendingBankMovement } from "../../configuration/bank-account/bank-movement-policy.js";
 import type { FinancialIntegrityQuery } from "./transaction-inquiry.schema.js";
 import { verifyStatementCoverage, type StatementCoverageRow } from "./bank-statement-coverage.js";
+import { getEventProfitReportInSnapshot } from "./event-profit-report.service.js";
 
 const zero = new Prisma.Decimal(0);
 const money = (value: Prisma.Decimal | null | undefined) => (value ?? zero).toFixed(2);
@@ -157,7 +158,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
       subscription: { select: { eventCodeId: true } } } });
     const campaignWalletEntries = await tx.memberEventCampaignWalletLedger.findMany({ where: {
       entryStatus: "ACTIVE", effectiveDate: { lt: period.end }
-    }, select: { amountDelta: true } });
+    }, select: { amountDelta: true, effectiveDate: true } });
     const campaignAllocations = await tx.memberEventCampaignAllocation.findMany({ where: {
       allocationStatus: "ACTIVE", effectiveDate: { gte: period.start, lt: period.end }
     }, select: { amountDelta: true, eventCampaign: { select: { eventCodeId: true } } } });
@@ -262,6 +263,50 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
       matchedBankIds: new Set(bank.filter(row => row.status === "MATCHED").map(row => row.bankAccountId)),
       itemEvidenceComplete });
     const proofByEvent = new Map(allocationProof.events.map(row => [row.eventCodeId, row]));
+    const unallocatedBankRows = await tx.$queryRaw<Array<{ movement: Prisma.Decimal }>>`
+      SELECT COALESCE(SUM(bt.original_amount), 0) AS movement
+      FROM arya_bank_transaction bt
+      JOIN arya_bank_statement_upload bs ON bs.statement_upload_id = bt.statement_upload_id
+      JOIN arya_bank_account ba ON ba.bank_account_id = bs.bank_account_id
+      WHERE bs.status <> 'WITHDRAWN' AND ba.currency_code = 'IDR'
+        AND bt.transaction_date >= ${period.start} AND bt.transaction_date < ${period.end}
+        AND ${finalizedBankMovement}
+        AND (bt.event_code_id IS NULL OR bt.reconciliation_excluded_at IS NOT NULL)`;
+    const globalScope = !input.bankAccountId && eventCurrencySupported && accounts.length > 0;
+    const bankMovement = bank.reduce((sum, row) => sum.plus(row.credit).minus(row.debit), zero);
+    const eventMovement = allocationProof.events.reduce((sum, row) => sum.plus(row.periodAllocatedMovement), zero);
+    const timeWalletMovement = timeEntries.filter(row => row.effectiveDate >= period.start)
+      .reduce((sum, row) => sum.plus(row.amountDelta), zero);
+    const campaignWalletMovement = campaignWalletEntries.filter(row => row.effectiveDate >= period.start)
+      .reduce((sum, row) => sum.plus(row.amountDelta), zero);
+    const itemPostingStart = new Date(period.start.getTime() - 7 * 3_600_000);
+    const itemWalletMovement = itemLedgerComplete ? itemEntries.filter(row => row.createdAt >= itemPostingStart)
+      .reduce((sum, row) => sum.plus(row.amountDelta), zero) : null;
+    const walletMovement = itemWalletMovement == null ? null : timeWalletMovement.plus(campaignWalletMovement).plus(itemWalletMovement);
+    const otherMovement = unallocatedBankRows[0]?.movement ?? zero;
+    const movementDifference = globalScope && walletMovement != null
+      ? bankMovement.minus(eventMovement).minus(walletMovement).minus(otherMovement) : null;
+    const movementEvidenceComplete = globalScope && bank.every(row => row.status === "MATCHED")
+      && allocationProof.events.every(row => row.periodMovementStatus === "VERIFIED")
+      && itemEvidenceComplete && movementDifference?.equals(zero) === true;
+    const businessMovement = {
+      bankNetMovement: globalScope ? bankMovement.toFixed(2) : null,
+      classifiedEventMovement: globalScope ? eventMovement.toFixed(2) : null,
+      timeWalletMovement: globalScope ? timeWalletMovement.toFixed(2) : null,
+      campaignWalletMovement: globalScope ? campaignWalletMovement.toFixed(2) : null,
+      itemWalletMovement: globalScope ? itemWalletMovement?.toFixed(2) ?? null : null,
+      netWalletMovement: globalScope ? walletMovement?.toFixed(2) ?? null : null,
+      otherEvidencedBankMovement: globalScope ? otherMovement.toFixed(2) : null,
+      difference: movementDifference?.toFixed(2) ?? null,
+      status: movementEvidenceComplete ? "RECONCILED" as const : "UNRESOLVED" as const,
+      reason: !globalScope ? "Global same-currency bank scope is required."
+        : !bank.every(row => row.status === "MATCHED") ? "Statement coverage or closing evidence is incomplete."
+        : !itemEvidenceComplete ? "Item wallet posting evidence is incomplete."
+        : !allocationProof.events.every(row => row.periodMovementStatus === "VERIFIED") ? "Event allocation evidence is incomplete."
+        : !movementDifference?.equals(zero) ? "Evidenced components do not equal finalized bank movement."
+        : "Bank statement and business movement evidence reconcile." };
+    const eventProfit = await getEventProfitReportInSnapshot(tx, { periodMode: "CUSTOM",
+      from: period.start.toISOString().slice(0, 10), to: endInclusive.toISOString().slice(0, 10) }, cutoff.at);
     const event = events.map(row => {
       const financial = grossById.get(row.id);
       const sum = eventSumById.get(row.id);
@@ -364,7 +409,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     return { reportKind: "FINANCIAL_INTEGRITY_PREVIEW", completeness: "PARTIAL", generatedAt: new Date().toISOString(),
       dataCutoff: cutoff.at.toISOString(), period: { from: day(period.start), to: day(endInclusive) },
       bankAccountFilter: input.bankAccountId ?? null, bank,
-      structuredBaseline, financialPartition,
+      structuredBaseline, financialPartition, businessMovement, eventProfit,
       event, openingDiscrepancy: {
         amount: structuredBaseline.status === "VERIFIED" ? "0.00" : openingUnresolved,
         status: structuredBaseline.status,
@@ -410,5 +455,5 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         "Bank reconciliation excludes manual adjustments; excluded source rows remain visible as evidence.",
         "Global event amounts are unavailable when any bank account has a non-IDR currency, because Event Opening Balance has no currency dimension.",
         "A regenerated historical report reflects currently approved corrections, not an archived prior PDF."] };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 20_000 });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 }

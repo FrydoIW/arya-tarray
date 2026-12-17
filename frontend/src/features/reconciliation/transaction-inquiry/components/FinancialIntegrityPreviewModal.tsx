@@ -49,23 +49,8 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose: 
       {loading ? <p>Loading financial evidence…</p> : null}
       {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
       {report ? <>
-        <div className="ui-alert ui-alert-error">Partial report: event fund is verified only where the stated evidence criteria pass. Opening composition status is shown separately. Ledger figures use different date bases; do not add wallet to gross bank receipts.</div>
-        <section><h3>Financial partition · IDR</h3>
-          <p>{report.financialPartition.status} · Accounted {amount(report.financialPartition.accountedFund)}
-            · Bank minus accounted {amount(report.financialPartition.difference)}
-            · Unallocated closing {amount(report.financialPartition.unallocatedFund)}
-            · Unresolved expense {amount(report.financialPartition.unresolvedUnassignedExpense)}</p>
-        </section>
+        <div className="ui-alert ui-alert-error">Evidence status is shown separately for bank statements and business movement. Profit is historical reporting value, not available bank cash or wallet funds.</div>
         <p><strong>Period:</strong> {report.period.from} to {report.period.to} · <strong>Generated:</strong> {report.generatedAt} · <strong>Data cutoff:</strong> {report.dataCutoff}. Each page request is a new database snapshot.</p>
-        <section><h3>Structured opening composition</h3>
-          <p>{report.structuredBaseline.status} · {report.structuredBaseline.reasonCode}</p>
-          {report.structuredBaseline.baseline ? <>
-            <p>{report.structuredBaseline.baseline.effectiveDate.slice(0, 10)} · {report.structuredBaseline.baseline.evidenceReference}</p>
-            <ul>{report.structuredBaseline.baseline.lines.map(line => <li key={line.id}>{line.kind} · {line.bankAccountId ?? line.eventCodeId ?? "GLOBAL"} · {amount(line.amount)}</li>)}</ul>
-          </> : null}
-        </section>
-        <p><strong>Global IDR opening discrepancy:</strong> {amount(report.openingDiscrepancy.amount)} · {report.openingDiscrepancy.status}. {report.openingDiscrepancy.reason}</p>
-        <p>Verified unallocated opening fund {amount(report.openingDiscrepancy.verifiedUnallocatedOpening)}</p>
         <section><h3>Bank reconciliation by account</h3><div className={styles.financialScroll}><table><thead><tr>
           <th>Bank account</th><th>Baseline</th><th>Period opening</th><th>Credit</th><th>Debit</th><th>Calculated closing</th><th>Statement closing</th><th>Calculated minus statement</th><th>Status</th><th>Other evidence</th>
         </tr></thead><tbody>{report.bank.map(row => <tr key={row.bankAccountId}>
@@ -74,6 +59,17 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose: 
           <td>{amount(row.calculatedClosing, row.currencyCode)}</td><td>{amount(row.actualClosing, row.currencyCode)}</td><td>{amount(row.difference, row.currencyCode)}</td>
           <td><strong>{row.status}</strong>{row.coverageReason ? <small>{row.coverageReason}</small> : null}</td><td>Imported BANK-row net {amount(row.observedNet, row.currencyCode)}; pending {amount(row.pendingNet, row.currencyCode)}; excluded {amount(row.excludedNet, row.currencyCode)}; manual {amount(row.manualNet, row.currencyCode)}</td>
         </tr>)}</tbody></table></div>{report.bank.length === 0 ? <p>No bank account in this scope.</p> : null}</section>
+        <section><h3>Event profit report · IDR</h3><p>{report.eventProfit.period.from} to {report.eventProfit.period.to}. Profit starts after each Event Code's last historical calculation date. Historical breakdown before that date is unavailable.</p>
+          <div className={styles.financialScroll}><table><thead><tr><th>Event</th><th>Initial profit</th><th>Last calculation</th><th>Before period</th><th>Allocated income</th><th>Expense</th><th>Period profit</th><th>Accumulated profit</th><th>Status</th></tr></thead><tbody>
+            {report.eventProfit.rows.map(row => <tr key={row.childId ?? row.eventCodeId}><td>{row.code} · {row.eventName}
+              {row.scope === "PARENT_TOTAL" ? <small>Parent total</small> : row.scope === "CHILD" ? <small>Child</small> : null}</td>
+              <td>{amount(row.initialAccumulatedProfit)}</td><td>{row.lastProfitCalculationDate ?? "Unavailable"}</td><td>{amount(row.accumulatedProfitBeforePeriod)}</td>
+              <td>{amount(row.periodAllocatedIncome)}</td><td>{amount(row.periodExpense)}</td><td>{amount(row.periodProfit)}</td>
+              <td>{amount(row.accumulatedProfit)}</td><td>{row.status}<small>{row.reason}</small></td></tr>)}
+          </tbody></table></div></section>
+        <section><h3>Wallet and business movement reconciliation</h3><p><strong>{report.businessMovement.status}</strong> · {report.businessMovement.reason}</p>
+          <p>Finalized bank movement {amount(report.businessMovement.bankNetMovement)} = classified event movement {amount(report.businessMovement.classifiedEventMovement)} + net wallet movement {amount(report.businessMovement.netWalletMovement)} + other evidenced bank movement {amount(report.businessMovement.otherEvidencedBankMovement)}. Difference {amount(report.businessMovement.difference)}.</p>
+          <p>Wallet movement: Time Based {amount(report.businessMovement.timeWalletMovement)} · Campaign {amount(report.businessMovement.campaignWalletMovement)} · Item Sale {amount(report.businessMovement.itemWalletMovement)}. Carry Transfers are internal allocations and never add bank cash.</p></section>
         <section><h3>Event attribution — global across bank accounts</h3><p>Gross attributed closing includes finalized manual adjustments. Allocated fund closing is shown only for a verified subset.</p>
           <div className={styles.financialScroll}><table><thead><tr><th>Event</th><th>Type</th><th>Opening status</th><th>Allocated opening assumption</th><th>Gross bank credit</th><th>Bank expense</th><th>Manual adjustment</th><th>Gross attributed closing</th><th>Allocation activity evidence</th><th>Transfer in / out</th><th>Allocated fund closing</th><th>Allocated income / expense</th><th>Wallet / pending</th><th>Period movement</th></tr></thead>
           <tbody>{report.event.map(row => <tr key={row.eventCodeId}><td>{row.code} · {row.eventName}{row.active ? "" : " (inactive)"}</td>
@@ -88,6 +84,7 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose: 
           <div className={styles.financialExceptionGrid}>{report.exceptions.flatMap(group =>
             Object.entries(group).filter(([key]) => key !== "currencyCode").map(([key, value]) =>
               <div key={`${group.currencyCode}-${key}`}><span>{group.currencyCode} · {key.replace(/([A-Z])/g, " $1")}</span><strong>{amount(value, group.currencyCode)}</strong></div>))}</div></section>
+        {report.structuredBaseline.baseline ? <details><summary>Legacy opening composition evidence</summary><p>{report.structuredBaseline.status} · {report.structuredBaseline.reasonCode}. This legacy evidence is separate from historical profit and is not required for the new report.</p></details> : null}
         <section><h3>Carry Transfer activity — global, no bank movement</h3><p>{report.carryTransfers.total} transfer and reversal records in this period; page {report.carryTransfers.page}. These are allocation evidence, never extra bank credit or debit.</p>
           <div className={styles.financialScroll}><table><thead><tr><th>Effective date</th><th>Member</th><th>Source</th><th>Destination</th><th>Amount</th><th>Status</th><th>Reason</th></tr></thead>
           <tbody>{report.carryTransfers.items.map(row => <tr key={row.id}><td>{row.effectiveDate ?? "—"}</td>

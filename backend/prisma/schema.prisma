@@ -213,6 +213,8 @@ model User {
   createdEventCodes                   EventCode[]                        @relation("EventCodeCreatedBy")
   updatedEventCodes                   EventCode[]                        @relation("EventCodeUpdatedBy")
   eventOpeningBalanceChanges          EventOpeningBalanceHistory[]      @relation("EventOpeningBalanceChangedBy")
+  eventInitialProfitChanges            EventInitialProfitHistory[]       @relation("EventInitialProfitChangedBy")
+  eventChildInitialProfitChanges       EventChildInitialProfitHistory[]
   createdBankAccounts                 BankAccount[]                      @relation("BankAccountCreatedBy")
   updatedBankAccounts                 BankAccount[]                      @relation("BankAccountUpdatedBy")
   uploadedStatements                  BankStatementUpload[]              @relation("StatementUploadedBy")
@@ -320,6 +322,9 @@ model EventCode {
   openingBalanceDate DateTime? @map("opening_balance_date") @db.Date
   openingBalanceRemark String? @map("opening_balance_remark") @db.VarChar(1000)
   openingBalanceLockedAt DateTime? @map("opening_balance_locked_at") @db.DateTime(3)
+  initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
+  lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
+  initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
   activeFlag  Boolean  @default(true) @map("active_flag")
   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
   createdById String?  @map("created_by") @db.Char(36)
@@ -338,6 +343,7 @@ model EventCode {
   memberSubscriptions     MemberEventSubscription[]
   itemSalePurchases       ItemSalePurchase[]
   openingBalanceHistory   EventOpeningBalanceHistory[]
+  initialProfitHistory    EventInitialProfitHistory[]
 
   @@index([eventType], map: "idx_event_code_type")
   @@map("arya_event_code")
@@ -361,6 +367,26 @@ model EventOpeningBalanceHistory {
   @@index([eventCodeId, changedAt], map: "idx_event_opening_history_event_time")
   @@index([changedById], map: "idx_event_opening_history_user")
   @@map("arya_event_opening_balance_history")
+}
+
+model EventInitialProfitHistory {
+  id String @id @default(uuid()) @map("event_initial_profit_history_id") @db.Char(36)
+  eventCodeId String @map("event_code_id") @db.Char(36)
+  beforeProfit Decimal? @map("before_profit") @db.Decimal(19, 2)
+  afterProfit Decimal? @map("after_profit") @db.Decimal(19, 2)
+  beforeDate DateTime? @map("before_date") @db.Date
+  afterDate DateTime? @map("after_date") @db.Date
+  beforeRemark String? @map("before_remark") @db.VarChar(1000)
+  afterRemark String? @map("after_remark") @db.VarChar(1000)
+  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
+  changedById String @map("changed_by") @db.Char(36)
+
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_event")
+  changedBy User @relation("EventInitialProfitChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_user")
+
+  @@index([eventCodeId, changedAt], map: "idx_event_initial_profit_history_event_time")
+  @@index([changedById], map: "idx_event_initial_profit_history_user")
+  @@map("arya_event_initial_profit_history")
 }
 
 model EventCampaign {
@@ -423,6 +449,11 @@ model EventTimeRule {
 /// (capacity, unit amount, duration). NULL configuration means the child is not
 /// yet eligible for enrollment; enrollment is blocked until configured.
 model EventCodeChild {
+  standaloneItem Boolean @default(false) @map("standalone_item")
+  initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
+  lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
+  initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
+  initialProfitHistory EventChildInitialProfitHistory[]
   id             String   @id @default(uuid()) @map("event_code_child_id") @db.Char(36)
   eventCodeId    String   @map("event_code_id") @db.Char(36)
   childCode      String   @map("child_code") @db.VarChar(30)
@@ -456,6 +487,25 @@ model EventCodeChild {
   @@index([createdById], map: "idx_event_code_child_created_by")
   @@index([updatedById], map: "idx_event_code_child_updated_by")
   @@map("arya_event_code_child")
+}
+
+model EventChildInitialProfitHistory {
+  id String @id @default(uuid()) @map("event_child_initial_profit_history_id") @db.Char(36)
+  eventCodeChildId String @map("event_code_child_id") @db.Char(36)
+  beforeProfit Decimal? @map("before_profit") @db.Decimal(19, 2)
+  afterProfit Decimal? @map("after_profit") @db.Decimal(19, 2)
+  beforeDate DateTime? @map("before_date") @db.Date
+  afterDate DateTime? @map("after_date") @db.Date
+  beforeRemark String? @map("before_remark") @db.VarChar(1000)
+  afterRemark String? @map("after_remark") @db.VarChar(1000)
+  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
+  changedById String @map("changed_by") @db.Char(36)
+  child EventCodeChild @relation(fields: [eventCodeChildId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_initial_profit_history_child")
+  changedBy User @relation(fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_initial_profit_history_user")
+
+  @@index([eventCodeChildId, changedAt], map: "idx_child_initial_profit_history_time")
+  @@index([changedById], map: "idx_child_initial_profit_history_user")
+  @@map("arya_event_child_initial_profit_history")
 }
 
 /// Audit trail for TIME_BASED child capacity changes. Capacity is slot count,

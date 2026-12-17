@@ -1,5 +1,5 @@
 import { apiFetch, apiFetchBlob } from "@/lib/api";
-import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventOpeningBalanceHistory, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
+import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventOpeningBalanceHistory, EventInitialProfitHistory, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
 
 type EventCodeApiUser = {
   id: string;
@@ -20,6 +20,13 @@ type EventCodeApiItem = {
   openingBalanceEditable?: boolean;
   openingBalanceUpdatedAt?: string | null;
   openingBalanceUpdatedBy?: EventCodeApiUser | null;
+  initialAccumulatedProfit?: string | null;
+  lastProfitCalculationDate?: string | null;
+  initialProfitRemark?: string | null;
+  initialProfitUpdatedAt?: string | null;
+  initialProfitUpdatedBy?: EventCodeApiUser | null;
+  childProfitCount?: number;
+  configuredChildProfitCount?: number;
   activeFlag: boolean;
   updatedAt?: string;
   updatedBy?: EventCodeApiUser | null;
@@ -53,6 +60,13 @@ function mapEventCode(item: EventCodeApiItem): EventCode {
     openingBalanceEditable: item.openingBalanceEditable ?? true,
     openingBalanceUpdatedAt: item.openingBalanceUpdatedAt ?? null,
     openingBalanceUpdatedBy: mapUser(item.openingBalanceUpdatedBy),
+    initialAccumulatedProfit: item.initialAccumulatedProfit ?? null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate ?? null,
+    initialProfitRemark: item.initialProfitRemark ?? null,
+    initialProfitUpdatedAt: item.initialProfitUpdatedAt ?? null,
+    initialProfitUpdatedBy: mapUser(item.initialProfitUpdatedBy),
+    childProfitCount: item.childProfitCount ?? 0,
+    configuredChildProfitCount: item.configuredChildProfitCount ?? 0,
     activeFlag: item.activeFlag,
     updatedAt: item.updatedAt,
     updatedBy: mapUser(item.updatedBy)
@@ -96,6 +110,12 @@ export function getItemSaleConfig(childId: string) {
 export function configureItemSale(childId: string, payload: { unitPrice: string; openingStock: number; reason: string; idempotencyKey: string }) {
   return apiFetch(`/configuration/event-codes/children/${childId}/item-sale/configure`, { method: "POST", body: JSON.stringify(payload) });
 }
+export function getItemSaleItems() {
+  return apiFetch<EventCodeChild[]>("/configuration/event-codes/item-sale/items");
+}
+export function configureStandaloneItemSale(eventCodeId: string, payload: Parameters<typeof configureItemSale>[1]) {
+  return apiFetch(`/configuration/event-codes/${eventCodeId}/item-sale/configure`, { method: "POST", body: JSON.stringify(payload) });
+}
 export function updateItemSalePrice(childId: string, payload: { unitPrice: string; expectedVersion: number; reason: string }) {
   return apiFetch(`/configuration/event-codes/children/${childId}/item-sale/price`, { method: "PATCH", body: JSON.stringify(payload) });
 }
@@ -120,6 +140,19 @@ export async function getEventCodes() {
 export function getEventOpeningBalanceHistory(eventCodeId: string, page = 1) {
   return apiFetch<{ items: EventOpeningBalanceHistory[]; total: number; page: number; pageSize: number }>(
     `/configuration/event-codes/${eventCodeId}/opening-balance-history?page=${page}`);
+}
+
+export function getEventInitialProfitHistory(eventCodeId: string, page = 1) {
+  return apiFetch<{ items: EventInitialProfitHistory[]; total: number; page: number; pageSize: number }>(
+    `/configuration/event-codes/${eventCodeId}/initial-profit-history?page=${page}`);
+}
+export function getChildInitialProfitHistory(childId: string, page = 1) {
+  return apiFetch<Awaited<ReturnType<typeof getEventInitialProfitHistory>>>(
+    `/configuration/event-codes/children/${childId}/initial-profit-history?page=${page}`);
+}
+export function saveChildInitialProfit(childId: string, values: Pick<EventCode, "initialAccumulatedProfit" | "lastProfitCalculationDate" | "initialProfitRemark">) {
+  return apiFetch<{ saved: boolean }>(`/configuration/event-codes/children/${childId}/initial-profit`,
+    { method: "PUT", body: JSON.stringify(values) });
 }
 
 export async function executeEventCodeChanges(payload: EventCodeExecutePayload) {

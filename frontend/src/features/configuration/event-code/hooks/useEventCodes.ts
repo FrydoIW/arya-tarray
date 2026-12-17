@@ -106,6 +106,9 @@ export function useEventCodes() {
       if (field === "openingBalance") return { ...item, openingBalance: value ? String(value) : null };
       if (field === "openingBalanceDate") return { ...item, openingBalanceDate: value ? String(value) : null };
       if (field === "openingBalanceRemark") return { ...item, openingBalanceRemark: value ? String(value) : null };
+      if (field === "initialAccumulatedProfit") return { ...item, initialAccumulatedProfit: value ? String(value) : null };
+      if (field === "lastProfitCalculationDate") return { ...item, lastProfitCalculationDate: value ? String(value) : null };
+      if (field === "initialProfitRemark") return { ...item, initialProfitRemark: value ? String(value) : null };
       if (field === "activeFlag") return { ...item, activeFlag: Boolean(value) };
       return item;
     }));
@@ -131,6 +134,11 @@ export function useEventCodes() {
         openingBalanceEditable: true,
         openingBalanceUpdatedAt: null,
         openingBalanceUpdatedBy: null,
+        initialAccumulatedProfit: null,
+        lastProfitCalculationDate: null,
+        initialProfitRemark: null,
+        initialProfitUpdatedAt: null,
+        initialProfitUpdatedBy: null,
         activeFlag: true,
         updatedBy: null,
         isDraft: true
@@ -162,6 +170,11 @@ export function useEventCodes() {
       openingBalanceEditable: true,
       openingBalanceUpdatedAt: null,
       openingBalanceUpdatedBy: null,
+      initialAccumulatedProfit: input.initialAccumulatedProfit ?? null,
+      lastProfitCalculationDate: input.lastProfitCalculationDate ?? null,
+      initialProfitRemark: input.initialProfitRemark ?? null,
+      initialProfitUpdatedAt: null,
+      initialProfitUpdatedBy: null,
       updatedBy: null,
       isDraft: true
     }));

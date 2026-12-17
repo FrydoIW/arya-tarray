@@ -12,6 +12,10 @@ function toResponse(item: {
   capacity: number | null;
   unitAmount: { toString(): string } | null;
   durationMonths: number | null;
+  standaloneItem: boolean;
+  initialAccumulatedProfit: { toFixed(n: number): string } | null;
+  lastProfitCalculationDate: Date | null;
+  initialProfitRemark: string | null;
   itemSaleConfig: { unitPrice: { toString(): string }; stockOnHand: number; version: number } | null;
   createdAt: Date;
   updatedAt: Date;
@@ -19,7 +23,7 @@ function toResponse(item: {
   _count: { transactions: number; correctionItemsBefore: number; correctionItemsProposed: number };
   updatedBy: { id: string; fullName: string } | null;
 }, occupied: number) {
-  const configurationComplete = Boolean(
+  const timeRuleComplete = Boolean(
     item.capacity !== null && item.capacity > 0
     && item.durationMonths !== null && item.durationMonths > 0
     && item.unitAmount !== null
@@ -40,7 +44,12 @@ function toResponse(item: {
     itemSaleVersion: item.itemSaleConfig?.version ?? null,
     occupiedSlots: occupied,
     availableSlots: item.capacity !== null ? Math.max(0, item.capacity - occupied) : null,
-    configurationComplete,
+    configurationComplete: item.eventCode.eventType === "TIME_BASED" ? timeRuleComplete
+      : item.eventCode.eventType === "ITEM_SALE" ? item.itemSaleConfig != null : true,
+    standaloneItem: item.standaloneItem,
+    initialAccumulatedProfit: item.initialAccumulatedProfit?.toFixed(2) ?? null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null,
+    initialProfitRemark: item.initialProfitRemark,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     eventCode: item.eventCode,
@@ -53,6 +62,11 @@ function toResponse(item: {
 export async function getChildSummaries() {
   const [items, occupancy] = await Promise.all([listEventCodeChildren(), listChildOccupancy()]);
   return items.map((item) => toResponse(item, occupancy.get(item.id) ?? 0));
+}
+
+export async function getItemVariants() {
+  return (await listEventCodeChildren(true)).filter(item => item.eventCode.eventType === "ITEM_SALE")
+    .map(item => toResponse(item, 0));
 }
 
 export async function executeChildChanges(input: ChildExecuteInput, userId: string) {

@@ -71,8 +71,8 @@ export const executeEditIncomeSchema = z.object({
     if (change.action === "ADDED" && change.direction === "INCOMING" && !change.eventCodeId) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an adjustment" });
     }
-    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCodeChildId || change.eventCampaignId || change.itemSaleQuantity)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index], message: "Outgoing adjustment uses only a Final Event and remark" });
+    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCampaignId || change.itemSaleQuantity)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index], message: "An outgoing adjustment can use a Final Event and optional Child" });
     }
     const identity = change.action === "ADDED" ? `ADDED:${change.clientId}` : `EXISTING:${change.transactionId}`;
     if (ids.has(identity)) {

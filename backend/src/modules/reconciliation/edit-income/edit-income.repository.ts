@@ -301,10 +301,10 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
           childId,
           child,
           children,
-          requiresClassification: requested.direction === "INCOMING",
-          requireComplete: true
+          requiresClassification: requested.direction === "INCOMING" || childId != null,
+          requireComplete: requested.direction === "INCOMING"
         });
-        const effectiveChildId = requested.direction === "INCOMING" ? childId ?? selectSingleEligibleChild(event, children) : null;
+        const effectiveChildId = requested.direction === "INCOMING" ? childId ?? selectSingleEligibleChild(event, children) : childId;
         const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
         const itemSaleQuantity = requested.itemSaleQuantity ?? null;
         if (requested.direction === "INCOMING" && event?.eventType === "ITEM_SALE") {
@@ -366,8 +366,8 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       if (!requiresClassification && !isExpense && requested.eventCodeId) {
         throw new HttpError(400, "Final Event is not applicable to one or more selected bank transactions.");
       }
-      if (isExpense && (requested.eventCodeChildId || requested.eventCampaignId || requested.itemSaleQuantity != null)) {
-        throw new HttpError(400, "Expense correction uses only a Final Event and remark.");
+      if (isExpense && (requested.eventCampaignId || requested.itemSaleQuantity != null)) {
+        throw new HttpError(400, "Expense correction accepts a Final Event and an optional Child.");
       }
 
       assertCampaignClassification({
@@ -388,11 +388,11 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
         childId,
         child,
         children,
-        requiresClassification,
-        requireComplete: true,
+        requiresClassification: requiresClassification || (isExpense && childId != null),
+        requireComplete: requiresClassification,
         historicalChildId: current.eventCodeId === requested.eventCodeId ? current.eventCodeChildId : null
       });
-      const effectiveChildId = requiresClassification ? childId ?? selectSingleEligibleChild(event, children) : null;
+      const effectiveChildId = requiresClassification ? childId ?? selectSingleEligibleChild(event, children) : childId;
       const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
       if (requiresClassification) resolveTimeBasedUnits({ eventCode: event, rule: selectTimeBasedClassificationRule(event, effectiveChild), transaction: current, requiresClassification: true });
       const itemSaleQuantity = requiresClassification && event?.eventType === "ITEM_SALE" ? requested.itemSaleQuantity ?? current.itemSalePurchase?.quantity ?? null : null;

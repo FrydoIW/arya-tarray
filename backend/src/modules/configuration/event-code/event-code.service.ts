@@ -6,6 +6,7 @@ import {
   applyEventCodeChangesAtomic,
   findEventCodeUsage,
   listEventOpeningBalanceHistory,
+  listEventInitialProfitHistory,
   listEventCodes as listEventCodeRecords
 } from "./event-code.repository.js";
 
@@ -21,6 +22,11 @@ type EventCodeRecord = {
   openingBalanceRemark: string | null;
   openingBalanceLockedAt: Date | null;
   openingBalanceHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
+  initialAccumulatedProfit: Prisma.Decimal | null;
+  lastProfitCalculationDate: Date | null;
+  initialProfitRemark: string | null;
+  children: Array<{ initialAccumulatedProfit: Prisma.Decimal | null; lastProfitCalculationDate: Date | null }>;
+  initialProfitHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
   activeFlag: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -54,6 +60,13 @@ function toResponse(item: EventCodeRecord) {
     openingBalanceEditable: item.openingBalanceLockedAt == null,
     openingBalanceUpdatedAt: item.openingBalanceHistory[0]?.changedAt ?? null,
     openingBalanceUpdatedBy: item.openingBalanceHistory[0]?.changedBy ?? null,
+    initialAccumulatedProfit: item.initialAccumulatedProfit?.toFixed(2) ?? null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null,
+    initialProfitRemark: item.initialProfitRemark,
+    childProfitCount: item.children.length,
+    configuredChildProfitCount: item.children.filter(child => child.initialAccumulatedProfit != null && child.lastProfitCalculationDate != null).length,
+    initialProfitUpdatedAt: item.initialProfitHistory[0]?.changedAt ?? null,
+    initialProfitUpdatedBy: item.initialProfitHistory[0]?.changedBy ?? null,
     activeFlag: item.activeFlag,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -80,6 +93,31 @@ function normalizedOpening(input: EventCodeExecuteInput["creates"][number], exis
   return { openingBalance, openingBalanceDate, openingBalanceRemark };
 }
 
+function normalizedProfit(input: EventCodeExecuteInput["creates"][number], existing?: EventCodeRecord) {
+  const initialAccumulatedProfit = input.initialAccumulatedProfit === undefined
+    ? existing?.initialAccumulatedProfit?.toFixed(2) ?? null
+    : input.initialAccumulatedProfit === null ? null : new Prisma.Decimal(input.initialAccumulatedProfit).toFixed(2);
+  const dateText = input.lastProfitCalculationDate === undefined
+    ? existing?.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null : input.lastProfitCalculationDate;
+  const lastProfitCalculationDate = dateText ? new Date(`${dateText}T00:00:00.000Z`) : null;
+  const initialProfitRemark = input.initialProfitRemark === undefined
+    ? existing?.initialProfitRemark ?? null : input.initialProfitRemark?.trim() || null;
+  if ((initialAccumulatedProfit == null) !== (lastProfitCalculationDate == null)) {
+    throw new HttpError(400, "Initial Accumulated Profit and Last Profit Calculation Date must be supplied together or both omitted.");
+  }
+  if (initialAccumulatedProfit != null && !initialProfitRemark) {
+    throw new HttpError(400, "Initial Profit Remark is required.");
+  }
+  if (initialAccumulatedProfit == null && initialProfitRemark && existing?.initialAccumulatedProfit == null
+      && initialProfitRemark !== existing?.initialProfitRemark) {
+    throw new HttpError(400, "Initial Profit Remark requires an amount, except when removing an existing configuration.");
+  }
+  if (existing?.initialAccumulatedProfit != null && initialAccumulatedProfit == null && !initialProfitRemark) {
+    throw new HttpError(400, "A remark is required when removing Initial Accumulated Profit.");
+  }
+  return { initialAccumulatedProfit, lastProfitCalculationDate, initialProfitRemark };
+}
+
 export async function listEventCodes(search?: string) {
   const items = await listEventCodeRecords(search);
   return items.map(toResponse);
@@ -89,6 +127,15 @@ export async function getEventOpeningBalanceHistory(eventCodeId: string, page: n
   const result = await listEventOpeningBalanceHistory(eventCodeId, page);
   return { ...result, items: result.items.map(item => ({
     id: item.id, beforeBalance: item.beforeBalance?.toFixed(2) ?? null, afterBalance: item.afterBalance?.toFixed(2) ?? null,
+    beforeDate: item.beforeDate?.toISOString().slice(0, 10) ?? null, afterDate: item.afterDate?.toISOString().slice(0, 10) ?? null,
+    beforeRemark: item.beforeRemark, afterRemark: item.afterRemark, changedAt: item.changedAt, changedBy: item.changedBy
+  })) };
+}
+
+export async function getEventInitialProfitHistory(eventCodeId: string, page: number) {
+  const result = await listEventInitialProfitHistory(eventCodeId, page);
+  return { ...result, items: result.items.map(item => ({
+    id: item.id, beforeProfit: item.beforeProfit?.toFixed(2) ?? null, afterProfit: item.afterProfit?.toFixed(2) ?? null,
     beforeDate: item.beforeDate?.toISOString().slice(0, 10) ?? null, afterDate: item.afterDate?.toISOString().slice(0, 10) ?? null,
     beforeRemark: item.beforeRemark, afterRemark: item.afterRemark, changedAt: item.changedAt, changedBy: item.changedBy
   })) };
@@ -156,7 +203,8 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
     const usageRows = await findEventCodeUsage(input.deletes);
     const used = usageRows.find((item) => item._count.suggestedTransactions > 0 || item._count.transactions > 0 || item._count.campaigns > 0
       || item._count.memberSubscriptions > 0 || item._count.itemSalePurchases > 0 || item._count.openingBalanceHistory > 0
-      || item.openingBalance != null || item.timeRule || item.children.some(child => child.itemSaleConfig));
+      || item._count.initialProfitHistory > 0 || item.openingBalance != null || item.initialAccumulatedProfit != null
+      || item.timeRule || item.children.some(child => child.itemSaleConfig));
     if (used) {
       throw new HttpError(
         409,
@@ -240,17 +288,24 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
   });
 
   const items = await applyEventCodeChangesAtomic({
-    creates: input.creates.map(create => ({ ...create, ...normalizedOpening(create) })),
+    creates: input.creates.map(create => ({ ...create, ...normalizedOpening(create), ...normalizedProfit(create) })),
     updates: input.updates.map(update => {
       const existing = existingById.get(update.id)!;
       const opening = normalizedOpening(update.input, existing);
+      const profit = normalizedProfit(update.input, existing);
+      const initialProfitChanged = profit.initialAccumulatedProfit !== (existing.initialAccumulatedProfit?.toFixed(2) ?? null)
+        || profit.lastProfitCalculationDate?.toISOString().slice(0, 10) !== existing.lastProfitCalculationDate?.toISOString().slice(0, 10)
+        || profit.initialProfitRemark !== existing.initialProfitRemark;
       const openingBalanceChanged = opening.openingBalance !== (existing.openingBalance?.toFixed(2) ?? null)
         || opening.openingBalanceDate?.toISOString().slice(0, 10) !== existing.openingBalanceDate?.toISOString().slice(0, 10)
         || opening.openingBalanceRemark !== existing.openingBalanceRemark;
       if (openingBalanceChanged && !update.input.openingBalanceRemark?.trim()) {
         throw new HttpError(400, "Opening Balance Remark must be supplied for every change.");
       }
-      return { id: update.id, input: { ...update.input, ...opening,
+      return { id: update.id, input: { ...update.input, ...opening, ...profit, initialProfitChanged,
+        beforeInitialProfit: existing.initialAccumulatedProfit?.toFixed(2) ?? null,
+        beforeInitialProfitDate: existing.lastProfitCalculationDate,
+        beforeInitialProfitRemark: existing.initialProfitRemark,
         openingBalanceChanged,
         beforeOpeningBalance: existing.openingBalance?.toFixed(2) ?? null,
         beforeOpeningBalanceDate: existing.openingBalanceDate,

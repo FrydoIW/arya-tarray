@@ -342,7 +342,7 @@ export function DraftTransactionReview({
       key: "eventCodeId",
       header: "Final Event",
       minWidth: "190px",
-      editable: (row) => !disabled && requiresEventClassification(row),
+      editable: (row) => !disabled && (requiresEventClassification(row) || row.direction === "DB"),
       getValue: (row) => row.eventCodeId ?? "",
       renderEditor: ({ row, value, onChange }) => (
         <Select
@@ -352,16 +352,16 @@ export function DraftTransactionReview({
           onChange={(event) => onChange(event.target.value || null)}
           aria-label={`Final Event row ${row.rowNo}`}
         >
-          <option value="">Select Event...</option>
+          <option value="">{row.direction === "DB" ? "Unallocated expense" : "Select Event..."}</option>
           {eventCodes.map((eventCode) => (
             <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}</option>
           ))}
         </Select>
       ),
       render: (row) => {
-        if (!requiresEventClassification(row)) return <span className={styles.notApplicableText}>{row.direction === "DB" ? "Outgoing" : "Not required"}</span>;
+        if (!requiresEventClassification(row) && row.direction !== "DB") return <span className={styles.notApplicableText}>Not required</span>;
         const finalEvent = getEventCode(eventCodes, row.eventCodeId);
-        const label = finalEvent ? getEventCodeLabel(finalEvent) : "Select Event...";
+        const label = finalEvent ? getEventCodeLabel(finalEvent) : row.direction === "DB" ? "Unallocated expense" : "Select Event...";
         return <span className={finalEvent ? styles.finalEvent : styles.noMatch} title={finalEvent ? label : undefined}>{label}</span>;
       }
     },
@@ -370,14 +370,14 @@ export function DraftTransactionReview({
       header: "Child",
       minWidth: "170px",
       render: (row) => {
-        if (row.direction === "DB" || !requiresEventClassification(row) || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
+        if ((!requiresEventClassification(row) && row.direction !== "DB") || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
         const parentChildren = childrenOfParent(eventCodeChildren, row.eventCodeId);
         if (parentChildren.length === 0) return <span className={styles.notApplicableText}>—</span>;
         if (disabled) {
           const selected = parentChildren.find((item) => item.id === row.eventCodeChildId) ?? null;
           return selected
             ? <span className={styles.finalEvent} title={childLabel(selected) ?? undefined}>{childLabel(selected)}{!selected.activeFlag ? " (historical)" : ""}</span>
-            : <span className={styles.noMatch}>Select Child...</span>;
+            : <span className={styles.noMatch}>{row.direction === "DB" ? "Shared event expense" : "Select Child..."}</span>;
         }
         const eligible = parentChildren.filter((item) => item.activeFlag || item.id === row.eventCodeChildId);
         return (
@@ -388,7 +388,7 @@ export function DraftTransactionReview({
             onChange={(event) => onFinalEventChange(row.id, row.eventCodeId ?? null, event.target.value || null, row.eventCampaignId ?? null)}
             aria-label={`Child row ${row.rowNo}`}
           >
-            <option value="">Select Child...</option>
+            <option value="">{row.direction === "DB" ? "Shared event expense" : "Select Child..."}</option>
             {eligible.map((child) => (
               <option value={child.id} key={child.id}>{child.childCode} - {child.childName}{!child.activeFlag ? " (historical)" : ""}</option>
             ))}

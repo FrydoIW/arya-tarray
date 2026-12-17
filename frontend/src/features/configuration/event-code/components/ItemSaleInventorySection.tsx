@@ -7,24 +7,27 @@ import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { Modal } from "@/components/ui/Modal";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { formatMoney } from "@/lib/format";
-import { adjustItemSaleStock, configureItemSale, getEventCodeChildren, getItemSaleConfig, updateItemSalePrice } from "../api/event-code.api";
+import { adjustItemSaleStock, configureItemSale, configureStandaloneItemSale, getItemSaleItems, getItemSaleConfig, updateItemSalePrice } from "../api/event-code.api";
 import type { EventCode, EventCodeChild, ItemSaleConfigDetail } from "../types";
 import styles from "../styles/event-code.module.css";
 
 const requestKey = () => `ITEM-SALE-${crypto.randomUUID()}`;
 
 type ItemSaleModalKind = "CONFIGURE" | "PRICE" | "STOCK_IN" | "ADJUST";
+type InventoryItem = Pick<EventCodeChild, "id" | "eventCodeId" | "eventCode" | "childCode" | "childName" |
+  "activeFlag" | "itemSaleUnitPrice" | "itemSaleStockOnHand" | "itemSaleVersion" | "standaloneItem"> & { needsItemRecord?: boolean };
 
-function itemStatus(item: EventCodeChild) {
-  if (!item.activeFlag) return "INACTIVE";
+function itemStatus(item: InventoryItem) {
+  if (!item.activeFlag || !item.eventCode.activeFlag) return "INACTIVE";
   return item.itemSaleUnitPrice == null ? "UNCONFIGURED" : "ACTIVE";
 }
 
-export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCodes: EventCode[]; masterDirty: boolean }) {
-  const itemParents = useMemo(() => new Set(eventCodes.filter(item => item.eventType === "ITEM_SALE").map(item => item.id)), [eventCodes]);
-  const [items, setItems] = useState<EventCodeChild[]>([]);
-  const [modal, setModal] = useState<{ kind: ItemSaleModalKind; item: EventCodeChild } | null>(null);
-  const [historyItem, setHistoryItem] = useState<EventCodeChild | null>(null);
+export function ItemSaleInventorySection({ eventCodes, masterDirty, refreshKey = 0, onSaved }: { eventCodes: EventCode[]; masterDirty: boolean; refreshKey?: number; onSaved?: () => void }) {
+  const itemParents = useMemo(() => eventCodes.filter(item => item.eventType === "ITEM_SALE"), [eventCodes]);
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [modal, setModal] = useState<{ kind: ItemSaleModalKind; item: InventoryItem } | null>(null);
+  const [historyItem, setHistoryItem] = useState<InventoryItem | null>(null);
   const [history, setHistory] = useState<ItemSaleConfigDetail | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [unitPrice, setUnitPrice] = useState("");
@@ -34,14 +37,27 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const loadItems = useCallback(async () => {
-    const rows = (await getEventCodeChildren()).filter(item => itemParents.has(item.eventCodeId));
-    setItems(rows);
+  const loadItems = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const rows = await getItemSaleItems();
+      setItems(itemParents.flatMap((parent): InventoryItem[] => {
+        const variants = rows.filter(item => item.eventCodeId === parent.id);
+        if (variants.length) return variants;
+        return [{ id: parent.id, eventCodeId: parent.id, eventCode: parent, childCode: parent.code,
+          childName: parent.eventName, activeFlag: parent.activeFlag, standaloneItem: true, needsItemRecord: true }];
+      }));
+    } finally { if (!silent) setLoading(false); }
   }, [itemParents]);
 
   useEffect(() => { void loadItems().catch(caught => setError(caught instanceof Error ? caught.message : "Failed to load items.")); }, [loadItems]);
+  // Cross-section refresh: pick up child/variant changes executed elsewhere without
+  // flashing the loading state over the current list.
+  useEffect(() => {
+    if (refreshKey) void loadItems(true).catch(caught => setError(caught instanceof Error ? caught.message : "Failed to load items."));
+  }, [refreshKey, loadItems]);
 
-  function openModal(kind: ItemSaleModalKind, item: EventCodeChild) {
+  function openModal(kind: ItemSaleModalKind, item: InventoryItem) {
     setError(""); setMessage("");
     setUnitPrice(item.itemSaleUnitPrice ?? "");
     setQuantity(0);
@@ -55,7 +71,7 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
     setError("");
   }
 
-  function openHistory(item: EventCodeChild) {
+  function openHistory(item: InventoryItem) {
     setError(""); setMessage("");
     setHistoryItem(item);
     setHistory(null);
@@ -83,7 +99,10 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
     if (modal.kind === "ADJUST" && quantity === 0) { setError("Adjustment delta must not be zero."); return; }
     setBusy(true); setError(""); setMessage("");
     try {
-      if (modal.kind === "CONFIGURE") await configureItemSale(item.id, { unitPrice, openingStock: quantity, reason: reasonText, idempotencyKey: requestKey() });
+      if (modal.kind === "CONFIGURE") {
+        const configure = item.needsItemRecord ? configureStandaloneItemSale : configureItemSale;
+        await configure(item.id, { unitPrice, openingStock: quantity, reason: reasonText, idempotencyKey: requestKey() });
+      }
       else if (modal.kind === "PRICE") await updateItemSalePrice(item.id, { unitPrice, expectedVersion: item.itemSaleVersion!, reason: reasonText });
       else await adjustItemSaleStock(item.id, {
         movementType: modal.kind === "STOCK_IN" ? "STOCK_IN" : "MANUAL_ADJUSTMENT",
@@ -95,6 +114,7 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
       setMessage(modal.kind === "PRICE" ? "Unit price updated." : modal.kind === "CONFIGURE" ? "Item inventory configured." : "Stock movement recorded.");
       setModal(null);
       await loadItems();
+      onSaved?.();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Inventory change failed."); }
     finally { setBusy(false); }
   }
@@ -107,19 +127,21 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
   };
 
   return <>
-    <CollapsibleSection className={styles.sectionPanel} title="Item Sale" description="Configure physical item price and append-only inventory movements. Inventory is separate from subscription capacity." summary={`${items.length} items`} defaultExpanded={false}>
+    <CollapsibleSection className={styles.sectionPanel} title="Item Sale"
+      description="Set the price and stock on the Event Code for a single item, or on each child when there are variants."
+      summary={loading ? undefined : `${items.length} items`} defaultExpanded={false}>
     <div className={styles.campaignBody}>
       {message ? <div className="ui-alert ui-alert-success">{message}</div> : null}
       {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
       {masterDirty ? <div className="ui-alert ui-alert-error">Execute Event Code changes before editing item inventory.</div> : null}
-      {!items.length ? <p>No ITEM_SALE Child is available. Create and execute an ITEM_SALE Event Code and Child first.</p> : (
+      {loading ? <p>Loading items…</p> : !items.length ? <p>Create an ITEM_SALE Event Code to start configuring inventory.</p> : (
         <div className={styles.itemSaleList}>
           {items.map(item => {
             const configured = item.itemSaleUnitPrice != null;
             const status = itemStatus(item);
             return <article className={styles.itemSaleCard} key={item.id}>
               <div className={styles.itemSaleHead}>
-                <div className={styles.itemSaleIdentity}><span className={styles.itemSaleCode}><PackageOpen size={13} />{item.childCode}</span><strong>{item.childName}</strong></div>
+                <div className={styles.itemSaleIdentity}><span className={styles.itemSaleCode}><PackageOpen size={13} />{item.standaloneItem ? item.eventCode.code : item.childCode}</span><strong>{item.standaloneItem ? item.eventCode.eventName : item.childName}</strong></div>
                 <span className={`${styles.itemSaleStatus} ${styles[`itemSaleStatus${status}`]}`}>{status === "UNCONFIGURED" ? "Belum dikonfigurasi" : status === "ACTIVE" ? "Active" : "Inactive"}</span>
               </div>
               <div className={styles.itemSaleFacts}>
@@ -131,8 +153,8 @@ export function ItemSaleInventorySection({ eventCodes, masterDirty }: { eventCod
                   <Button type="button" variant="secondary" size="sm" icon={<Pencil size={14} />} disabled={busy || masterDirty} onClick={() => openModal("PRICE", item)}>Edit Harga</Button>
                   <Button type="button" variant="outline" size="sm" icon={<PlusCircle size={14} />} disabled={busy || masterDirty} onClick={() => openModal("STOCK_IN", item)}>Tambah Stok</Button>
                   <Button type="button" variant="outline" size="sm" icon={<Scale size={14} />} disabled={busy || masterDirty} onClick={() => openModal("ADJUST", item)}>Sesuaikan Stok</Button>
-                </> : <Button type="button" size="sm" icon={<Boxes size={14} />} disabled={busy || masterDirty} onClick={() => openModal("CONFIGURE", item)}>Konfigurasi</Button>}
-                <Button type="button" variant="ghost" size="sm" icon={<History size={14} />} disabled={busy} onClick={() => openHistory(item)}>Riwayat</Button>
+                </> : <Button type="button" size="sm" icon={<Boxes size={14} />} disabled={busy || masterDirty || status === "INACTIVE"} onClick={() => openModal("CONFIGURE", item)}>Konfigurasi</Button>}
+                {!item.needsItemRecord ? <Button type="button" variant="ghost" size="sm" icon={<History size={14} />} disabled={busy} onClick={() => openHistory(item)}>Riwayat</Button> : null}
               </div>
             </article>;
           })}

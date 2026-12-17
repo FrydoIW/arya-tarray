@@ -1,0 +1,38 @@
+ M backend/.env.example
+ M backend/prisma/schema.prisma
+ M backend/src/config/env.ts
+ M backend/src/modules/configuration/event-code/event-code.controller.ts
+ M backend/src/modules/configuration/event-code/event-code.repository.ts
+ M backend/src/modules/configuration/event-code/event-code.routes.ts
+ M backend/src/modules/configuration/event-code/event-code.schema.ts
+ M backend/src/modules/configuration/event-code/event-code.service.ts
+ M backend/src/modules/reconciliation/transaction-inquiry/allocated-event-fund.service.ts
+ M backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.ts
+ M backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.service.ts
+ M backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.controller.ts
+ M backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.ts
+ M backend/src/server.ts
+ M frontend/.env.example
+ M frontend/package.json
+ M frontend/src/features/configuration/bank-account/components/BankAccountTable.tsx
+ M frontend/src/features/configuration/event-code/api/event-code.api.ts
+ M frontend/src/features/configuration/event-code/components/EventCodeScreen.tsx
+ M frontend/src/features/configuration/event-code/components/EventCodeTable.tsx
+ M frontend/src/features/configuration/event-code/components/EventOpeningBalanceModal.tsx
+ M frontend/src/features/configuration/event-code/components/FinancialBaselineSection.tsx
+ M frontend/src/features/configuration/event-code/hooks/useEventCodes.ts
+ M frontend/src/features/configuration/event-code/styles/event-code.module.css
+ M frontend/src/features/configuration/event-code/types.ts
+ M frontend/src/features/configuration/event-code/utils/event-code-actions.ts
+ M frontend/src/features/reconciliation/transaction-inquiry/api/transaction-inquiry.api.ts
+ M frontend/src/features/reconciliation/transaction-inquiry/components/FinancialIntegrityPreviewModal.tsx
+ M frontend/src/features/reconciliation/transaction-inquiry/components/TransactionInquiryScreen.tsx
+ M frontend/src/lib/api.ts
+?? backend/prisma/migrations/20261216000000_financial_simplification_initial_profit/migration.sql
+?? backend/src/modules/reconciliation/transaction-inquiry/event-profit-report.pdf.ts
+?? backend/src/modules/reconciliation/transaction-inquiry/event-profit-report.schema.ts
+?? backend/src/modules/reconciliation/transaction-inquiry/event-profit-report.service.ts
+?? backend/tests/financial-simplification.local.test.ts
+?? docs/ENHANCEMENT6_GIT_DIFF.patch
+?? docs/ENHANCEMENT6_GIT_STATUS.txt
+?? frontend/src/features/reconciliation/transaction-inquiry/components/EventProfitReportModal.tsx

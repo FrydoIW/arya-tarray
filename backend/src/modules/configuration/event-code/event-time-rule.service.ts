@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import type { TimeRuleBulkExecuteInput, TimeRuleExecuteInput } from "./event-time-rule.schema.js";
+import { lockEventCodeRows } from "./event-opening-balance.js";
 
 const select = { eventCodeId: true, unitAmount: true, durationMonths: true, activeFlag: true, remark: true, updatedAt: true, eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } } } as const;
 
@@ -30,6 +31,9 @@ export async function applyTimeRuleUpdate(tx: Prisma.TransactionClient, update: 
   const label = event ? `Event Code ${event.code}` : `Event Code ${update.eventCodeId}`;
   if (!event || event.eventType !== "TIME_BASED") throw new HttpError(400, `${label} must be a TIME_BASED Event Code`);
   if (!event.activeFlag) throw new HttpError(400, `${label} must be active`);
+  if (await tx.eventCodeChild.count({ where: { eventCodeId: event.id, standaloneItem: false } })) {
+    throw new HttpError(409, `${label}: Configure pricing and duration on its children.`);
+  }
   const unresolved = await tx.bankTransaction.findFirst({
     where: {
       eventCodeId: event.id,
@@ -61,6 +65,7 @@ export async function applyTimeRuleUpdate(tx: Prisma.TransactionClient, update: 
 
 export async function applyTimeRuleUpdatesAtomic(client: TimeRuleTransactionRunner, input: TimeRuleBulkExecuteInput, userId: string) {
   await client.$transaction(async tx => {
+    await lockEventCodeRows(tx, input.updates.map(update => update.eventCodeId));
     for (const update of input.updates) await applyTimeRuleUpdate(tx, update, userId);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

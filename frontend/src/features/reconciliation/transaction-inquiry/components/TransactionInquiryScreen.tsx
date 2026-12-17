@@ -8,6 +8,7 @@ import { useAuthSession } from "@/features/auth/context/AuthSessionContext";
 import { useTransactionInquiry } from "../hooks/useTransactionInquiry";
 import { GenerateReportModal } from "./GenerateReportModal";
 import { FinancialIntegrityPreviewModal } from "./FinancialIntegrityPreviewModal";
+import { EventProfitReportModal } from "./EventProfitReportModal";
 import { TransactionDetailModal } from "./TransactionDetailModal";
 import { TransactionInquirySummary } from "./TransactionInquirySummary";
 import { TransactionInquiryTable } from "./TransactionInquiryTable";
@@ -20,6 +21,7 @@ export function TransactionInquiryScreen() {
   const canRetryItemSale = user.menuCodes.includes("RECON_EDIT_INCOME");
   const [reportOpen, setReportOpen] = useState(false);
   const [financialOpen, setFinancialOpen] = useState(false);
+  const [profitOpen, setProfitOpen] = useState(false);
 
   return (
     <div className={`${styles.page} page-stack`}>
@@ -27,7 +29,8 @@ export function TransactionInquiryScreen() {
         breadcrumb={["Reconciliation", "Transaction Inquiry"]}
         title="Transaction Inquiry"
         description="Review transactions, download the existing transaction PDF, or inspect financial evidence by bank and event."
-        actions={<><Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setFinancialOpen(true)}>Financial Integrity Preview</Button>
+        actions={<><Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setProfitOpen(true)}>Event Profit Report</Button>
+          <Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setFinancialOpen(true)}>Financial Integrity Preview</Button>
           <Button type="button" icon={<FileDown size={16} />} disabled={inquiry.loading || inquiry.workspace.summary.totalTransactions === 0} onClick={() => setReportOpen(true)}>Generate Report</Button></>}
       />
       {inquiry.error ? <div className="ui-alert ui-alert-error">{inquiry.error}</div> : null}
@@ -99,6 +102,7 @@ export function TransactionInquiryScreen() {
         onGenerate={inquiry.generateReport}
       />
       <FinancialIntegrityPreviewModal open={financialOpen} onClose={() => setFinancialOpen(false)} period={inquiry.period} bankAccountId={inquiry.bankAccountId} />
+      <EventProfitReportModal open={profitOpen} onClose={() => setProfitOpen(false)} month={inquiry.period.month} events={inquiry.workspace.eventOptions} />
     </div>
   );
 }

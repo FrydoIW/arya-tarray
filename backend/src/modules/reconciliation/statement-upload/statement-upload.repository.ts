@@ -736,8 +736,8 @@ export async function updateTransactionFinalEventAtomic(input: {
     if (!incoming && !expense && input.eventCodeId) {
       throw new HttpError(400, "Final Event is not applicable to this bank transaction.");
     }
-    if (expense && (input.eventCodeChildId || input.eventCampaignId || input.itemSaleQuantity != null)) {
-      throw new HttpError(400, "Expense classification uses only a Final Event and remark.");
+    if (expense && (input.eventCampaignId || input.itemSaleQuantity != null)) {
+      throw new HttpError(400, "Expense classification accepts a Final Event and an optional Child.");
     }
 
     let effectiveChildId: string | null = null;
@@ -747,7 +747,7 @@ export async function updateTransactionFinalEventAtomic(input: {
         select: { id: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } }
       });
       if (!eventCode) throw new HttpError(400, "The selected Final Event is inactive or no longer available.");
-      const children = incoming ? await tx.eventCodeChild.findMany({
+      const children = incoming || input.eventCodeChildId ? await tx.eventCodeChild.findMany({
         where: { eventCodeId: eventCode.id },
         select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true, capacity: true, unitAmount: true, durationMonths: true }
       }) : [];
@@ -758,11 +758,11 @@ export async function updateTransactionFinalEventAtomic(input: {
         childId,
         child,
         children,
-        requiresClassification: incoming,
+        requiresClassification: incoming || (expense && childId != null),
         requireComplete: false,
         historicalChildId: current.eventCodeId === input.eventCodeId ? current.eventCodeChildId : null
       });
-      effectiveChildId = incoming ? childId ?? selectSingleEligibleChild(eventCode, children) : null;
+      effectiveChildId = incoming ? childId ?? selectSingleEligibleChild(eventCode, children) : childId;
       const campaign = input.eventCampaignId ? await tx.eventCampaign.findUnique({
         where: { id: input.eventCampaignId },
         select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true }
@@ -997,7 +997,8 @@ export async function executeStatementAtomic(input: { statementId: string; userI
     }
 
     const childBlocked = activeTransactions.filter((transaction) => {
-      if (!storedTransactionRequiresClassification(transaction) || !transaction.eventCodeId) return false;
+      if (!transaction.eventCodeId
+        || (!storedTransactionRequiresClassification(transaction) && !(storedTransactionIsExpense(transaction) && transaction.eventCodeChildId))) return false;
       return storedChildNeedsAttention({
         requiresClassification: true,
         eventCodeId: transaction.eventCodeId,

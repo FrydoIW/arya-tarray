@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
@@ -8,7 +8,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { formatMoney } from "@/lib/format";
 import { invalidateWorkspaceCache } from "@/lib/workspace-cache";
 import { invalidateMonitoringWorkspaces } from "@/lib/monitoring-cache";
-import { executeChildChanges, getEventCodeChildren } from "../api/event-code.api";
+import { executeChildChanges, getEventCodeChildren, saveChildInitialProfit } from "../api/event-code.api";
+import { EventOpeningBalanceModal } from "./EventOpeningBalanceModal";
 import type { ChildInput, EventCode, EventCodeChild } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -46,7 +47,7 @@ function inputOf(item: Draft): ChildInput {
   };
 }
 
-export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes: EventCode[]; masterDirty: boolean }) {
+export function EventCodeChildSection({ eventCodes, masterDirty, onSaved, refreshKey = 0 }: { eventCodes: EventCode[]; masterDirty: boolean; onSaved: () => void; refreshKey?: number }) {
   const [server, setServer] = useState<EventCodeChild[]>([]);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [mode, setMode] = useState<"INQUIRY" | "EDIT">("INQUIRY");
@@ -54,6 +55,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [profitChild, setProfitChild] = useState<EventCodeChild | null>(null);
   const persistedCodes = eventCodes.filter((item) => !item.isDraft);
   const activeCodes = persistedCodes.filter((item) => item.activeFlag);
 
@@ -76,6 +78,22 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
     const old = new Map(server.map((item) => [item.id, JSON.stringify(inputOf(toDraft(item)))]));
     return drafts.some((item) => item.isNew || JSON.stringify(inputOf(item)) !== old.get(item.id));
   }, [drafts, server]);
+
+  // Cross-section refresh: pick up changes executed elsewhere (Time Based, Item Sale,
+  // master) without discarding staged drafts or the current mode.
+  const dirtyRef = useRef(dirty);
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  const refresh = useCallback(async () => {
+    if (dirtyRef.current) return;
+    try {
+      const items = await getEventCodeChildren();
+      setServer(items);
+      setDrafts(items.map(toDraft));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to load Children.");
+    }
+  }, []);
+  useEffect(() => { if (refreshKey) void refresh(); }, [refreshKey, refresh]);
 
   const parentLabel = useCallback((eventCodeId: string) => {
     const parent = persistedCodes.find((item) => item.id === eventCodeId);
@@ -160,6 +178,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
       setDrafts(result.items.map(toDraft));
       setMode("INQUIRY");
       setMessage(`${result.changedCount} Child change${result.changedCount === 1 ? "" : "s"} executed.`);
+      onSaved();
       invalidateMonitoringWorkspaces(["timeBased", "campaign"]);
       invalidateWorkspaceCache("reconciliation/statement-upload/workspace");
       invalidateWorkspaceCache("reconciliation/edit-income/workspace");
@@ -174,7 +193,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
   return <CollapsibleSection
     className={styles.sectionPanel}
     title="Event Code Children"
-    description="Kelola relasi Parent–Child, kode, nama, deskripsi, urutan, dan status. Untuk child TIME_BASED, harga, durasi, dan kapasitas subscription dikelola di Time Based."
+    description="Manage child codes and their initial profit. Set subscription terms in Time Based and physical inventory in Item Sale."
     summary={`${server.length} children`}
     defaultExpanded={false}
     actions={<div className={styles.campaignActions}>
@@ -190,33 +209,72 @@ export function EventCodeChildSection({ eventCodes, masterDirty }: { eventCodes:
     {message && <div className="ui-alert ui-alert-success">{message}</div>}
     {error && <div className="ui-alert ui-alert-error">{error}</div>}
     {masterDirty ? <p>Execute Event Code changes first.</p> : null}
-    {persistedCodes.length === 0 ? <p>No persisted Event Code is available. Create and execute an Event Code first.</p> : drafts.length === 0 ? <p>No Children yet.</p> : <div className={styles.campaignList}>{drafts.map((item) => {
+    {persistedCodes.length === 0 ? <p>No persisted Event Code is available. Create and execute an Event Code first.</p> : drafts.length === 0 ? <p>No Children yet.</p> : <div className={styles.childList}>{drafts.map((item) => {
       const saved = server.find((value) => value.id === item.id);
-      const deletable = !item.isNew && saved && saved.transactionCount === 0 && saved.correctionCount === 0;
-      return <div className={styles.campaignCard} key={item.id}>
+      const parentType = parentOf(item)?.eventType;
+      const deletable = !item.isNew && saved && saved.transactionCount === 0 && saved.correctionCount === 0
+        && saved.initialAccumulatedProfit == null && saved.itemSaleVersion == null;
+      return <div className={styles.childCard} key={item.id}>
         <div className={styles.campaignCardHead}><strong>{item.childName || "New Child"}</strong><span className={item.activeFlag ? styles.statusBadge : `${styles.statusBadge} ${styles.inactive}`}>{item.activeFlag ? "ACTIVE" : "INACTIVE"}</span></div>
+        <div className={styles.childCardSub}>
+          <span className={`${styles.childTypeChip} ${styles[`childType${parentType ?? "STANDARD"}`]}`}>{parentType ?? "NEW"}</span>
+          <small>{parentLabel(item.eventCodeId)}</small>
+        </div>
         <div className={styles.campaignFields}>
           <label>Event Code<select value={item.eventCodeId} disabled={mode !== "EDIT" || busy || masterDirty || !item.isNew} onChange={(event) => change(item.id, "eventCodeId", event.target.value)}>{(item.isNew ? activeCodes : persistedCodes).map((code) => <option value={code.id} key={code.id}>{code.code} - {code.eventName}</option>)}</select></label>
           <label>Child Code<input value={item.childCode} disabled={mode !== "EDIT" || busy || masterDirty} maxLength={30} placeholder="e.g. AMITABHA" onChange={(event) => change(item.id, "childCode", event.target.value)} /></label>
           <label>Name<input value={item.childName} disabled={mode !== "EDIT" || busy || masterDirty} maxLength={150} onChange={(event) => change(item.id, "childName", event.target.value)} /></label>
           <label>Display Order<input type="number" min={0} max={9999} value={item.displayOrder} disabled={mode !== "EDIT" || busy || masterDirty} onChange={(event) => change(item.id, "displayOrder", Number(event.target.value) || 0)} /></label>
           <label>Status<select value={item.activeFlag ? "ACTIVE" : "INACTIVE"} disabled={mode !== "EDIT" || busy || masterDirty} onChange={(event) => change(item.id, "activeFlag", event.target.value === "ACTIVE")}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
-          {parentOf(item)?.eventType === "TIME_BASED" ? <div className={styles.childRuleSummary}>
-            <div><span>Harga</span><strong>{item.unitAmount != null ? formatMoney(item.unitAmount) : "—"}</strong></div>
-            <div><span>Durasi</span><strong>{item.durationMonths != null ? `${item.durationMonths} bulan` : "—"}</strong></div>
-            <div><span>Kapasitas</span><strong>{item.capacity ?? "—"}</strong></div>
-            <div><span>Terpakai / Tersedia</span><strong>{item.occupiedSlots ?? 0} / {item.availableSlots ?? "—"}</strong></div>
-            <small className={styles.childRuleHint}>Harga, durasi, dan kapasitas dikelola di Time Based.</small>
-          </div> : null}
           <label className={styles.campaignRemark}>Description<input value={item.description ?? ""} disabled={mode !== "EDIT" || busy || masterDirty} maxLength={500} onChange={(event) => change(item.id, "description", event.target.value || null)} /></label>
         </div>
-        <div className={styles.childFooter}>
-          {saved ? <span className={styles.childUsage}>{saved.transactionCount} transaction{saved.transactionCount === 1 ? "" : "s"} · {saved.correctionCount} correction{saved.correctionCount === 1 ? "" : "s"} · Parent: {parentLabel(item.eventCodeId)}{parentOf(item)?.eventType === "TIME_BASED" && item.capacity !== null ? ` · Stock: ${item.occupiedSlots ?? 0} / ${item.capacity} terpakai (${item.availableSlots ?? 0} tersedia)` : ""}{item.configurationComplete === false ? " · BELUM DIKONFIGURASI LENGKAP" : ""}</span> : <span className={styles.childUsage}>New Child · Parent: {parentLabel(item.eventCodeId)}</span>}
-          {mode === "EDIT" && !busy && !masterDirty ? <Button type="button" variant="outline" size="sm" icon={<Trash2 size={14} />} disabled={item.isNew ? false : !deletable} title={deletable || item.isNew ? "Delete Child" : "Referenced children cannot be deleted. Deactivate instead."} onClick={() => remove(item.id)}>Delete</Button> : null}
+        {parentType === "TIME_BASED" ? <div className={styles.childFacts}>
+          <div><span>Harga</span><strong>{item.unitAmount != null ? formatMoney(item.unitAmount) : "—"}</strong></div>
+          <div><span>Durasi</span><strong>{item.durationMonths != null ? `${item.durationMonths} bulan` : "—"}</strong></div>
+          <div><span>Kapasitas</span><strong>{item.capacity ?? "—"}</strong></div>
+          <div><span>Terpakai / Tersedia</span><strong>{item.occupiedSlots ?? 0} / {item.availableSlots ?? "—"}</strong>
+            {item.capacity != null && item.capacity > 0 ? <div className={styles.slotMeter}><div className={styles.slotMeterFill} style={{ width: `${Math.min(100, Math.round(((item.occupiedSlots ?? 0) / item.capacity) * 100))}%` }} /></div> : null}
+          </div>
+          {item.capacity == null ? <small className={styles.childRuleHint}>Harga, durasi, dan kapasitas dikelola di Time Based.</small> : null}
+        </div> : parentType === "ITEM_SALE" ? <div className={`${styles.childFacts} ${styles.childFactsThree}`}>
+          <div><span>Harga</span><strong>{saved?.itemSaleUnitPrice != null ? formatMoney(saved.itemSaleUnitPrice) : "—"}</strong></div>
+          <div><span>Stok</span><strong>{saved?.itemSaleStockOnHand ?? "—"}</strong></div>
+          <div><span>Status</span><strong>{saved?.itemSaleVersion != null ? "Configured" : "Belum dikonfigurasi"}</strong></div>
+          {saved?.itemSaleVersion == null ? <small className={styles.childRuleHint}>Harga dan stok dikelola di Item Sale.</small> : null}
+        </div> : <div className={styles.childFacts}>
+          <small className={styles.childFactsNote}>{parentType === "CAMPAIGN" ? "Alokasi mengikuti konfigurasi Campaign pada Event Code induk." : "Alokasi langsung — income/expense masuk ke child ini tanpa subscription terms."}</small>
+        </div>}
+        <div className={styles.childCardFoot}>
+          {saved ? <div className={styles.childFooter}>
+            <div className={styles.openingTableCell}><small>Initial Accumulated Profit</small>
+              {saved.initialAccumulatedProfit == null
+                ? <span className={styles.profitEmpty}>Not configured</span>
+                : <strong className={styles.childProfitValue}>{formatMoney(saved.initialAccumulatedProfit)}</strong>}
+              {saved.lastProfitCalculationDate ? <span className={styles.profitDateChip}>{saved.lastProfitCalculationDate}</span> : null}
+            </div>
+            <Button type="button" variant="outline" size="sm" disabled={busy || masterDirty || dirty} onClick={() => setProfitChild(saved)}>
+              {mode === "EDIT" ? "Configure profit" : "View & audit"}
+            </Button>
+          </div> : null}
+          <div className={styles.childFooter}>
+            {saved ? <span className={styles.childUsage}>{saved.transactionCount} transaction{saved.transactionCount === 1 ? "" : "s"} · {saved.correctionCount} correction{saved.correctionCount === 1 ? "" : "s"}{item.configurationComplete === false ? " · BELUM DIKONFIGURASI LENGKAP" : ""}</span> : <span className={styles.childUsage}>New Child · not executed yet</span>}
+            {mode === "EDIT" && !busy && !masterDirty ? <Button type="button" variant="outline" size="sm" icon={<Trash2 size={14} />} disabled={item.isNew ? false : !deletable} title={deletable || item.isNew ? "Delete Child" : "Referenced children cannot be deleted. Deactivate instead."} onClick={() => remove(item.id)}>Delete</Button> : null}
+          </div>
         </div>
       </div>;
     })}</div>}
     </div>
     <ConfirmDialog open={confirmOpen} title="Confirm Child Execute" message="Save the staged Child changes? Children are transaction classification details; they never replace Campaigns." confirmLabel="Execute Children" loading={busy} onCancel={() => setConfirmOpen(false)} onConfirm={execute} />
+    <EventOpeningBalanceModal child open={profitChild != null} editable={mode === "EDIT" && !masterDirty && !dirty}
+      eventCode={profitChild ? { ...profitChild, code: profitChild.childCode, eventName: profitChild.childName } : null}
+      onClose={() => setProfitChild(null)}
+      onStage={async values => {
+        if (!profitChild) return;
+        const id = profitChild.id;
+        await saveChildInitialProfit(id, values);
+        setServer(items => items.map(item => item.id === id ? { ...item, ...values } : item));
+        setMessage("Child initial profit saved.");
+        onSaved();
+      }} />
   </CollapsibleSection>;
 }

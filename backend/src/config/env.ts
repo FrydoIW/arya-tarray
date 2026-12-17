@@ -20,7 +20,8 @@ function positiveInteger(name: string, fallback: number) {
 
 export const env = {
   port: Number(process.env.PORT ?? 4000),
-  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://localhost:3000",
+  bindHost: process.env.BIND_HOST ?? "127.0.0.1",
+  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://127.0.0.1:3000",
   jwtSecret: required("JWT_SECRET"),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "8h",
   loginRateLimitMaxFailures: positiveInteger("LOGIN_RATE_LIMIT_MAX_FAILURES", 8),

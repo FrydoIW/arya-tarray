@@ -1,7 +1,7 @@
 import { clearWorkspaceTabsSession } from "./workspace-tabs-session";
 import { clearWorkspaceCache } from "./workspace-cache";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4000/api";
 
 const TOKEN_KEY = "arya_token";
 const USER_KEY = "arya_user";

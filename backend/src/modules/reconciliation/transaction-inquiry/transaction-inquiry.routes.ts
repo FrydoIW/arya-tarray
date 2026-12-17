@@ -7,6 +7,7 @@ import {
   getTransactionInquiryWorkspaceController
 } from "./transaction-inquiry.controller.js";
 import { getFinancialIntegrityPdfController, getFinancialIntegrityPreviewController } from "./transaction-inquiry.controller.js";
+import { getEventProfitController, getEventProfitPdfController } from "./transaction-inquiry.controller.js";
 
 export const transactionInquiryRouter = Router();
 
@@ -15,4 +16,6 @@ transactionInquiryRouter.get("/member-options", asyncHandler(getTransactionInqui
 transactionInquiryRouter.get("/report", asyncHandler(getTransactionInquiryReportController));
 transactionInquiryRouter.get("/financial-integrity", asyncHandler(getFinancialIntegrityPreviewController));
 transactionInquiryRouter.get("/financial-integrity/report", asyncHandler(getFinancialIntegrityPdfController));
+transactionInquiryRouter.get("/event-profit", asyncHandler(getEventProfitController));
+transactionInquiryRouter.get("/event-profit/report", asyncHandler(getEventProfitPdfController));
 transactionInquiryRouter.get("/:transactionId", asyncHandler(getTransactionInquiryDetailController));

@@ -89,15 +89,31 @@ export function BankAccountTable({
     },
     {
       key: "openingBalance",
-      header: "Opening Balance",
+      header: "Initial Amount",
       width: "190px",
       minWidth: "180px",
       render: (row) => (
         <div className={styles.balanceCell}>
           <strong>{formatOpeningBalance(row)}</strong>
-          <small>{row.openingBalanceDate ? `As of ${row.openingBalanceDate}` : "No baseline date"}</small>
         </div>
       )
+    },
+    {
+      key: "openingBalanceDate",
+      header: "Opening Date",
+      width: "170px",
+      minWidth: "160px",
+      render: (row) => row.openingBalanceDate ?? "Not configured"
+    },
+    {
+      key: "currentBalance",
+      header: "Current Balance",
+      width: "190px",
+      minWidth: "180px",
+      render: (row) => <div className={styles.balanceCell}>
+        <strong>{row.balance.reconciledBalance == null ? "Not configured" : formatCurrency(row.balance.reconciledBalance, row.currencyCode)}</strong>
+        <small>Credit {row.balance.finalizedIncoming == null ? "—" : formatCurrency(row.balance.finalizedIncoming, row.currencyCode)} · Debit {row.balance.finalizedOutgoing == null ? "—" : formatCurrency(row.balance.finalizedOutgoing, row.currencyCode)}</small>
+      </div>
     },
     {
       key: "activeFlag",
@@ -175,7 +191,7 @@ export function BankAccountTable({
         rowKey={(row) => row.id}
         loading={loading}
         disabled={disabled}
-        minWidth="1540px"
+        minWidth="1710px"
         emptyState={{
           title: "No bank accounts found",
           description: search || statusFilter !== "ALL" ? "Try changing your search or status filter." : "Add the first supported bank account."

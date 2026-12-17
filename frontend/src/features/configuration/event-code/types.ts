@@ -19,6 +19,13 @@ export type EventCode = {
   openingBalanceEditable: boolean;
   openingBalanceUpdatedAt: string | null;
   openingBalanceUpdatedBy: EventCodeUser | null;
+  initialAccumulatedProfit: string | null;
+  lastProfitCalculationDate: string | null;
+  initialProfitRemark: string | null;
+  initialProfitUpdatedAt: string | null;
+  initialProfitUpdatedBy: EventCodeUser | null;
+  childProfitCount?: number;
+  configuredChildProfitCount?: number;
   activeFlag: boolean;
   updatedAt?: string;
   updatedBy?: EventCodeUser | null;
@@ -34,6 +41,9 @@ export type EventCodeInput = {
   openingBalance?: string | null;
   openingBalanceDate?: string | null;
   openingBalanceRemark?: string | null;
+  initialAccumulatedProfit?: string | null;
+  lastProfitCalculationDate?: string | null;
+  initialProfitRemark?: string | null;
   activeFlag: boolean;
 };
 
@@ -41,6 +51,18 @@ export type EventOpeningBalanceHistory = {
   id: string;
   beforeBalance: string | null;
   afterBalance: string | null;
+  beforeDate: string | null;
+  afterDate: string | null;
+  beforeRemark: string | null;
+  afterRemark: string | null;
+  changedAt: string;
+  changedBy: EventCodeUser;
+};
+
+export type EventInitialProfitHistory = {
+  id: string;
+  beforeProfit: string | null;
+  afterProfit: string | null;
   beforeDate: string | null;
   afterDate: string | null;
   beforeRemark: string | null;
@@ -97,6 +119,10 @@ export type EventCodeChild = {
   occupiedSlots: number;
   availableSlots: number | null;
   configurationComplete: boolean;
+  standaloneItem: boolean;
+  initialAccumulatedProfit: string | null;
+  lastProfitCalculationDate: string | null;
+  initialProfitRemark: string | null;
   itemSaleUnitPrice?: string | null;
   itemSaleStockOnHand?: number | null;
   itemSaleVersion?: number | null;

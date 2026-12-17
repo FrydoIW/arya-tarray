@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -58,7 +58,7 @@ function childFullInput(item: EventCodeChild, rule: ChildRuleInput): ChildInput 
   };
 }
 
-export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: EventCode[]; masterDirty: boolean }) {
+export function EventTimeRuleSection({ eventCodes, masterDirty, refreshKey = 0, onSaved }: { eventCodes: EventCode[]; masterDirty: boolean; refreshKey?: number; onSaved?: () => void }) {
   const [rules, setRules] = useState<EventTimeRule[]>([]);
   const [children, setChildren] = useState<EventCodeChild[]>([]);
   const [selected, setSelected] = useState("");
@@ -88,6 +88,11 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
 
   const childItems = useMemo(() => children.filter(item => item.eventCodeId === selectedId), [children, selectedId]);
   const childCount = childItems.length;
+  const configuredParents = useMemo(() => new Set([
+    ...children.map(item => item.eventCodeId),
+    ...eventCodes.filter(code => (code.childProfitCount ?? 0) > 0).map(code => code.id)
+  ]), [children, eventCodes]);
+  const usesChildren = configuredParents.has(selectedId);
 
   const baselineFor = useCallback((eventCodeId: string): TimeRuleInput => {
     const persistedRule = ruleByCode.get(eventCodeId);
@@ -95,8 +100,8 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
   }, [ruleByCode]);
 
   const dirtyEntries = useMemo(
-    () => Object.entries(drafts).filter(([eventCodeId, draft]) => !sameRule(draft, baselineFor(eventCodeId))),
-    [drafts, baselineFor]
+    () => Object.entries(drafts).filter(([eventCodeId, draft]) => !configuredParents.has(eventCodeId) && !sameRule(draft, baselineFor(eventCodeId))),
+    [drafts, baselineFor, configuredParents]
   );
   const dirtyCount = dirtyEntries.length;
   const allDirtyValid = dirtyEntries.every(([, draft]) => valid(draft));
@@ -120,6 +125,12 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    getEventCodeChildren().then(rows => { if (active) setChildren(rows); })
+      .catch(caught => { if (active) setError(caught instanceof Error ? caught.message : "Unable to load children."); });
+    return () => { active = false; };
+  }, [eventCodes]);
 
   function choose(eventCodeId: string) {
     setSelected(eventCodeId);
@@ -167,6 +178,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
       setDrafts({});
       setMode("INQUIRY");
       setMessage(`${updates.length} Parent Time Rule change${updates.length === 1 ? "" : "s"} executed. Existing coverage keeps its recorded rule snapshot.`);
+      onSaved?.();
       invalidateMonitoringWorkspaces(["timeBased"]);
       invalidateWorkspaceCache("reconciliation/statement-upload/workspace");
       invalidateWorkspaceCache("reconciliation/edit-income/workspace");
@@ -197,6 +209,26 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
     [childItems, childDrafts]
   );
   const changedChildrenValid = changedChildren.every(item => childRuleValid(item, childDraftOf(item)));
+
+  // Cross-section refresh: pick up child/profit/inventory changes executed elsewhere
+  // without discarding staged rule drafts or the current modes.
+  const rulesDirty = dirtyCount > 0 || changedChildren.length > 0;
+  const rulesDirtyRef = useRef(rulesDirty);
+  useEffect(() => { rulesDirtyRef.current = rulesDirty; }, [rulesDirty]);
+  const refresh = useCallback(async () => {
+    if (rulesDirtyRef.current) return;
+    try {
+      const [timeRules, childRows] = await Promise.all([getTimeRules(), getEventCodeChildren()]);
+      setRules(timeRules);
+      setChildren(childRows);
+      setDrafts({});
+      setChildDrafts({});
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to load Time Rules.");
+    }
+  }, []);
+  useEffect(() => { if (refreshKey) void refresh(); }, [refreshKey, refresh]);
+
   function prepareChildRules() {
     if (masterDirty) { setError("Execute Event Code changes first."); return; }
     if (changedChildren.length === 0) { setMessage("No Child rule changes to execute."); return; }
@@ -218,6 +250,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
       setChildDrafts({});
       setChildMode("INQUIRY");
       setMessage(`${updates.length} Child rule change${updates.length === 1 ? "" : "s"} executed. Existing coverage keeps its recorded snapshot.`);
+      onSaved?.();
       invalidateMonitoringWorkspaces(["timeBased"]);
       invalidateWorkspaceCache("reconciliation/statement-upload/workspace");
       invalidateWorkspaceCache("reconciliation/edit-income/workspace");
@@ -233,6 +266,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
 
   function optionLabel(code: { id: string; eventType: string; activeFlag: boolean }) {
     if (!(code.activeFlag && code.eventType === "TIME_BASED")) return " (historical)";
+    if (configuredParents.has(code.id)) return "";
     const draft = drafts[code.id];
     if (draft && !sameRule(draft, baselineFor(code.id))) return " (modified)";
     return ruleByCode.has(code.id) ? "" : " (rule needed)";
@@ -244,7 +278,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
     className={styles.sectionPanel}
     title="Time Based"
     description="Manage pricing, duration, and capacity for all TIME_BASED subscriptions."
-    summary={`${rules.length} parent rules · ${childCount} child subscriptions`}
+    summary={usesChildren ? `${childCount} child subscriptions` : `${rules.filter(rule => !configuredParents.has(rule.eventCodeId)).length} parent rules`}
     defaultExpanded={false}
     actions={<div className={styles.campaignActions}>
       <Button size="sm" variant="outline" disabled={busy || dirtyCount > 0 || changedChildren.length > 0} onClick={() => void load()}>Reload</Button>
@@ -261,9 +295,9 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
           <label>Event Code<select value={selectedId} disabled={busy} onChange={event => choose(event.target.value)}>{codes.map(code => <option key={code.id} value={code.id}>{code.code} - {code.eventName}{optionLabel(code)}</option>)}</select></label>
         </div>
 
-        <div className={styles.timeArea}>
+        {!usesChildren ? <div className={styles.timeArea}>
           <div className={styles.timeAreaHead}>
-            <div><h3>Parent Default / Legacy Rule</h3><p>Berlaku untuk kompatibilitas transaksi dan subscription parent-only yang sah. Bukan nilai live untuk child — tiap child memakai harga dan durasinya sendiri.</p></div>
+            <div><h3>Parent Subscription Rule</h3><p>Set the amount and duration for this Event Code.</p></div>
             <div className={styles.campaignActions}>
               <Button size="sm" variant={mode === "INQUIRY" ? "primary" : "secondary"} disabled={busy} onClick={() => dirtyCount > 0 ? setError("Clear unsaved Parent Rule changes first.") : setMode("INQUIRY")}>Inquiry</Button>
               <Button size="sm" variant={mode === "EDIT" ? "primary" : "secondary"} disabled={busy || !canEdit} onClick={() => setMode("EDIT")}>Edit Parent Rule</Button>
@@ -277,11 +311,11 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
             <label>Status<select value={current.activeFlag ? "ACTIVE" : "INACTIVE"} disabled={busy || mode !== "EDIT" || !canEdit} onChange={event => change("activeFlag", event.target.value === "ACTIVE")}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
             <label className={styles.campaignRemark}>Remark<input maxLength={1000} value={current.remark ?? ""} disabled={busy || mode !== "EDIT" || !canEdit} onChange={event => change("remark", event.target.value || null)} /></label>
           </div>
-        </div>
+        </div> : null}
 
-        <div className={styles.timeArea}>
+        {usesChildren ? <div className={styles.timeArea}>
           <div className={styles.timeAreaHead}>
-            <div><h3>Child Subscription Rules</h3><p>Harga, durasi, dan kapasitas slot tiap child subscription. Terpakai dan tersedia dihitung oleh sistem (read-only).</p></div>
+            <div><h3>Child Subscription Rules</h3><p>Set the amount, duration, and slot capacity for each child.</p></div>
             <div className={styles.campaignActions}>
               <Button size="sm" variant={childMode === "INQUIRY" ? "primary" : "secondary"} disabled={busy || childCount === 0} onClick={() => changedChildren.length > 0 ? setError("Clear unsaved Child rule changes first.") : setChildMode("INQUIRY")}>Inquiry</Button>
               <Button size="sm" variant={childMode === "EDIT" ? "primary" : "secondary"} disabled={busy || masterDirty || childCount === 0} onClick={() => setChildMode("EDIT")}>Edit Rules</Button>
@@ -289,7 +323,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
               <Button size="sm" disabled={busy || masterDirty || childMode !== "EDIT" || changedChildren.length === 0 || !changedChildrenValid} onClick={prepareChildRules}>Execute Child Rules{changedChildren.length > 0 ? ` (${changedChildren.length})` : ""}</Button>
             </div>
           </div>
-          {childCount === 0 ? <p className={styles.timeChildEmpty}>Parent ini belum memiliki Child TIME_BASED. Buat Child melalui Event Code Children, lalu konfigurasikan di sini.</p> : (
+          {childCount === 0 ? <p className={styles.timeChildEmpty}>No child rules loaded. Use Reload to refresh this section.</p> : (
             <div className={styles.timeChildList}>
               {childItems.map(item => {
                 const draft = childDraftOf(item);
@@ -313,7 +347,7 @@ export function EventTimeRuleSection({ eventCodes, masterDirty }: { eventCodes: 
               })}
             </div>
           )}
-        </div>
+        </div> : null}
       </> : null}
     </div>
     <ConfirmDialog open={confirm} title="Confirm Parent Rule Execute" message={`Save ${dirtyCount} staged Parent Time Rule change${dirtyCount === 1 ? "" : "s"}? Historical coverage will keep its recorded snapshots.`} loading={busy} confirmLabel="Execute Parent Rule" onCancel={() => setConfirm(false)} onConfirm={execute} />

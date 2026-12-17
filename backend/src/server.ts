@@ -2,9 +2,9 @@ import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 
-const server = app.listen(env.port, () => {
-  console.log(`Arya Tarray backend running on http://localhost:${env.port}`);
-  console.log(`Health check: http://localhost:${env.port}/health`);
+const server = app.listen(env.port, env.bindHost, () => {
+  console.log(`Arya Tarray backend running on http://${env.bindHost}:${env.port}`);
+  console.log(`Health check: http://${env.bindHost}:${env.port}/health`);
 });
 
 async function shutdown(signal: string) {

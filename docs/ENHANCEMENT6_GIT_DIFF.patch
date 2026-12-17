@@ -1,0 +1,1482 @@
+diff --git a/backend/.env.example b/backend/.env.example
+index 6767857..14441e3 100644
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -2,7 +2,8 @@
+ DATABASE_URL="mysql://USER:PASSWORD@127.0.0.1:3306/arya_tarray"
+ 
+ PORT=4000
+-FRONTEND_ORIGIN=http://localhost:3000
++BIND_HOST=127.0.0.1
++FRONTEND_ORIGIN=http://127.0.0.1:3000
+ JWT_SECRET=replace-with-a-long-random-secret
+ JWT_EXPIRES_IN=8h
+ 
+diff --git a/backend/prisma/schema.prisma b/backend/prisma/schema.prisma
+index 6d09757..bdf76ae 100644
+--- a/backend/prisma/schema.prisma
++++ b/backend/prisma/schema.prisma
+@@ -213,6 +213,7 @@ model User {
+   createdEventCodes                   EventCode[]                        @relation("EventCodeCreatedBy")
+   updatedEventCodes                   EventCode[]                        @relation("EventCodeUpdatedBy")
+   eventOpeningBalanceChanges          EventOpeningBalanceHistory[]      @relation("EventOpeningBalanceChangedBy")
++  eventInitialProfitChanges            EventInitialProfitHistory[]       @relation("EventInitialProfitChangedBy")
+   createdBankAccounts                 BankAccount[]                      @relation("BankAccountCreatedBy")
+   updatedBankAccounts                 BankAccount[]                      @relation("BankAccountUpdatedBy")
+   uploadedStatements                  BankStatementUpload[]              @relation("StatementUploadedBy")
+@@ -320,6 +321,9 @@ model EventCode {
+   openingBalanceDate DateTime? @map("opening_balance_date") @db.Date
+   openingBalanceRemark String? @map("opening_balance_remark") @db.VarChar(1000)
+   openingBalanceLockedAt DateTime? @map("opening_balance_locked_at") @db.DateTime(3)
++  initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
++  lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
++  initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
+   activeFlag  Boolean  @default(true) @map("active_flag")
+   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
+   createdById String?  @map("created_by") @db.Char(36)
+@@ -338,6 +342,7 @@ model EventCode {
+   memberSubscriptions     MemberEventSubscription[]
+   itemSalePurchases       ItemSalePurchase[]
+   openingBalanceHistory   EventOpeningBalanceHistory[]
++  initialProfitHistory    EventInitialProfitHistory[]
+ 
+   @@index([eventType], map: "idx_event_code_type")
+   @@map("arya_event_code")
+@@ -363,6 +368,26 @@ model EventOpeningBalanceHistory {
+   @@map("arya_event_opening_balance_history")
+ }
+ 
++model EventInitialProfitHistory {
++  id String @id @default(uuid()) @map("event_initial_profit_history_id") @db.Char(36)
++  eventCodeId String @map("event_code_id") @db.Char(36)
++  beforeProfit Decimal? @map("before_profit") @db.Decimal(19, 2)
++  afterProfit Decimal? @map("after_profit") @db.Decimal(19, 2)
++  beforeDate DateTime? @map("before_date") @db.Date
++  afterDate DateTime? @map("after_date") @db.Date
++  beforeRemark String? @map("before_remark") @db.VarChar(1000)
++  afterRemark String? @map("after_remark") @db.VarChar(1000)
++  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
++  changedById String @map("changed_by") @db.Char(36)
++
++  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_event")
++  changedBy User @relation("EventInitialProfitChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_user")
++
++  @@index([eventCodeId, changedAt], map: "idx_event_initial_profit_history_event_time")
++  @@index([changedById], map: "idx_event_initial_profit_history_user")
++  @@map("arya_event_initial_profit_history")
++}
++
+ model EventCampaign {
+   id           String    @id @default(uuid()) @map("event_campaign_id") @db.Char(36)
+   eventCodeId  String    @map("event_code_id") @db.Char(36)
+diff --git a/backend/src/config/env.ts b/backend/src/config/env.ts
+index fabf9ae..dc265c0 100644
+--- a/backend/src/config/env.ts
++++ b/backend/src/config/env.ts
+@@ -20,7 +20,8 @@ function positiveInteger(name: string, fallback: number) {
+ 
+ export const env = {
+   port: Number(process.env.PORT ?? 4000),
+-  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://localhost:3000",
++  bindHost: process.env.BIND_HOST ?? "127.0.0.1",
++  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://127.0.0.1:3000",
+   jwtSecret: required("JWT_SECRET"),
+   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "8h",
+   loginRateLimitMaxFailures: positiveInteger("LOGIN_RATE_LIMIT_MAX_FAILURES", 8),
+diff --git a/backend/src/modules/configuration/event-code/event-code.controller.ts b/backend/src/modules/configuration/event-code/event-code.controller.ts
+index e7f1767..05d170a 100644
+--- a/backend/src/modules/configuration/event-code/event-code.controller.ts
++++ b/backend/src/modules/configuration/event-code/event-code.controller.ts
+@@ -15,6 +15,7 @@ import {
+   downloadEventCodeTemplate,
+   executeEventCodeChanges,
+   getEventOpeningBalanceHistory,
++  getEventInitialProfitHistory,
+   listEventCodes,
+   previewEventCodeBulkUpload
+ } from "./event-code.service.js";
+@@ -57,6 +58,15 @@ export async function getEventOpeningBalanceHistoryController(req: Request, res:
+   res.json(await getEventOpeningBalanceHistory(eventCodeId, page));
+ }
+ 
++export async function getEventInitialProfitHistoryController(req: Request, res: Response) {
++  const eventCodeId = String(req.params.eventCodeId ?? "");
++  const page = Number(req.query.page ?? 1);
++  if (!/^[0-9a-f-]{36}$/i.test(eventCodeId) || !Number.isSafeInteger(page) || page < 1) {
++    throw new HttpError(400, "Invalid Event Code or history page");
++  }
++  res.json(await getEventInitialProfitHistory(eventCodeId, page));
++}
++
+ export async function downloadEventCodeTemplateController(_req: Request, res: Response) {
+   const buffer = await downloadEventCodeTemplate();
+   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+diff --git a/backend/src/modules/configuration/event-code/event-code.repository.ts b/backend/src/modules/configuration/event-code/event-code.repository.ts
+index 5318db0..e480585 100644
+--- a/backend/src/modules/configuration/event-code/event-code.repository.ts
++++ b/backend/src/modules/configuration/event-code/event-code.repository.ts
+@@ -11,6 +11,8 @@ const updatedByInclude = {
+     }
+   },
+   openingBalanceHistory: { orderBy: { changedAt: "desc" }, take: 1,
++    include: { changedBy: { select: { id: true, fullName: true } } } },
++  initialProfitHistory: { orderBy: { changedAt: "desc" }, take: 1,
+     include: { changedBy: { select: { id: true, fullName: true } } } }
+ } as const;
+ 
+@@ -42,6 +44,17 @@ export async function listEventOpeningBalanceHistory(eventCodeId: string, page:
+   return { items, total, page, pageSize: 50 };
+ }
+ 
++export async function listEventInitialProfitHistory(eventCodeId: string, page: number) {
++  const event = await prisma.eventCode.findUnique({ where: { id: eventCodeId }, select: { id: true } });
++  if (!event) throw new HttpError(404, "Event Code not found");
++  const [items, total] = await Promise.all([
++    prisma.eventInitialProfitHistory.findMany({ where: { eventCodeId }, orderBy: [{ changedAt: "desc" }, { id: "desc" }],
++      skip: (page - 1) * 50, take: 50, include: { changedBy: { select: { id: true, fullName: true } } } }),
++    prisma.eventInitialProfitHistory.count({ where: { eventCodeId } })
++  ]);
++  return { items, total, page, pageSize: 50 };
++}
++
+ export function findEventCodeUsage(ids: string[]) {
+   if (ids.length === 0) return Promise.resolve([]);
+ 
+@@ -57,11 +70,13 @@ export function findEventCodeUsage(ids: string[]) {
+           campaigns: true,
+           memberSubscriptions: true,
+           itemSalePurchases: true,
+-          openingBalanceHistory: true
++          openingBalanceHistory: true,
++          initialProfitHistory: true
+         }
+       },
+       timeRule: { select: { eventCodeId: true } },
+       openingBalance: true,
++      initialAccumulatedProfit: true,
+       children: { select: { itemSaleConfig: { select: { eventCodeChildId: true } } } }
+     }
+   });
+@@ -78,6 +93,9 @@ export async function applyEventCodeChangesAtomic(data: {
+     openingBalance: string | null;
+     openingBalanceDate: Date | null;
+     openingBalanceRemark: string | null;
++    initialAccumulatedProfit: string | null;
++    lastProfitCalculationDate: Date | null;
++    initialProfitRemark: string | null;
+   }>;
+   updates: Array<{
+     id: string;
+@@ -95,13 +113,20 @@ export async function applyEventCodeChangesAtomic(data: {
+       beforeOpeningBalance: string | null;
+       beforeOpeningBalanceDate: Date | null;
+       beforeOpeningBalanceRemark: string | null;
++      initialAccumulatedProfit: string | null;
++      lastProfitCalculationDate: Date | null;
++      initialProfitRemark: string | null;
++      initialProfitChanged: boolean;
++      beforeInitialProfit: string | null;
++      beforeInitialProfitDate: Date | null;
++      beforeInitialProfitRemark: string | null;
+     };
+   }>;
+   deletes: string[];
+   userId: string;
+ }) {
+   return prisma.$transaction(async (tx) => {
+-    await lockEventCodeRows(tx, data.updates.filter(item => item.input.openingBalanceChanged).map(item => item.id));
++    await lockEventCodeRows(tx, data.updates.filter(item => item.input.openingBalanceChanged || item.input.initialProfitChanged).map(item => item.id));
+     const requestedTypes = new Map(data.updates.map((item) => [item.id, item.input.eventType]));
+     const currentTypes = await tx.eventCode.findMany({
+       where: { id: { in: [...requestedTypes.keys()] } },
+@@ -141,6 +166,20 @@ export async function applyEventCodeChangesAtomic(data: {
+     }
+ 
+     for (const update of data.updates) {
++      if (update.input.initialProfitChanged) {
++        const current = await tx.eventCode.findUniqueOrThrow({ where: { id: update.id },
++          select: { initialAccumulatedProfit: true, lastProfitCalculationDate: true, initialProfitRemark: true } });
++        if ((current.initialAccumulatedProfit?.toFixed(2) ?? null) !== update.input.beforeInitialProfit
++          || current.lastProfitCalculationDate?.toISOString().slice(0, 10) !== update.input.beforeInitialProfitDate?.toISOString().slice(0, 10)
++          || current.initialProfitRemark !== update.input.beforeInitialProfitRemark) {
++          throw new HttpError(409, "Initial profit changed while this Event Code was being edited. Reload and review it.");
++        }
++        for (const date of [current.lastProfitCalculationDate, update.input.lastProfitCalculationDate]) {
++          if (date && await finalizedEventMovementExists(tx, update.id, date)) {
++            throw new HttpError(409, "Initial profit cannot change after finalized event movement exists on or after its cutoff.");
++          }
++        }
++      }
+       if (update.input.openingBalanceChanged) {
+         const current = await tx.eventCode.findUniqueOrThrow({ where: { id: update.id },
+           select: { openingBalance: true, openingBalanceDate: true, openingBalanceRemark: true, openingBalanceLockedAt: true } });
+@@ -171,6 +210,11 @@ export async function applyEventCodeChangesAtomic(data: {
+             openingBalanceDate: update.input.openingBalanceDate,
+             openingBalanceRemark: update.input.openingBalanceRemark
+           } : {}),
++          ...(update.input.initialProfitChanged ? {
++            initialAccumulatedProfit: update.input.initialAccumulatedProfit,
++            lastProfitCalculationDate: update.input.lastProfitCalculationDate,
++            initialProfitRemark: update.input.initialProfitRemark
++          } : {}),
+           updatedById: data.userId
+         }
+       });
+@@ -184,6 +228,16 @@ export async function applyEventCodeChangesAtomic(data: {
+         afterRemark: update.input.openingBalanceRemark,
+         changedById: data.userId
+       } });
++      if (update.input.initialProfitChanged) await tx.eventInitialProfitHistory.create({ data: {
++        eventCodeId: update.id,
++        beforeProfit: update.input.beforeInitialProfit,
++        afterProfit: update.input.initialAccumulatedProfit,
++        beforeDate: update.input.beforeInitialProfitDate,
++        afterDate: update.input.lastProfitCalculationDate,
++        beforeRemark: update.input.beforeInitialProfitRemark,
++        afterRemark: update.input.initialProfitRemark,
++        changedById: data.userId
++      } });
+     }
+ 
+     for (const create of data.creates) {
+@@ -198,6 +252,9 @@ export async function applyEventCodeChangesAtomic(data: {
+           openingBalance: create.openingBalance,
+           openingBalanceDate: create.openingBalanceDate,
+           openingBalanceRemark: create.openingBalanceRemark,
++          initialAccumulatedProfit: create.initialAccumulatedProfit,
++          lastProfitCalculationDate: create.lastProfitCalculationDate,
++          initialProfitRemark: create.initialProfitRemark,
+           createdById: data.userId,
+           updatedById: data.userId
+         }
+@@ -206,6 +263,10 @@ export async function applyEventCodeChangesAtomic(data: {
+         eventCodeId: created.id, afterBalance: create.openingBalance, afterDate: create.openingBalanceDate,
+         afterRemark: create.openingBalanceRemark, changedById: data.userId
+       } });
++      if (create.initialAccumulatedProfit != null) await tx.eventInitialProfitHistory.create({ data: {
++        eventCodeId: created.id, afterProfit: create.initialAccumulatedProfit,
++        afterDate: create.lastProfitCalculationDate, afterRemark: create.initialProfitRemark, changedById: data.userId
++      } });
+     }
+ 
+     return tx.eventCode.findMany({
+diff --git a/backend/src/modules/configuration/event-code/event-code.routes.ts b/backend/src/modules/configuration/event-code/event-code.routes.ts
+index 4e8bf3a..980b5f0 100644
+--- a/backend/src/modules/configuration/event-code/event-code.routes.ts
++++ b/backend/src/modules/configuration/event-code/event-code.routes.ts
+@@ -13,7 +13,8 @@ import {
+   listChildrenController,
+   executeChildrenController,
+   previewEventCodeBulkUploadController,
+-  getEventOpeningBalanceHistoryController
++  getEventOpeningBalanceHistoryController,
++  getEventInitialProfitHistoryController
+ } from "./event-code.controller.js";
+ import * as itemSaleController from "../../item-sale/item-sale.controller.js";
+ 
+@@ -23,6 +24,7 @@ const eventCodeUpload = createMemoryUpload(5);
+ 
+ eventCodeRouter.get("/", asyncHandler(listEventCodesController));
+ eventCodeRouter.get("/:eventCodeId/opening-balance-history", asyncHandler(getEventOpeningBalanceHistoryController));
++eventCodeRouter.get("/:eventCodeId/initial-profit-history", asyncHandler(getEventInitialProfitHistoryController));
+ eventCodeRouter.get("/campaigns", asyncHandler(listCampaignsController));
+ eventCodeRouter.post("/campaigns/execute", asyncHandler(executeCampaignsController));
+ eventCodeRouter.get("/time-rules", asyncHandler(listTimeRulesController));
+diff --git a/backend/src/modules/configuration/event-code/event-code.schema.ts b/backend/src/modules/configuration/event-code/event-code.schema.ts
+index 4e66d3e..35b8646 100644
+--- a/backend/src/modules/configuration/event-code/event-code.schema.ts
++++ b/backend/src/modules/configuration/event-code/event-code.schema.ts
+@@ -18,6 +18,9 @@ export const eventCodeExecuteValueSchema = z.object({
+   openingBalance: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/, "Opening Balance must have at most 17 integer and 2 decimal digits.").nullable().optional(),
+   openingBalanceDate: z.string().refine(isValidPeriodDate, "Opening Balance Date must be a valid YYYY-MM-DD date.").nullable().optional(),
+   openingBalanceRemark: z.string().trim().max(1000).nullable().optional(),
++  initialAccumulatedProfit: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/, "Initial Accumulated Profit must have at most 17 integer and 2 decimal digits.").nullable().optional(),
++  lastProfitCalculationDate: z.string().refine(isValidPeriodDate, "Last Profit Calculation Date must be a valid YYYY-MM-DD date.").nullable().optional(),
++  initialProfitRemark: z.string().trim().max(1000).nullable().optional(),
+   activeFlag: z.boolean()
+ });
+ 
+diff --git a/backend/src/modules/configuration/event-code/event-code.service.ts b/backend/src/modules/configuration/event-code/event-code.service.ts
+index 5392a33..854e2a1 100644
+--- a/backend/src/modules/configuration/event-code/event-code.service.ts
++++ b/backend/src/modules/configuration/event-code/event-code.service.ts
+@@ -6,6 +6,7 @@ import {
+   applyEventCodeChangesAtomic,
+   findEventCodeUsage,
+   listEventOpeningBalanceHistory,
++  listEventInitialProfitHistory,
+   listEventCodes as listEventCodeRecords
+ } from "./event-code.repository.js";
+ 
+@@ -21,6 +22,10 @@ type EventCodeRecord = {
+   openingBalanceRemark: string | null;
+   openingBalanceLockedAt: Date | null;
+   openingBalanceHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
++  initialAccumulatedProfit: Prisma.Decimal | null;
++  lastProfitCalculationDate: Date | null;
++  initialProfitRemark: string | null;
++  initialProfitHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
+   activeFlag: boolean;
+   createdAt: Date;
+   updatedAt: Date;
+@@ -54,6 +59,11 @@ function toResponse(item: EventCodeRecord) {
+     openingBalanceEditable: item.openingBalanceLockedAt == null,
+     openingBalanceUpdatedAt: item.openingBalanceHistory[0]?.changedAt ?? null,
+     openingBalanceUpdatedBy: item.openingBalanceHistory[0]?.changedBy ?? null,
++    initialAccumulatedProfit: item.initialAccumulatedProfit?.toFixed(2) ?? null,
++    lastProfitCalculationDate: item.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null,
++    initialProfitRemark: item.initialProfitRemark,
++    initialProfitUpdatedAt: item.initialProfitHistory[0]?.changedAt ?? null,
++    initialProfitUpdatedBy: item.initialProfitHistory[0]?.changedBy ?? null,
+     activeFlag: item.activeFlag,
+     createdAt: item.createdAt,
+     updatedAt: item.updatedAt,
+@@ -80,6 +90,30 @@ function normalizedOpening(input: EventCodeExecuteInput["creates"][number], exis
+   return { openingBalance, openingBalanceDate, openingBalanceRemark };
+ }
+ 
++function normalizedProfit(input: EventCodeExecuteInput["creates"][number], existing?: EventCodeRecord) {
++  const initialAccumulatedProfit = input.initialAccumulatedProfit === undefined
++    ? existing?.initialAccumulatedProfit?.toFixed(2) ?? null
++    : input.initialAccumulatedProfit === null ? null : new Prisma.Decimal(input.initialAccumulatedProfit).toFixed(2);
++  const dateText = input.lastProfitCalculationDate === undefined
++    ? existing?.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null : input.lastProfitCalculationDate;
++  const lastProfitCalculationDate = dateText ? new Date(`${dateText}T00:00:00.000Z`) : null;
++  const initialProfitRemark = input.initialProfitRemark === undefined
++    ? existing?.initialProfitRemark ?? null : input.initialProfitRemark?.trim() || null;
++  if ((initialAccumulatedProfit == null) !== (lastProfitCalculationDate == null)) {
++    throw new HttpError(400, "Initial Accumulated Profit and Last Profit Calculation Date must be supplied together or both omitted.");
++  }
++  if (initialAccumulatedProfit != null && !initialProfitRemark) {
++    throw new HttpError(400, "Initial Profit Remark is required.");
++  }
++  if (initialAccumulatedProfit == null && initialProfitRemark && existing?.initialAccumulatedProfit == null) {
++    throw new HttpError(400, "Initial Profit Remark requires an amount, except when removing an existing configuration.");
++  }
++  if (existing?.initialAccumulatedProfit != null && initialAccumulatedProfit == null && !initialProfitRemark) {
++    throw new HttpError(400, "A remark is required when removing Initial Accumulated Profit.");
++  }
++  return { initialAccumulatedProfit, lastProfitCalculationDate, initialProfitRemark };
++}
++
+ export async function listEventCodes(search?: string) {
+   const items = await listEventCodeRecords(search);
+   return items.map(toResponse);
+@@ -94,6 +128,15 @@ export async function getEventOpeningBalanceHistory(eventCodeId: string, page: n
+   })) };
+ }
+ 
++export async function getEventInitialProfitHistory(eventCodeId: string, page: number) {
++  const result = await listEventInitialProfitHistory(eventCodeId, page);
++  return { ...result, items: result.items.map(item => ({
++    id: item.id, beforeProfit: item.beforeProfit?.toFixed(2) ?? null, afterProfit: item.afterProfit?.toFixed(2) ?? null,
++    beforeDate: item.beforeDate?.toISOString().slice(0, 10) ?? null, afterDate: item.afterDate?.toISOString().slice(0, 10) ?? null,
++    beforeRemark: item.beforeRemark, afterRemark: item.afterRemark, changedAt: item.changedAt, changedBy: item.changedBy
++  })) };
++}
++
+ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+ 
+ export async function downloadEventCodeTemplate() {
+@@ -156,7 +199,8 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
+     const usageRows = await findEventCodeUsage(input.deletes);
+     const used = usageRows.find((item) => item._count.suggestedTransactions > 0 || item._count.transactions > 0 || item._count.campaigns > 0
+       || item._count.memberSubscriptions > 0 || item._count.itemSalePurchases > 0 || item._count.openingBalanceHistory > 0
+-      || item.openingBalance != null || item.timeRule || item.children.some(child => child.itemSaleConfig));
++      || item._count.initialProfitHistory > 0 || item.openingBalance != null || item.initialAccumulatedProfit != null
++      || item.timeRule || item.children.some(child => child.itemSaleConfig));
+     if (used) {
+       throw new HttpError(
+         409,
+@@ -240,17 +284,24 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
+   });
+ 
+   const items = await applyEventCodeChangesAtomic({
+-    creates: input.creates.map(create => ({ ...create, ...normalizedOpening(create) })),
++    creates: input.creates.map(create => ({ ...create, ...normalizedOpening(create), ...normalizedProfit(create) })),
+     updates: input.updates.map(update => {
+       const existing = existingById.get(update.id)!;
+       const opening = normalizedOpening(update.input, existing);
++      const profit = normalizedProfit(update.input, existing);
++      const initialProfitChanged = profit.initialAccumulatedProfit !== (existing.initialAccumulatedProfit?.toFixed(2) ?? null)
++        || profit.lastProfitCalculationDate?.toISOString().slice(0, 10) !== existing.lastProfitCalculationDate?.toISOString().slice(0, 10)
++        || profit.initialProfitRemark !== existing.initialProfitRemark;
+       const openingBalanceChanged = opening.openingBalance !== (existing.openingBalance?.toFixed(2) ?? null)
+         || opening.openingBalanceDate?.toISOString().slice(0, 10) !== existing.openingBalanceDate?.toISOString().slice(0, 10)
+         || opening.openingBalanceRemark !== existing.openingBalanceRemark;
+       if (openingBalanceChanged && !update.input.openingBalanceRemark?.trim()) {
+         throw new HttpError(400, "Opening Balance Remark must be supplied for every change.");
+       }
+-      return { id: update.id, input: { ...update.input, ...opening,
++      return { id: update.id, input: { ...update.input, ...opening, ...profit, initialProfitChanged,
++        beforeInitialProfit: existing.initialAccumulatedProfit?.toFixed(2) ?? null,
++        beforeInitialProfitDate: existing.lastProfitCalculationDate,
++        beforeInitialProfitRemark: existing.initialProfitRemark,
+         openingBalanceChanged,
+         beforeOpeningBalance: existing.openingBalance?.toFixed(2) ?? null,
+         beforeOpeningBalanceDate: existing.openingBalanceDate,
+diff --git a/backend/src/modules/reconciliation/transaction-inquiry/allocated-event-fund.service.ts b/backend/src/modules/reconciliation/transaction-inquiry/allocated-event-fund.service.ts
+index ed59bbc..4c13f34 100644
+--- a/backend/src/modules/reconciliation/transaction-inquiry/allocated-event-fund.service.ts
++++ b/backend/src/modules/reconciliation/transaction-inquiry/allocated-event-fund.service.ts
+@@ -8,10 +8,11 @@ const add = (map: Map<string, Prisma.Decimal>, key: string, amount: Prisma.Decim
+ /** Evidence reconciliation only. Caller supplies the report's repeatable-read transaction. */
+ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
+   baseline: Baseline; start: Date; end: Date; postingCutoff: Date; currencySupported: boolean;
++  movementFrom?: Date;
+   bankFilter: boolean; allBanksMatched: boolean; matchedBankIds: Set<string>; itemEvidenceComplete: boolean;
+ }) {
+   const opening = input.baseline.baseline;
+-  const from = opening?.effectiveDate ?? input.start;
++  const from = input.movementFrom ?? opening?.effectiveDate ?? input.start;
+   const [events, receipts, time, campaign, overflow, transfers, itemEntries, purchases, standardAllocations] = await Promise.all([
+     tx.eventCode.findMany({ select: { id: true, eventType: true } }),
+     tx.bankTransaction.findMany({ where: { status: "FINALIZED", OR: [{ reconciliationExcludedAt: null }, { exclusionCategory: "VALID_BANK_ALLOCATION_EXCLUDED" }],
+@@ -185,6 +186,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
+     const closingVerified = movementVerified && input.baseline.status === "VERIFIED" && baselineLine != null;
+     const movement = (periodIncome.get(id) ?? zero).minus(periodExpense.get(id) ?? zero);
+     return { eventCodeId: id, allocatedIncome: applied.toFixed(2), expense: (expense.get(id) ?? zero).toFixed(2),
++      periodIncome: (periodIncome.get(id) ?? zero).toFixed(2), periodExpense: (periodExpense.get(id) ?? zero).toFixed(2),
+       wallet: held.toFixed(2), pendingAllocation: (itemReserved.get(id) ?? zero).toFixed(2), periodAllocatedMovement: movement.toFixed(2),
+       periodMovementStatus: movementVerified ? "VERIFIED" as const : "UNVERIFIED" as const,
+       allocatedFundClosing: closingVerified ? baselineLine!.amount.plus(applied).minus(expense.get(id) ?? zero).toFixed(2) : null,
+diff --git a/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.ts b/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.ts
+index d92df7d..3bd00dc 100644
+--- a/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.ts
++++ b/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.ts
+@@ -24,6 +24,17 @@ export function buildFinancialIntegrityPdf(report: Report) {
+     line(`Statement closing ${row.actualClosing ?? "UNAVAILABLE"} (${row.closingEvidenceStatus}) | calculated minus statement ${row.difference ?? "UNAVAILABLE"} | evidence ${row.evidenceCount}`);
+     line(`Observed ${row.observedNet} | pending ${row.pendingNet} | excluded ${row.excludedNet} | manual ${row.manualNet}`);
+   }
++  line("EVENT PROFIT REPORT - HISTORICAL VALUE, NOT BANK CASH", true);
++  for (const row of report.eventProfit.rows) {
++    line(`${row.code} ${row.eventName} (${row.eventType}) | ${row.status}`, true);
++    line(`Initial ${row.initialAccumulatedProfit ?? "UNAVAILABLE"} through ${row.lastProfitCalculationDate ?? "UNAVAILABLE"} | before period ${row.accumulatedProfitBeforePeriod ?? "UNAVAILABLE"}`);
++    line(`Income ${row.periodAllocatedIncome ?? "UNAVAILABLE"} | expense ${row.periodExpense ?? "UNAVAILABLE"} | period profit ${row.periodProfit ?? "UNAVAILABLE"} | accumulated ${row.accumulatedProfit ?? "UNAVAILABLE"}`);
++    line(row.reason);
++  }
++  line("BUSINESS MOVEMENT RECONCILIATION", true);
++  line(`Bank net ${report.businessMovement.bankNetMovement ?? "UNAVAILABLE"} | Event net ${report.businessMovement.classifiedEventMovement ?? "UNAVAILABLE"} | wallet net ${report.businessMovement.netWalletMovement ?? "UNAVAILABLE"}`);
++  line(`Other evidenced bank movement ${report.businessMovement.otherEvidencedBankMovement ?? "UNAVAILABLE"} | difference ${report.businessMovement.difference ?? "UNAVAILABLE"} | ${report.businessMovement.status}`);
++  line(report.businessMovement.reason);
+   line("EVENT FUND AND WALLET - GLOBAL IDR EVIDENCE", true);
+   for (const row of report.event) {
+     line(`${row.code} ${row.eventName} (${row.eventType}) | ${row.allocationStatus} | allocated closing ${row.allocatedFundClosing ?? "UNAVAILABLE"}`, true);
+@@ -34,9 +45,10 @@ export function buildFinancialIntegrityPdf(report: Report) {
+     line("Period allocated movement " + (row.periodAllocatedMovement ?? "UNAVAILABLE") + " | " + row.periodMovementStatus);
+     line(`Transfer in ${row.internalTransferIn ?? "UNAVAILABLE"} | out ${row.internalTransferOut ?? "UNAVAILABLE"} | ${row.allocationReason}`);
+   }
+-  line("WALLET AND OPENING COMPOSITION", true);
+-  line("Structured baseline " + report.structuredBaseline.status + " | " + report.structuredBaseline.reasonCode);
++  line("WALLET EVIDENCE", true);
+   if (report.structuredBaseline.baseline) {
++    line("LEGACY OPENING COMPOSITION - OPTIONAL HISTORICAL EVIDENCE", true);
++    line("Structured baseline " + report.structuredBaseline.status + " | " + report.structuredBaseline.reasonCode);
+     line("Effective date " + report.structuredBaseline.baseline.effectiveDate.toISOString().slice(0, 10)
+       + " | currency " + report.structuredBaseline.baseline.currencyCode);
+     line("Evidence " + report.structuredBaseline.baseline.evidenceReference);
+@@ -44,17 +56,15 @@ export function buildFinancialIntegrityPdf(report: Report) {
+       line(entry.kind + " | " + (entry.bankAccountId ?? entry.eventCodeId ?? "GLOBAL IDR") + " | " + entry.amount.toFixed(2));
+   }
+   line(`TIME_BASED ${report.wallet.timeBasedEvidence ?? "UNAVAILABLE"} | CAMPAIGN ${report.wallet.campaignEvidence ?? "UNAVAILABLE"} | ITEM_SALE ${report.wallet.itemSale.amount ?? "UNAVAILABLE"}`);
+-  line(`ITEM_SALE ${report.wallet.itemSale.status}, posting cutoff ${report.wallet.itemSale.cutoff}; opening composition ${report.structuredBaseline.status}.`);
++  line(`ITEM_SALE ${report.wallet.itemSale.status}, posting cutoff ${report.wallet.itemSale.cutoff}.`);
+   if (report.wallet.itemSale.processingLimitExceeded) line("ITEM_SALE exceeds 20,000 ledger entries. Verification unavailable.");
+-  line(`Opening discrepancy ${report.openingDiscrepancy.amount ?? "UNAVAILABLE"} (${report.openingDiscrepancy.status})`);
+-  line(report.openingDiscrepancy.reason);
+-  line("Verified unallocated opening " + (report.openingDiscrepancy.verifiedUnallocatedOpening ?? "UNAVAILABLE"));
+-  line("FINANCIAL PARTITION", true);
+-  line("Accounted fund " + (report.financialPartition.accountedFund ?? "UNAVAILABLE") + " | bank minus accounted "
+-    + (report.financialPartition.difference ?? "UNAVAILABLE") + " | " + report.financialPartition.status);
+-  line("Unallocated closing " + (report.financialPartition.unallocatedFund ?? "UNAVAILABLE")
+-    + " | unresolved unassigned expense " + report.financialPartition.unresolvedUnassignedExpense);
+-  line("Date basis TIME_BASED/CAMPAIGN/STANDARD effective date; ITEM_SALE posting time. Opening wallet amounts use approved source evidence.");
++  if (report.structuredBaseline.baseline) {
++    line(`Legacy opening discrepancy ${report.openingDiscrepancy.amount ?? "UNAVAILABLE"} (${report.openingDiscrepancy.status})`);
++    line(report.openingDiscrepancy.reason);
++    line("Legacy fund partition " + report.financialPartition.status + " | bank minus accounted "
++      + (report.financialPartition.difference ?? "UNAVAILABLE"));
++  }
++  line("Date basis TIME_BASED/CAMPAIGN/STANDARD effective date; ITEM_SALE posting time.");
+   line("UNRESOLVED AND UNALLOCATED EVIDENCE", true);
+   for (const row of report.exceptions) line(`${row.currencyCode}: unassigned income ${row.unassignedIncome}, donor ${row.unresolvedIdentityIncome}, expense ${row.unassignedExpense}`);
+   for (const note of report.notes) line(note);
+diff --git a/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.service.ts b/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.service.ts
+index 5a6940c..dfa4ed6 100644
+--- a/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.service.ts
++++ b/backend/src/modules/reconciliation/transaction-inquiry/financial-integrity.service.ts
+@@ -8,6 +8,7 @@ import { loadEventFinancialBalances } from "../../configuration/event-code/event
+ import { unresolvedExcludedBankMovement, excludedBankMovement, finalizedBankMovement, manualBusinessMovement, observedBankMovement, pendingBankMovement } from "../../configuration/bank-account/bank-movement-policy.js";
+ import type { FinancialIntegrityQuery } from "./transaction-inquiry.schema.js";
+ import { verifyStatementCoverage, type StatementCoverageRow } from "./bank-statement-coverage.js";
++import { getEventProfitReportInSnapshot } from "./event-profit-report.service.js";
+ 
+ const zero = new Prisma.Decimal(0);
+ const money = (value: Prisma.Decimal | null | undefined) => (value ?? zero).toFixed(2);
+@@ -157,7 +158,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
+       subscription: { select: { eventCodeId: true } } } });
+     const campaignWalletEntries = await tx.memberEventCampaignWalletLedger.findMany({ where: {
+       entryStatus: "ACTIVE", effectiveDate: { lt: period.end }
+-    }, select: { amountDelta: true } });
++    }, select: { amountDelta: true, effectiveDate: true } });
+     const campaignAllocations = await tx.memberEventCampaignAllocation.findMany({ where: {
+       allocationStatus: "ACTIVE", effectiveDate: { gte: period.start, lt: period.end }
+     }, select: { amountDelta: true, eventCampaign: { select: { eventCodeId: true } } } });
+@@ -262,6 +263,50 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
+       matchedBankIds: new Set(bank.filter(row => row.status === "MATCHED").map(row => row.bankAccountId)),
+       itemEvidenceComplete });
+     const proofByEvent = new Map(allocationProof.events.map(row => [row.eventCodeId, row]));
++    const unallocatedBankRows = await tx.$queryRaw<Array<{ movement: Prisma.Decimal }>>`
++      SELECT COALESCE(SUM(bt.original_amount), 0) AS movement
++      FROM arya_bank_transaction bt
++      JOIN arya_bank_statement_upload bs ON bs.statement_upload_id = bt.statement_upload_id
++      JOIN arya_bank_account ba ON ba.bank_account_id = bs.bank_account_id
++      WHERE bs.status <> 'WITHDRAWN' AND ba.currency_code = 'IDR'
++        AND bt.transaction_date >= ${period.start} AND bt.transaction_date < ${period.end}
++        AND ${finalizedBankMovement}
++        AND (bt.event_code_id IS NULL OR bt.reconciliation_excluded_at IS NOT NULL)`;
++    const globalScope = !input.bankAccountId && eventCurrencySupported && accounts.length > 0;
++    const bankMovement = bank.reduce((sum, row) => sum.plus(row.credit).minus(row.debit), zero);
++    const eventMovement = allocationProof.events.reduce((sum, row) => sum.plus(row.periodAllocatedMovement), zero);
++    const timeWalletMovement = timeEntries.filter(row => row.effectiveDate >= period.start)
++      .reduce((sum, row) => sum.plus(row.amountDelta), zero);
++    const campaignWalletMovement = campaignWalletEntries.filter(row => row.effectiveDate >= period.start)
++      .reduce((sum, row) => sum.plus(row.amountDelta), zero);
++    const itemPostingStart = new Date(period.start.getTime() - 7 * 3_600_000);
++    const itemWalletMovement = itemLedgerComplete ? itemEntries.filter(row => row.createdAt >= itemPostingStart)
++      .reduce((sum, row) => sum.plus(row.amountDelta), zero) : null;
++    const walletMovement = itemWalletMovement == null ? null : timeWalletMovement.plus(campaignWalletMovement).plus(itemWalletMovement);
++    const otherMovement = unallocatedBankRows[0]?.movement ?? zero;
++    const movementDifference = globalScope && walletMovement != null
++      ? bankMovement.minus(eventMovement).minus(walletMovement).minus(otherMovement) : null;
++    const movementEvidenceComplete = globalScope && bank.every(row => row.status === "MATCHED")
++      && allocationProof.events.every(row => row.periodMovementStatus === "VERIFIED")
++      && itemEvidenceComplete && movementDifference?.equals(zero) === true;
++    const businessMovement = {
++      bankNetMovement: globalScope ? bankMovement.toFixed(2) : null,
++      classifiedEventMovement: globalScope ? eventMovement.toFixed(2) : null,
++      timeWalletMovement: globalScope ? timeWalletMovement.toFixed(2) : null,
++      campaignWalletMovement: globalScope ? campaignWalletMovement.toFixed(2) : null,
++      itemWalletMovement: globalScope ? itemWalletMovement?.toFixed(2) ?? null : null,
++      netWalletMovement: globalScope ? walletMovement?.toFixed(2) ?? null : null,
++      otherEvidencedBankMovement: globalScope ? otherMovement.toFixed(2) : null,
++      difference: movementDifference?.toFixed(2) ?? null,
++      status: movementEvidenceComplete ? "RECONCILED" as const : "UNRESOLVED" as const,
++      reason: !globalScope ? "Global same-currency bank scope is required."
++        : !bank.every(row => row.status === "MATCHED") ? "Statement coverage or closing evidence is incomplete."
++        : !itemEvidenceComplete ? "Item wallet posting evidence is incomplete."
++        : !allocationProof.events.every(row => row.periodMovementStatus === "VERIFIED") ? "Event allocation evidence is incomplete."
++        : !movementDifference?.equals(zero) ? "Evidenced components do not equal finalized bank movement."
++        : "Bank statement and business movement evidence reconcile." };
++    const eventProfit = await getEventProfitReportInSnapshot(tx, { periodMode: "CUSTOM",
++      from: period.start.toISOString().slice(0, 10), to: endInclusive.toISOString().slice(0, 10) }, cutoff.at);
+     const event = events.map(row => {
+       const financial = grossById.get(row.id);
+       const sum = eventSumById.get(row.id);
+@@ -364,7 +409,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
+     return { reportKind: "FINANCIAL_INTEGRITY_PREVIEW", completeness: "PARTIAL", generatedAt: new Date().toISOString(),
+       dataCutoff: cutoff.at.toISOString(), period: { from: day(period.start), to: day(endInclusive) },
+       bankAccountFilter: input.bankAccountId ?? null, bank,
+-      structuredBaseline, financialPartition,
++      structuredBaseline, financialPartition, businessMovement, eventProfit,
+       event, openingDiscrepancy: {
+         amount: structuredBaseline.status === "VERIFIED" ? "0.00" : openingUnresolved,
+         status: structuredBaseline.status,
+@@ -410,5 +455,5 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
+         "Bank reconciliation excludes manual adjustments; excluded source rows remain visible as evidence.",
+         "Global event amounts are unavailable when any bank account has a non-IDR currency, because Event Opening Balance has no currency dimension.",
+         "A regenerated historical report reflects currently approved corrections, not an archived prior PDF."] };
+-  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 20_000 });
++  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
+ }
+diff --git a/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.controller.ts b/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.controller.ts
+index ab2882e..8426eab 100644
+--- a/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.controller.ts
++++ b/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.controller.ts
+@@ -8,6 +8,21 @@ import {
+ import { financialIntegrityQuerySchema } from "./transaction-inquiry.schema.js";
+ import { getFinancialIntegrityPreview } from "./financial-integrity.service.js";
+ import { buildFinancialIntegrityPdf } from "./financial-integrity.pdf.js";
++import { eventProfitQuerySchema } from "./event-profit-report.schema.js";
++import { getEventProfitReport } from "./event-profit-report.service.js";
++import { buildEventProfitPdf } from "./event-profit-report.pdf.js";
++
++export async function getEventProfitController(req: Request, res: Response) {
++  res.json(await getEventProfitReport(eventProfitQuerySchema.parse(req.query)));
++}
++
++export async function getEventProfitPdfController(req: Request, res: Response) {
++  const report = await getEventProfitReport(eventProfitQuerySchema.parse(req.query));
++  const pdf = buildEventProfitPdf(report);
++  res.setHeader("Content-Type", "application/pdf");
++  res.setHeader("Content-Disposition", `attachment; filename="event-profit-${report.period.from}-${report.period.to}.pdf"`);
++  res.send(pdf);
++}
+ import {
+   generateTransactionInquiryReport,
+   getTransactionInquiryDetail,
+diff --git a/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.ts b/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.ts
+index b72b618..89f85d8 100644
+--- a/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.ts
++++ b/backend/src/modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.ts
+@@ -7,6 +7,7 @@ import {
+   getTransactionInquiryWorkspaceController
+ } from "./transaction-inquiry.controller.js";
+ import { getFinancialIntegrityPdfController, getFinancialIntegrityPreviewController } from "./transaction-inquiry.controller.js";
++import { getEventProfitController, getEventProfitPdfController } from "./transaction-inquiry.controller.js";
+ 
+ export const transactionInquiryRouter = Router();
+ 
+@@ -15,4 +16,6 @@ transactionInquiryRouter.get("/member-options", asyncHandler(getTransactionInqui
+ transactionInquiryRouter.get("/report", asyncHandler(getTransactionInquiryReportController));
+ transactionInquiryRouter.get("/financial-integrity", asyncHandler(getFinancialIntegrityPreviewController));
+ transactionInquiryRouter.get("/financial-integrity/report", asyncHandler(getFinancialIntegrityPdfController));
++transactionInquiryRouter.get("/event-profit", asyncHandler(getEventProfitController));
++transactionInquiryRouter.get("/event-profit/report", asyncHandler(getEventProfitPdfController));
+ transactionInquiryRouter.get("/:transactionId", asyncHandler(getTransactionInquiryDetailController));
+diff --git a/backend/src/server.ts b/backend/src/server.ts
+index 548b624..760bc57 100644
+--- a/backend/src/server.ts
++++ b/backend/src/server.ts
+@@ -2,9 +2,9 @@ import { app } from "./app.js";
+ import { env } from "./config/env.js";
+ import { prisma } from "./lib/prisma.js";
+ 
+-const server = app.listen(env.port, () => {
+-  console.log(`Arya Tarray backend running on http://localhost:${env.port}`);
+-  console.log(`Health check: http://localhost:${env.port}/health`);
++const server = app.listen(env.port, env.bindHost, () => {
++  console.log(`Arya Tarray backend running on http://${env.bindHost}:${env.port}`);
++  console.log(`Health check: http://${env.bindHost}:${env.port}/health`);
+ });
+ 
+ async function shutdown(signal: string) {
+diff --git a/frontend/.env.example b/frontend/.env.example
+index 0ce6b13..b66d5e8 100644
+--- a/frontend/.env.example
++++ b/frontend/.env.example
+@@ -1 +1 @@
+-NEXT_PUBLIC_API_URL=http://localhost:4000/api
++NEXT_PUBLIC_API_URL=http://127.0.0.1:4000/api
+diff --git a/frontend/package.json b/frontend/package.json
+index 73d1fa3..83390ec 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -3,9 +3,9 @@
+   "version": "0.1.0",
+   "private": true,
+   "scripts": {
+-    "dev": "next dev",
++    "dev": "next dev --hostname 127.0.0.1",
+     "build": "next build",
+-    "start": "next start",
++    "start": "next start --hostname 127.0.0.1",
+     "check": "tsc --noEmit",
+     "lint": "next lint"
+   },
+diff --git a/frontend/src/features/configuration/bank-account/components/BankAccountTable.tsx b/frontend/src/features/configuration/bank-account/components/BankAccountTable.tsx
+index 0a2eea8..2d1b99f 100644
+--- a/frontend/src/features/configuration/bank-account/components/BankAccountTable.tsx
++++ b/frontend/src/features/configuration/bank-account/components/BankAccountTable.tsx
+@@ -89,16 +89,32 @@ export function BankAccountTable({
+     },
+     {
+       key: "openingBalance",
+-      header: "Opening Balance",
++      header: "Initial Amount",
+       width: "190px",
+       minWidth: "180px",
+       render: (row) => (
+         <div className={styles.balanceCell}>
+           <strong>{formatOpeningBalance(row)}</strong>
+-          <small>{row.openingBalanceDate ? `As of ${row.openingBalanceDate}` : "No baseline date"}</small>
+         </div>
+       )
+     },
++    {
++      key: "openingBalanceDate",
++      header: "Opening Date",
++      width: "170px",
++      minWidth: "160px",
++      render: (row) => row.openingBalanceDate ?? "Not configured"
++    },
++    {
++      key: "currentBalance",
++      header: "Current Balance",
++      width: "190px",
++      minWidth: "180px",
++      render: (row) => <div className={styles.balanceCell}>
++        <strong>{row.balance.reconciledBalance == null ? "Not configured" : formatCurrency(row.balance.reconciledBalance, row.currencyCode)}</strong>
++        <small>Credit {row.balance.finalizedIncoming == null ? "—" : formatCurrency(row.balance.finalizedIncoming, row.currencyCode)} · Debit {row.balance.finalizedOutgoing == null ? "—" : formatCurrency(row.balance.finalizedOutgoing, row.currencyCode)}</small>
++      </div>
++    },
+     {
+       key: "activeFlag",
+       header: "Status",
+@@ -175,7 +191,7 @@ export function BankAccountTable({
+         rowKey={(row) => row.id}
+         loading={loading}
+         disabled={disabled}
+-        minWidth="1540px"
++        minWidth="1710px"
+         emptyState={{
+           title: "No bank accounts found",
+           description: search || statusFilter !== "ALL" ? "Try changing your search or status filter." : "Add the first supported bank account."
+diff --git a/frontend/src/features/configuration/event-code/api/event-code.api.ts b/frontend/src/features/configuration/event-code/api/event-code.api.ts
+index c66f3ce..1e5fc81 100644
+--- a/frontend/src/features/configuration/event-code/api/event-code.api.ts
++++ b/frontend/src/features/configuration/event-code/api/event-code.api.ts
+@@ -1,5 +1,5 @@
+ import { apiFetch, apiFetchBlob } from "@/lib/api";
+-import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventOpeningBalanceHistory, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
++import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventOpeningBalanceHistory, EventInitialProfitHistory, EventTimeRule, EventType, ItemSaleConfigDetail, ItemSaleWalletSummary, TimeRuleInput } from "../types";
+ 
+ type EventCodeApiUser = {
+   id: string;
+@@ -20,6 +20,11 @@ type EventCodeApiItem = {
+   openingBalanceEditable?: boolean;
+   openingBalanceUpdatedAt?: string | null;
+   openingBalanceUpdatedBy?: EventCodeApiUser | null;
++  initialAccumulatedProfit?: string | null;
++  lastProfitCalculationDate?: string | null;
++  initialProfitRemark?: string | null;
++  initialProfitUpdatedAt?: string | null;
++  initialProfitUpdatedBy?: EventCodeApiUser | null;
+   activeFlag: boolean;
+   updatedAt?: string;
+   updatedBy?: EventCodeApiUser | null;
+@@ -53,6 +58,11 @@ function mapEventCode(item: EventCodeApiItem): EventCode {
+     openingBalanceEditable: item.openingBalanceEditable ?? true,
+     openingBalanceUpdatedAt: item.openingBalanceUpdatedAt ?? null,
+     openingBalanceUpdatedBy: mapUser(item.openingBalanceUpdatedBy),
++    initialAccumulatedProfit: item.initialAccumulatedProfit ?? null,
++    lastProfitCalculationDate: item.lastProfitCalculationDate ?? null,
++    initialProfitRemark: item.initialProfitRemark ?? null,
++    initialProfitUpdatedAt: item.initialProfitUpdatedAt ?? null,
++    initialProfitUpdatedBy: mapUser(item.initialProfitUpdatedBy),
+     activeFlag: item.activeFlag,
+     updatedAt: item.updatedAt,
+     updatedBy: mapUser(item.updatedBy)
+@@ -122,6 +132,11 @@ export function getEventOpeningBalanceHistory(eventCodeId: string, page = 1) {
+     `/configuration/event-codes/${eventCodeId}/opening-balance-history?page=${page}`);
+ }
+ 
++export function getEventInitialProfitHistory(eventCodeId: string, page = 1) {
++  return apiFetch<{ items: EventInitialProfitHistory[]; total: number; page: number; pageSize: number }>(
++    `/configuration/event-codes/${eventCodeId}/initial-profit-history?page=${page}`);
++}
++
+ export async function executeEventCodeChanges(payload: EventCodeExecutePayload) {
+   const result = await apiFetch<EventCodeExecuteResponse>("/configuration/event-codes/execute", {
+     method: "POST",
+diff --git a/frontend/src/features/configuration/event-code/components/EventCodeScreen.tsx b/frontend/src/features/configuration/event-code/components/EventCodeScreen.tsx
+index 119d646..0a7cb96 100644
+--- a/frontend/src/features/configuration/event-code/components/EventCodeScreen.tsx
++++ b/frontend/src/features/configuration/event-code/components/EventCodeScreen.tsx
+@@ -1,6 +1,5 @@
+ "use client";
+ 
+-import { FinancialBaselineSection } from "./FinancialBaselineSection";
+ 
+ import { useState } from "react";
+ import { RotateCcw, Play } from "lucide-react";
+@@ -65,7 +64,7 @@ export function EventCodeScreen() {
+       <PageHeader
+         breadcrumb={["Configuration", "Event Code"]}
+         title="Event Code"
+-        description="Maintain Event Codes for income and expense classification, including each event's opening fund balance."
++        description="Maintain Event Codes, event types, and historical profit starting points."
+         actions={(
+           <>
+             <Button
+@@ -122,7 +121,6 @@ export function EventCodeScreen() {
+       <EventCodeChildSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+       <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+       <ItemSaleInventorySection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+-      <FinancialBaselineSection />
+       <EventTimeRuleSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+       <BulkUploadEventCodesModal
+         open={bulkOpen}
+diff --git a/frontend/src/features/configuration/event-code/components/EventCodeTable.tsx b/frontend/src/features/configuration/event-code/components/EventCodeTable.tsx
+index 0f161ce..31faff6 100644
+--- a/frontend/src/features/configuration/event-code/components/EventCodeTable.tsx
++++ b/frontend/src/features/configuration/event-code/components/EventCodeTable.tsx
+@@ -111,14 +111,14 @@ export function EventCodeTable({
+       placeholder: "Optional description"
+     },
+     {
+-      key: "openingBalance",
+-      header: "Opening Balance",
++      key: "initialAccumulatedProfit",
++      header: "Initial Accumulated Profit",
+       minWidth: "210px",
+       render: (row) => <div className={styles.openingTableCell}>
+-        <strong>{row.openingBalance == null ? "Not configured" : `Rp ${formatMoneyInput(row.openingBalance)}`}</strong>
+-        <small>{row.openingBalanceLockedAt ? "Locked" : row.openingBalanceDate ?? "No baseline date"}</small>
++        <strong>{row.initialAccumulatedProfit == null ? "Not configured" : `Rp ${formatMoneyInput(row.initialAccumulatedProfit)}`}</strong>
++        <small>{row.lastProfitCalculationDate ?? "No calculation date"}</small>
+         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
+-          {mode === "EDIT" && (row.isDraft || row.openingBalanceEditable) ? "Configure" : "View & audit"}
++          {mode === "EDIT" ? "Configure" : "View & audit"}
+         </Button>
+       </div>
+     },
+@@ -173,7 +173,7 @@ export function EventCodeTable({
+             label={row.isDraft ? "Remove draft row" : `Delete Event Code ${row.code}`}
+             icon={<Trash2 size={16} />}
+             variant="danger"
+-            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt)}
++            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt) || Boolean(row.initialProfitUpdatedAt)}
+             onClick={() => onDelete(row.id)}
+           />
+         </div>
+@@ -302,9 +302,9 @@ export function EventCodeTable({
+       <EventOpeningBalanceModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
+         onClose={() => setOpeningEvent(null)} onStage={values => {
+           if (!openingEvent) return;
+-          onCellChange(openingEvent.id, "openingBalance", values.openingBalance);
+-          onCellChange(openingEvent.id, "openingBalanceDate", values.openingBalanceDate);
+-          onCellChange(openingEvent.id, "openingBalanceRemark", values.openingBalanceRemark);
++          onCellChange(openingEvent.id, "initialAccumulatedProfit", values.initialAccumulatedProfit);
++          onCellChange(openingEvent.id, "lastProfitCalculationDate", values.lastProfitCalculationDate);
++          onCellChange(openingEvent.id, "initialProfitRemark", values.initialProfitRemark);
+         }} />
+     </CollapsibleSection>
+   );
+diff --git a/frontend/src/features/configuration/event-code/components/EventOpeningBalanceModal.tsx b/frontend/src/features/configuration/event-code/components/EventOpeningBalanceModal.tsx
+index bd4c3e8..86b5eb0 100644
+--- a/frontend/src/features/configuration/event-code/components/EventOpeningBalanceModal.tsx
++++ b/frontend/src/features/configuration/event-code/components/EventOpeningBalanceModal.tsx
+@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/Button";
+ import { Modal } from "@/components/ui/Modal";
+ import { MoneyInput } from "@/components/ui/MoneyInput";
+ import { formatDateTime, formatMoneyInput } from "@/lib/format";
+-import { getEventOpeningBalanceHistory } from "../api/event-code.api";
+-import type { EventCode, EventOpeningBalanceHistory } from "../types";
++import { getEventInitialProfitHistory } from "../api/event-code.api";
++import type { EventCode, EventInitialProfitHistory } from "../types";
+ import styles from "../styles/event-code.module.css";
+ 
+-type Values = { openingBalance: string | null; openingBalanceDate: string | null; openingBalanceRemark: string | null };
++type Values = { initialAccumulatedProfit: string | null; lastProfitCalculationDate: string | null; initialProfitRemark: string | null };
+ 
+ export function EventOpeningBalanceModal({ eventCode, open, editable, onClose, onStage }: {
+   eventCode: EventCode | null;
+@@ -22,16 +22,16 @@ export function EventOpeningBalanceModal({ eventCode, open, editable, onClose, o
+   const [date, setDate] = useState("");
+   const [remark, setRemark] = useState("");
+   const [error, setError] = useState("");
+-  const [history, setHistory] = useState<EventOpeningBalanceHistory[]>([]);
++  const [history, setHistory] = useState<EventInitialProfitHistory[]>([]);
+   const [historyPage, setHistoryPage] = useState(1);
+   const [historyTotal, setHistoryTotal] = useState(0);
+   const [historyError, setHistoryError] = useState("");
+ 
+   useEffect(() => {
+     if (!open || !eventCode) return;
+-    setBalance(eventCode.openingBalance ?? "");
+-    setDate(eventCode.openingBalanceDate ?? "");
+-    setRemark(eventCode.openingBalanceRemark ?? "");
++    setBalance(eventCode.initialAccumulatedProfit ?? "");
++    setDate(eventCode.lastProfitCalculationDate ?? "");
++    setRemark(eventCode.initialProfitRemark ?? "");
+     setError("");
+     setHistoryPage(1);
+     setHistory([]);
+@@ -42,52 +42,50 @@ export function EventOpeningBalanceModal({ eventCode, open, editable, onClose, o
+   useEffect(() => {
+     if (!open || !eventCode || eventCode.isDraft) return;
+     let active = true;
+-    getEventOpeningBalanceHistory(eventCode.id, historyPage).then(result => {
++    getEventInitialProfitHistory(eventCode.id, historyPage).then(result => {
+       if (!active) return;
+       setHistory(result.items);
+       setHistoryTotal(result.total);
+       setHistoryError("");
+-    }).catch(cause => { if (active) setHistoryError(cause instanceof Error ? cause.message : "Unable to load opening balance history."); });
++    }).catch(cause => { if (active) setHistoryError(cause instanceof Error ? cause.message : "Unable to load initial profit history."); });
+     return () => { active = false; };
+   }, [open, eventCode?.id, eventCode?.isDraft, historyPage]);
+ 
+   if (!eventCode) return null;
+-  const canEdit = editable && (eventCode.isDraft || eventCode.openingBalanceEditable);
++  const canEdit = editable;
+ 
+   function stage() {
+     if (!eventCode) return;
+     const nextBalance = balance.trim() || null;
+     const nextDate = date || null;
+     const nextRemark = remark.trim() || null;
+-    if ((nextBalance == null) !== (nextDate == null)) { setError("Opening Balance dan tanggalnya harus diisi bersama."); return; }
+-    if (nextBalance != null && !/^-?\d{1,17}(?:\.\d{1,2})?$/.test(nextBalance)) { setError("Nominal harus maksimal 17 digit dan 2 desimal."); return; }
+-    if (nextBalance != null && !nextRemark) { setError("Remark wajib untuk konfigurasi Opening Balance."); return; }
+-    if (eventCode.openingBalance != null && nextBalance == null && !nextRemark) { setError("Remark wajib saat menghapus konfigurasi saldo awal."); return; }
+-    if (nextRemark && nextRemark.length > 1000) { setError("Remark maksimal 1000 karakter."); return; }
+-    onStage({ openingBalance: nextBalance, openingBalanceDate: nextDate, openingBalanceRemark: nextRemark });
++    if ((nextBalance == null) !== (nextDate == null)) { setError("Initial Accumulated Profit and Last Profit Calculation Date must be supplied together."); return; }
++    if (nextBalance != null && !/^-?\d{1,17}(?:\.\d{1,2})?$/.test(nextBalance)) { setError("Amount must have at most 17 integer and 2 decimal digits."); return; }
++    if (nextBalance != null && !nextRemark) { setError("A remark is required for initial profit."); return; }
++    if (eventCode.initialAccumulatedProfit != null && nextBalance == null && !nextRemark) { setError("A remark is required when removing initial profit."); return; }
++    if (nextRemark && nextRemark.length > 1000) { setError("Remark must be at most 1000 characters."); return; }
++    onStage({ initialAccumulatedProfit: nextBalance, lastProfitCalculationDate: nextDate, initialProfitRemark: nextRemark });
+     onClose();
+   }
+ 
+-  return <Modal open={open} onClose={onClose} title={`Opening Balance · ${eventCode.code} ${eventCode.eventName}`}
+-    description="Saldo dana pada awal tanggal yang dipilih, sebelum mutasi pada tanggal tersebut. Simpan melalui Execute Event Codes.">
++  return <Modal open={open} onClose={onClose} title={`Initial Accumulated Profit · ${eventCode.code} ${eventCode.eventName}`}
++    description="Historical profit through the selected date. It does not affect bank cash or donor wallets. Save through Execute Event Codes.">
+     <div className={styles.openingModalBody}>
+       {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
+       <div className={styles.openingFields}>
+-        <label><span>Opening Balance (IDR)</span><MoneyInput value={balance} onValueChange={setBalance} disabled={!canEdit} placeholder="0 atau -500000" aria-label="Event Opening Balance" /></label>
+-        <label><span>Opening Balance Date</span><input type="date" value={date} onChange={event => setDate(event.target.value)} disabled={!canEdit} aria-label="Event Opening Balance Date" /></label>
+-        <label className={styles.openingRemark}><span>Opening Balance Remark</span><textarea value={remark} onChange={event => setRemark(event.target.value)} disabled={!canEdit} maxLength={1000} rows={3} placeholder="Sumber dan alasan saldo awal" aria-label="Event Opening Balance Remark" /></label>
++        <label><span>Initial Accumulated Profit (IDR)</span><MoneyInput value={balance} onValueChange={setBalance} disabled={!canEdit} placeholder="0 or -500000" aria-label="Initial Accumulated Profit" /></label>
++        <label><span>Last Profit Calculation Date</span><input type="date" value={date} onChange={event => setDate(event.target.value)} disabled={!canEdit} aria-label="Last Profit Calculation Date" /></label>
++        <label className={styles.openingRemark}><span>Initial Profit Remark</span><textarea value={remark} onChange={event => setRemark(event.target.value)} disabled={!canEdit} maxLength={1000} rows={3} placeholder="Source and reason for historical profit" aria-label="Initial Profit Remark" /></label>
+       </div>
+-      <p className={styles.openingNote}>{eventCode.openingBalanceLockedAt
+-        ? `Locked ${formatDateTime(eventCode.openingBalanceLockedAt)}. Perubahan memerlukan proses khusus yang diaudit.`
+-        : eventCode.openingBalance == null ? "Not configured. Transaksi historis tidak otomatis dijadikan saldo awal." : "Backend menolak perubahan jika transaksi finalized sudah ada pada atau setelah tanggal saldo awal."}</p>
+-      {eventCode.openingBalanceUpdatedAt ? <p className={styles.openingNote}>Last changed by {eventCode.openingBalanceUpdatedBy?.fullName ?? "Unknown"} · {formatDateTime(eventCode.openingBalanceUpdatedAt)}</p> : null}
++      <p className={styles.openingNote}>The cutoff date is included in historical profit. Finalized event movements after that date prevent changes to this configuration.</p>
++      {eventCode.initialProfitUpdatedAt ? <p className={styles.openingNote}>Last changed by {eventCode.initialProfitUpdatedBy?.fullName ?? "Unknown"} · {formatDateTime(eventCode.initialProfitUpdatedAt)}</p> : null}
+       {!eventCode.isDraft ? <div className={styles.openingAudit}>
+         <strong>Audit history</strong>
+         {historyError ? <div className="ui-alert ui-alert-error">{historyError}</div> : null}
+-        {history.length === 0 ? <p>No saved balance changes.</p> : history.map(item => <div key={item.id}>
+-          <strong>{item.afterBalance == null ? "Not configured" : `Rp ${formatMoneyInput(item.afterBalance)}`}</strong>
++        {history.length === 0 ? <p>No saved profit changes.</p> : history.map(item => <div key={item.id}>
++          <strong>{item.afterProfit == null ? "Not configured" : `Rp ${formatMoneyInput(item.afterProfit)}`}</strong>
+           <span>{item.afterDate ?? "—"} · {item.changedBy.fullName} · {formatDateTime(item.changedAt)}</span>
+-          <small>{item.afterRemark ?? "—"} (before: {item.beforeBalance == null ? "not configured" : `Rp ${formatMoneyInput(item.beforeBalance)}`} · {item.beforeDate ?? "—"})</small>
++          <small>{item.afterRemark ?? "—"} (before: {item.beforeProfit == null ? "not configured" : `Rp ${formatMoneyInput(item.beforeProfit)}`} · {item.beforeDate ?? "—"})</small>
+         </div>)}
+         {historyTotal > 50 ? <div className={styles.openingActions}>
+           <Button type="button" variant="outline" size="sm" disabled={historyPage === 1} onClick={() => setHistoryPage(page => page - 1)}>Previous</Button>
+@@ -97,7 +95,7 @@ export function EventOpeningBalanceModal({ eventCode, open, editable, onClose, o
+       </div> : null}
+       <div className={styles.openingActions}>
+         <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+-        {canEdit ? <Button type="button" onClick={stage}>Stage Opening Balance</Button> : null}
++        {canEdit ? <Button type="button" onClick={stage}>Stage Initial Profit</Button> : null}
+       </div>
+     </div>
+   </Modal>;
+diff --git a/frontend/src/features/configuration/event-code/components/FinancialBaselineSection.tsx b/frontend/src/features/configuration/event-code/components/FinancialBaselineSection.tsx
+index d01551f..6887fab 100644
+--- a/frontend/src/features/configuration/event-code/components/FinancialBaselineSection.tsx
++++ b/frontend/src/features/configuration/event-code/components/FinancialBaselineSection.tsx
+@@ -1,9 +1,11 @@
+ "use client";
+ 
+-import { useEffect, useState } from "react";
++import { useCallback, useEffect, useState } from "react";
+ import { apiFetch } from "@/lib/api";
+ import { formatCurrency } from "@/lib/format";
+ import { Button } from "@/components/ui/Button";
++import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
++import styles from "../styles/event-code.module.css";
+ 
+ export type FinancialBaselineRecord = {
+   id: string; effectiveDate: string; currencyCode: string; status: string; createdById: string;
+@@ -20,6 +22,15 @@ type Workspace = {
+ const endpoint = "/configuration/event-codes/financial-baselines";
+ const initial = { unassignedExpensePolicy: "UNRESOLVED", supersedesId: "", effectiveDate: "", currencyCode: "IDR", timeBasedWallet: "0", campaignWallet: "0",
+   itemSaleWallet: "0", unallocated: "", unresolved: "0", evidenceReference: "", remark: "" };
++const statusLabels: Record<string, string> = {
++  PENDING: "Pending approval", APPROVED: "Approved", REJECTED: "Rejected"
++};
++const lineLabels: Record<string, string> = {
++  BANK: "Bank opening balance", EVENT: "Event opening fund",
++  TIME_BASED_WALLET: "Wallet Time Based", CAMPAIGN_WALLET: "Wallet Campaign",
++  ITEM_SALE_WALLET: "Wallet Item Sale", UNALLOCATED: "Unallocated funds",
++  UNRESOLVED: "Unresolved difference"
++};
+ 
+ export function FinancialBaselineSection() {
+   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+@@ -29,21 +40,21 @@ export function FinancialBaselineSection() {
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState("");
+   const [message, setMessage] = useState("");
+-  useEffect(() => { setKey(crypto.randomUUID()); }, []);
+-  async function reload() {
++  const reload = useCallback(async () => {
+     setBusy(true); setError("");
+     try { setWorkspace(await apiFetch<Workspace>(endpoint)); }
+-    catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to load baseline."); }
++    catch { setError("Unable to load opening balance data. Try again."); }
+     finally { setBusy(false); }
+-  }
++  }, []);
++  useEffect(() => { setKey(crypto.randomUUID()); void reload(); }, [reload]);
+   async function submit() {
+     setBusy(true); setError(""); setMessage("");
+     try {
+       await apiFetch(endpoint, { method: "POST", body: JSON.stringify({ ...input, supersedesId: input.supersedesId || undefined, idempotencyKey: key }) });
+       setKey(crypto.randomUUID());
+-      setMessage("Baseline submitted for independent checker approval.");
++      setMessage("Composition submitted for independent approval.");
+       setWorkspace(await apiFetch<Workspace>(endpoint));
+-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to submit baseline."); }
++    } catch { setError("Unable to submit the composition. Review the values and try again."); }
+     finally { setBusy(false); }
+   }
+   async function decide(id: string, decision: "APPROVED" | "REJECTED") {
+@@ -52,53 +63,92 @@ export function FinancialBaselineSection() {
+       await apiFetch(endpoint + "/" + id + "/decision", { method: "POST", body: JSON.stringify({ decision, reason: reason[id] ?? "" }) });
+       setWorkspace(await apiFetch<Workspace>(endpoint));
+       setMessage("Decision recorded.");
+-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to record decision."); }
++    } catch { setError("Unable to record the decision. Check the reason and try again."); }
+     finally { setBusy(false); }
+   }
+   const fields = [
+-    ["timeBasedWallet", "Opening TIME_BASED wallet"],
+-    ["campaignWallet", "Opening CAMPAIGN wallet"],
+-    ["itemSaleWallet", "Opening ITEM_SALE wallet"],
+-    ["unallocated", "Verified unallocated opening fund"],
+-    ["unresolved", "Unresolved opening discrepancy"]
++    ["timeBasedWallet", "Opening Time Based wallet"],
++    ["campaignWallet", "Opening Campaign wallet"],
++    ["itemSaleWallet", "Opening Item Sale wallet"],
++    ["unallocated", "Unallocated opening funds"],
++    ["unresolved", "Unresolved opening difference"]
+   ] as const;
+-  return <details className="ui-card">
+-    <summary>Opening Financial Composition</summary>
+-    <p>IDR global baseline. Event opening is allocated fund. Wallet claims require source evidence and do not create spendable wallet entries.</p>
+-    <Button variant="secondary" onClick={() => void reload()} disabled={busy}>Load configuration and requests</Button>
+-    {error ? <p role="alert">{error}</p> : null}
+-    {message ? <p role="status">{message}</p> : null}
+-    {workspace ? <>
+-      <p>{workspace.policy}</p>
+-      <h4>Existing opening sources</h4>
+-      <ul>{workspace.banks.map(row => <li key={row.id}>{row.bankCode} {row.accountNo} — {row.openingBalance == null ? "unconfigured" : formatCurrency(row.openingBalance)} · end of {row.openingBalanceDate?.slice(0, 10) ?? "unconfigured"}</li>)}
+-        {workspace.events.map(row => <li key={row.id}>{row.code} {row.eventName} — {row.openingBalance == null ? "unconfigured" : formatCurrency(row.openingBalance)} · start of {row.openingBalanceDate?.slice(0, 10) ?? "unconfigured"}</li>)}</ul>
+-      <fieldset disabled={busy}>
+-        <legend>Submit composition evidence</legend>
+-        <label>Superseded baseline ID, when replacing a composition <input value={input.supersedesId} onChange={event => setInput({ ...input, supersedesId: event.target.value })} /></label>
+-        <label>Expense without event <select value={input.unassignedExpensePolicy} onChange={event => setInput({ ...input, unassignedExpensePolicy: event.target.value })}>
+-          <option value="UNRESOLVED">Keep unresolved for review</option><option value="UNALLOCATED">Deduct from verified unallocated fund</option>
+-        </select></label>
+-        <label>Effective date <input type="date" value={input.effectiveDate} onChange={event => setInput({ ...input, effectiveDate: event.target.value })} /></label>
+-        {fields.map(([field, label]) => <label key={field}>{label} <input inputMode="decimal" value={input[field]} onChange={event => setInput({ ...input, [field]: event.target.value })} /></label>)}
+-        <label>Evidence reference <input maxLength={1000} value={input.evidenceReference} onChange={event => setInput({ ...input, evidenceReference: event.target.value })} /></label>
+-        <label>Remark <textarea maxLength={1000} value={input.remark} onChange={event => setInput({ ...input, remark: event.target.value })} /></label>
+-        <p>Use decimal points. Bank openings must be dated the previous day and event openings the effective day. Explicit unresolved funds remain unverified.</p>
+-        <Button disabled={busy || !key} onClick={() => void submit()}>Submit baseline</Button>
+-      </fieldset>
+-      <h4>Requests and audit</h4>
+-      {workspace.baselines.map(row => <details key={row.id}>
+-        <summary>{row.effectiveDate.slice(0, 10)} · {row.currencyCode} · {row.status} · {row.id}</summary>
+-        <p>{row.evidenceReference} · {row.remark}</p>
+-        <ul>{row.lines.map(line => <li key={line.id}>{line.kind} · {line.bankAccountId ?? line.eventCodeId ?? "GLOBAL"} · {formatCurrency(line.amount)}</li>)}</ul>
+-        <ul>{row.audit.map(entry => <li key={entry.id}>{entry.createdAt} · {entry.action} · {entry.actorId} · {entry.reason}</li>)}</ul>
+-        {row.status === "PENDING" ? <fieldset disabled={busy}>
+-          <legend>Independent checker decision</legend>
+-          <label>Decision reason <input maxLength={1000} value={reason[row.id] ?? ""} onChange={event => setReason({ ...reason, [row.id]: event.target.value })} /></label>
+-          <Button disabled={busy || !reason[row.id]?.trim()} onClick={() => void decide(row.id, "APPROVED")}>Approve composition and lock openings</Button>
+-          <Button variant="secondary" disabled={busy || !reason[row.id]?.trim()} onClick={() => void decide(row.id, "REJECTED")}>Reject</Button>
+-        </fieldset> : null}
+-      </details>)}
+-    </> : null}
+-  </details>;
++  const pendingCount = workspace?.baselines.filter(row => row.status === "PENDING").length ?? 0;
++  const approved = workspace?.baselines.find(row => row.status === "APPROVED");
++  const hasOpeningSource = workspace?.banks.some(row => row.openingBalance != null)
++    || workspace?.events.some(row => row.openingBalance != null);
++  const status = pendingCount ? "Pending approval" : approved ? "Approved"
++    : !hasOpeningSource && !workspace?.baselines.length ? "Not configured" : "Unverified";
++
++  return <CollapsibleSection className={styles.sectionPanel} title="Opening Balance Composition"
++    description="Reconcile opening bank balances with event funds and donor wallets."
++    summary={workspace ? status : undefined} defaultExpanded={false}>
++    <div className={styles.campaignBody}>
++      {message ? <div className="ui-alert ui-alert-success" role="status">{message}</div> : null}
++      {error ? <div className="ui-alert ui-alert-error" role="alert">{error}</div> : null}
++      <div className={styles.campaignActions}>
++        <Button size="sm" variant="outline" disabled={busy} onClick={() => void reload()}>Reload composition</Button>
++      </div>
++      {workspace ? <>
++        <p className={styles.baselineNote}>Configure Bank Accounts, Event Codes, and Approval first. The opening composition must match opening bank balances. Wallet claims need source evidence and do not create spendable funds.</p>
++        <div className={styles.timeArea}>
++          <div className={styles.timeAreaHead}><h3>Opening sources</h3></div>
++          <div className={styles.baselineSources}>
++            <div><h4>Bank Accounts</h4>{workspace.banks.length ? <ul>{workspace.banks.map(row => <li key={row.id}>
++              <span>{row.bankCode} · {row.accountNo}</span><strong>{row.openingBalance == null ? "Not configured" : formatCurrency(row.openingBalance)}</strong>
++              <small>End of {row.openingBalanceDate?.slice(0, 10) ?? "date not set"}</small>
++            </li>)}</ul> : <p>No Bank Accounts configured.</p>}</div>
++            <div><h4>Event Codes</h4>{workspace.events.length ? <ul>{workspace.events.map(row => <li key={row.id}>
++              <span>{row.code} · {row.eventName}</span><strong>{row.openingBalance == null ? "Not configured" : formatCurrency(row.openingBalance)}</strong>
++              <small>Start of {row.openingBalanceDate?.slice(0, 10) ?? "date not set"}</small>
++            </li>)}</ul> : <p>No Event Codes configured.</p>}</div>
++          </div>
++        </div>
++
++        <div className={styles.timeArea}>
++          <div className={styles.timeAreaHead}><div><h3>Submit opening composition</h3><p>An independent checker must approve this request before it takes effect.</p></div></div>
++          <fieldset className={styles.baselineForm} disabled={busy}>
++            <div className={styles.campaignFields}>
++              <label>Effective date<input type="date" value={input.effectiveDate} onChange={event => setInput({ ...input, effectiveDate: event.target.value })} /></label>
++              <label>Superseded baseline ID (for a revision)<input value={input.supersedesId} onChange={event => setInput({ ...input, supersedesId: event.target.value })} /></label>
++              <label className={styles.campaignRemark}>Expense without an Event Code<select value={input.unassignedExpensePolicy} onChange={event => setInput({ ...input, unassignedExpensePolicy: event.target.value })}>
++                <option value="UNRESOLVED">Keep unresolved for review</option><option value="UNALLOCATED">Deduct from unallocated funds</option>
++              </select></label>
++            </div>
++            <h4>Fund composition</h4>
++            <div className={styles.campaignFields}>{fields.map(([field, label]) => <label key={field}>{label}<input inputMode="decimal" value={input[field]} onChange={event => setInput({ ...input, [field]: event.target.value })} /></label>)}</div>
++            <h4>Supporting evidence</h4>
++            <div className={styles.campaignFields}>
++              <label>Evidence reference<input maxLength={1000} value={input.evidenceReference} onChange={event => setInput({ ...input, evidenceReference: event.target.value })} /></label>
++              <label className={styles.campaignRemark}>Remark<textarea maxLength={1000} value={input.remark} onChange={event => setInput({ ...input, remark: event.target.value })} /></label>
++            </div>
++            <p className={styles.baselineNote}>Use a decimal point. Bank openings must be dated the day before the effective date; Event Code openings use the effective date. Unresolved funds remain unverified.</p>
++            <div className={styles.campaignActions}><Button size="sm" disabled={busy || !key} onClick={() => void submit()}>Submit for approval</Button></div>
++          </fieldset>
++        </div>
++
++        <div className={styles.timeArea}>
++          <div className={styles.timeAreaHead}><h3>Request history</h3></div>
++          {workspace.baselines.length ? <div className={styles.baselineRequests}>{workspace.baselines.map(row => <details key={row.id}>
++            <summary><strong>{row.effectiveDate.slice(0, 10)}</strong><span>{statusLabels[row.status] ?? row.status}</span></summary>
++            <div className={styles.baselineRequestBody}>
++              <p><strong>Request ID:</strong> {row.id}</p>
++              <p><strong>Evidence reference:</strong> {row.evidenceReference || "—"} · <strong>Remark:</strong> {row.remark || "—"}</p>
++              <ul>{row.lines.map(line => <li key={line.id}><span>{lineLabels[line.kind] ?? line.kind}</span><strong>{formatCurrency(line.amount)}</strong></li>)}</ul>
++              {row.audit.length ? <details className={styles.baselineAudit}><summary>Audit history</summary><ul>{row.audit.map(entry => <li key={entry.id}>{entry.createdAt} · {entry.action} · {entry.actorId} · {entry.reason}</li>)}</ul></details> : null}
++              {row.status === "PENDING" ? <fieldset className={styles.baselineDecision} disabled={busy}>
++                <legend>Checker decision</legend>
++                <label>Decision reason<input maxLength={1000} value={reason[row.id] ?? ""} onChange={event => setReason({ ...reason, [row.id]: event.target.value })} /></label>
++                <div className={styles.campaignActions}>
++                  <Button size="sm" disabled={busy || !reason[row.id]?.trim()} onClick={() => void decide(row.id, "APPROVED")}>Approve and lock openings</Button>
++                  <Button size="sm" variant="secondary" disabled={busy || !reason[row.id]?.trim()} onClick={() => void decide(row.id, "REJECTED")}>Reject request</Button>
++                </div>
++              </fieldset> : null}
++            </div>
++          </details>)}</div> : <p className={styles.itemSaleEmpty}>No composition requests yet.</p>}
++        </div>
++        {workspace.policy ? <details className={styles.baselinePolicy}><summary>Current policy</summary><p>{workspace.policy}</p></details> : null}
++      </> : null}
++    </div>
++  </CollapsibleSection>;
+ }
+diff --git a/frontend/src/features/configuration/event-code/hooks/useEventCodes.ts b/frontend/src/features/configuration/event-code/hooks/useEventCodes.ts
+index e22e8a3..27c32e2 100644
+--- a/frontend/src/features/configuration/event-code/hooks/useEventCodes.ts
++++ b/frontend/src/features/configuration/event-code/hooks/useEventCodes.ts
+@@ -106,6 +106,9 @@ export function useEventCodes() {
+       if (field === "openingBalance") return { ...item, openingBalance: value ? String(value) : null };
+       if (field === "openingBalanceDate") return { ...item, openingBalanceDate: value ? String(value) : null };
+       if (field === "openingBalanceRemark") return { ...item, openingBalanceRemark: value ? String(value) : null };
++      if (field === "initialAccumulatedProfit") return { ...item, initialAccumulatedProfit: value ? String(value) : null };
++      if (field === "lastProfitCalculationDate") return { ...item, lastProfitCalculationDate: value ? String(value) : null };
++      if (field === "initialProfitRemark") return { ...item, initialProfitRemark: value ? String(value) : null };
+       if (field === "activeFlag") return { ...item, activeFlag: Boolean(value) };
+       return item;
+     }));
+@@ -131,6 +134,11 @@ export function useEventCodes() {
+         openingBalanceEditable: true,
+         openingBalanceUpdatedAt: null,
+         openingBalanceUpdatedBy: null,
++        initialAccumulatedProfit: null,
++        lastProfitCalculationDate: null,
++        initialProfitRemark: null,
++        initialProfitUpdatedAt: null,
++        initialProfitUpdatedBy: null,
+         activeFlag: true,
+         updatedBy: null,
+         isDraft: true
+@@ -162,6 +170,11 @@ export function useEventCodes() {
+       openingBalanceEditable: true,
+       openingBalanceUpdatedAt: null,
+       openingBalanceUpdatedBy: null,
++      initialAccumulatedProfit: input.initialAccumulatedProfit ?? null,
++      lastProfitCalculationDate: input.lastProfitCalculationDate ?? null,
++      initialProfitRemark: input.initialProfitRemark ?? null,
++      initialProfitUpdatedAt: null,
++      initialProfitUpdatedBy: null,
+       updatedBy: null,
+       isDraft: true
+     }));
+diff --git a/frontend/src/features/configuration/event-code/styles/event-code.module.css b/frontend/src/features/configuration/event-code/styles/event-code.module.css
+index e1a9653..df32418 100644
+--- a/frontend/src/features/configuration/event-code/styles/event-code.module.css
++++ b/frontend/src/features/configuration/event-code/styles/event-code.module.css
+@@ -588,6 +588,35 @@
+ .timeChildFacts input { width: 100%; min-height: 34px; border: 1px solid #d9e0eb; border-radius: 8px; padding: 6px 9px; color: #20314d; background: #fff; font: inherit; }
+ .timeChildFacts input:focus { outline: 0; border-color: #9fc9ef; box-shadow: 0 0 0 3px rgba(47,128,237,.09); }
+ 
++.baselineNote { margin: 0; color: #667085; font-size: 12px; line-height: 1.5; }
++.baselineSources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
++.baselineSources > div { min-width: 0; }
++.baselineSources h4 { margin: 0 0 7px; color: #33415f; font-size: 12px; }
++.baselineSources p { margin: 0; color: #667085; font-size: 12px; }
++.baselineSources ul, .baselineRequestBody ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
++.baselineSources li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 10px; padding: 6px 0; border-bottom: 1px solid #eef1f5; font-size: 11px; }
++.baselineSources li span, .baselineSources li small { color: #667085; overflow-wrap: anywhere; }
++.baselineSources li strong { color: #20314d; }
++.baselineSources li small { width: 100%; }
++.baselineForm { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
++.baselineForm h4 { margin: 4px 0 -4px; color: #33415f; font-size: 12px; }
++.baselineForm textarea, .baselineDecision input { width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; border: 1px solid #d9e0eb; border-radius: 8px; color: #20314d; background: #fff; font: inherit; }
++.baselineForm textarea { min-height: 64px; resize: vertical; }
++.baselineRequests { display: grid; gap: 8px; }
++.baselineRequests > details { border: 1px solid #e5eaf2; border-radius: 8px; background: #fff; }
++.baselineRequests > details > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; color: #33415f; background: #f9fbfd; cursor: pointer; font-size: 12px; }
++.baselineRequestBody { display: grid; gap: 10px; padding: 11px; }
++.baselineRequestBody p { margin: 0; color: #475467; font-size: 11px; overflow-wrap: anywhere; }
++.baselineRequestBody li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid #eef1f5; color: #475467; font-size: 11px; }
++.baselineDecision { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 10px; border: 1px solid #e5eaf2; border-radius: 8px; }
++.baselineDecision legend { color: #33415f; font-size: 12px; font-weight: 700; }
++.baselineDecision label { display: grid; gap: 5px; color: #64748b; font-size: 12px; font-weight: 650; }
++.baselineAudit, .baselinePolicy { color: #667085; font-size: 11px; }
++.baselineAudit summary, .baselinePolicy summary { cursor: pointer; }
++.baselineAudit ul { margin: 7px 0 0; padding-left: 18px; }
++.baselinePolicy p { margin: 7px 0 0; }
++@media (max-width: 640px) { .baselineSources { grid-template-columns: 1fr; } }
++
+ @media (max-width: 640px) {
+   .childRuleSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+   .timeChildList { grid-template-columns: 1fr; }
+diff --git a/frontend/src/features/configuration/event-code/types.ts b/frontend/src/features/configuration/event-code/types.ts
+index 7fdfbcd..ea736f0 100644
+--- a/frontend/src/features/configuration/event-code/types.ts
++++ b/frontend/src/features/configuration/event-code/types.ts
+@@ -19,6 +19,11 @@ export type EventCode = {
+   openingBalanceEditable: boolean;
+   openingBalanceUpdatedAt: string | null;
+   openingBalanceUpdatedBy: EventCodeUser | null;
++  initialAccumulatedProfit: string | null;
++  lastProfitCalculationDate: string | null;
++  initialProfitRemark: string | null;
++  initialProfitUpdatedAt: string | null;
++  initialProfitUpdatedBy: EventCodeUser | null;
+   activeFlag: boolean;
+   updatedAt?: string;
+   updatedBy?: EventCodeUser | null;
+@@ -34,6 +39,9 @@ export type EventCodeInput = {
+   openingBalance?: string | null;
+   openingBalanceDate?: string | null;
+   openingBalanceRemark?: string | null;
++  initialAccumulatedProfit?: string | null;
++  lastProfitCalculationDate?: string | null;
++  initialProfitRemark?: string | null;
+   activeFlag: boolean;
+ };
+ 
+@@ -49,6 +57,18 @@ export type EventOpeningBalanceHistory = {
+   changedBy: EventCodeUser;
+ };
+ 
++export type EventInitialProfitHistory = {
++  id: string;
++  beforeProfit: string | null;
++  afterProfit: string | null;
++  beforeDate: string | null;
++  afterDate: string | null;
++  beforeRemark: string | null;
++  afterRemark: string | null;
++  changedAt: string;
++  changedBy: EventCodeUser;
++};
++
+ export type { EventType };
+ 
+ export type EventCampaign = {
+diff --git a/frontend/src/features/configuration/event-code/utils/event-code-actions.ts b/frontend/src/features/configuration/event-code/utils/event-code-actions.ts
+index 5076f13..b3e7a56 100644
+--- a/frontend/src/features/configuration/event-code/utils/event-code-actions.ts
++++ b/frontend/src/features/configuration/event-code/utils/event-code-actions.ts
+@@ -10,6 +10,9 @@ export function normalizeInput(item: EventCode): EventCodeInput {
+     openingBalance: item.openingBalance?.trim() || null,
+     openingBalanceDate: item.openingBalanceDate || null,
+     openingBalanceRemark: item.openingBalanceRemark?.trim() || null,
++    initialAccumulatedProfit: item.initialAccumulatedProfit?.trim() || null,
++    lastProfitCalculationDate: item.lastProfitCalculationDate || null,
++    initialProfitRemark: item.initialProfitRemark?.trim() || null,
+     activeFlag: item.activeFlag
+   };
+ }
+@@ -23,6 +26,9 @@ export function sameInput(a: EventCodeInput, b: EventCodeInput) {
+     && a.openingBalance === b.openingBalance
+     && a.openingBalanceDate === b.openingBalanceDate
+     && a.openingBalanceRemark === b.openingBalanceRemark
++    && a.initialAccumulatedProfit === b.initialAccumulatedProfit
++    && a.lastProfitCalculationDate === b.lastProfitCalculationDate
++    && a.initialProfitRemark === b.initialProfitRemark
+     && a.activeFlag === b.activeFlag;
+ }
+ 
+@@ -52,6 +58,14 @@ export function validateRows(rows: EventCode[]) {
+       || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date)) return `Row ${index + 1}: Opening Balance Date tidak valid.`;
+     if (balance != null && !row.openingBalanceRemark?.trim()) return `Row ${index + 1}: Opening Balance Remark wajib diisi.`;
+     if ((row.openingBalanceRemark?.length ?? 0) > 1000) return `Row ${index + 1}: Opening Balance Remark maksimal 1000 karakter.`;
++    const profit = row.initialAccumulatedProfit?.trim() || null;
++    const profitDate = row.lastProfitCalculationDate || null;
++    if ((profit == null) !== (profitDate == null)) return `Row ${index + 1}: Initial Accumulated Profit and Last Profit Calculation Date must be supplied together.`;
++    if (profit != null && !/^-?\d{1,17}(?:\.\d{1,2})?$/.test(profit)) return `Row ${index + 1}: Initial Accumulated Profit must have at most 17 integer and 2 decimal digits.`;
++    if (profitDate && (!/^\d{4}-\d{2}-\d{2}$/.test(profitDate) || Number.isNaN(Date.parse(`${profitDate}T00:00:00Z`))
++      || new Date(`${profitDate}T00:00:00Z`).toISOString().slice(0, 10) !== profitDate)) return `Row ${index + 1}: Last Profit Calculation Date is invalid.`;
++    if (profit != null && !row.initialProfitRemark?.trim()) return `Row ${index + 1}: Initial Profit Remark is required.`;
++    if ((row.initialProfitRemark?.length ?? 0) > 1000) return `Row ${index + 1}: Initial Profit Remark must be at most 1000 characters.`;
+     if (!["STANDARD", "CAMPAIGN", "TIME_BASED", "ITEM_SALE"].includes(row.eventType)) return `Row ${index + 1}: Invalid Event Type.`;
+     if (usedCodes.has(code)) {
+       return `Event Code ${code} muncul lebih dari satu kali.`;
+diff --git a/frontend/src/features/reconciliation/transaction-inquiry/api/transaction-inquiry.api.ts b/frontend/src/features/reconciliation/transaction-inquiry/api/transaction-inquiry.api.ts
+index 2ce59c6..b24c320 100644
+--- a/frontend/src/features/reconciliation/transaction-inquiry/api/transaction-inquiry.api.ts
++++ b/frontend/src/features/reconciliation/transaction-inquiry/api/transaction-inquiry.api.ts
+@@ -56,6 +56,11 @@ export function generateTransactionInquiryReport(
+ }
+ 
+ export type FinancialIntegrityPreview = {
++  eventProfit: EventProfitReport;
++  businessMovement: { bankNetMovement: string | null; classifiedEventMovement: string | null;
++    timeWalletMovement: string | null; campaignWalletMovement: string | null; itemWalletMovement: string | null;
++    netWalletMovement: string | null; otherEvidencedBankMovement: string | null; difference: string | null;
++    status: "RECONCILED" | "UNRESOLVED"; reason: string };
+   structuredBaseline: { status: "VERIFIED" | "UNVERIFIED"; reasonCode: string; baseline: FinancialBaselineRecord | null };
+   financialPartition: { accountedFund: string | null; unallocatedFund: string | null; difference: string | null; unresolvedUnassignedExpense: string; status: string };
+   reportKind: string; completeness: "PARTIAL"; generatedAt: string; dataCutoff: string;
+@@ -111,3 +116,36 @@ export function downloadFinancialIntegrityReport(query: { periodMode: "MONTH" |
+   if (query.bankAccountId !== "ALL") params.set("bankAccountId", query.bankAccountId);
+   return apiFetchBlob(`/reconciliation/transaction-inquiry/financial-integrity/report?${params}`);
+ }
++
++export type EventProfitQuery = { periodMode: "MONTH" | "YEAR" | "CUSTOM" | "ALL_TIME";
++  month?: string; year?: string; from?: string; to?: string; eventCodeId?: string };
++export type EventProfitReport = {
++  reportKind: "EVENT_PROFIT_REPORT"; generatedAt: string; dataCutoff: string;
++  periodMode: EventProfitQuery["periodMode"]; period: { from: string; to: string }; currencyCode: "IDR";
++  aggregateAccumulatedProfit: string | null; aggregateStatus: string; notes: string[];
++  rows: Array<{ eventCodeId: string; code: string; eventName: string; eventType: string; active: boolean;
++    initialAccumulatedProfit: string | null; lastProfitCalculationDate: string | null;
++    accumulatedProfitBeforePeriod: string | null; periodAllocatedIncome: string | null;
++    periodExpense: string | null; periodProfit: string | null; accumulatedProfit: string | null;
++    currencyCode: string; status: string; reason: string }>;
++};
++
++function eventProfitParams(query: EventProfitQuery) {
++  const params = new URLSearchParams({ periodMode: query.periodMode });
++  if (query.periodMode === "MONTH" && query.month) params.set("month", query.month);
++  if (query.periodMode === "YEAR" && query.year) params.set("year", query.year);
++  if (query.periodMode === "CUSTOM") {
++    if (query.from) params.set("from", query.from);
++    if (query.to) params.set("to", query.to);
++  }
++  if (query.eventCodeId) params.set("eventCodeId", query.eventCodeId);
++  return params;
++}
++
++export function getEventProfitReport(query: EventProfitQuery, signal?: AbortSignal) {
++  return apiFetch<EventProfitReport>(`/reconciliation/transaction-inquiry/event-profit?${eventProfitParams(query)}`, { signal });
++}
++
++export function downloadEventProfitReport(query: EventProfitQuery) {
++  return apiFetchBlob(`/reconciliation/transaction-inquiry/event-profit/report?${eventProfitParams(query)}`);
++}
+diff --git a/frontend/src/features/reconciliation/transaction-inquiry/components/FinancialIntegrityPreviewModal.tsx b/frontend/src/features/reconciliation/transaction-inquiry/components/FinancialIntegrityPreviewModal.tsx
+index c6a8d6f..5625a59 100644
+--- a/frontend/src/features/reconciliation/transaction-inquiry/components/FinancialIntegrityPreviewModal.tsx
++++ b/frontend/src/features/reconciliation/transaction-inquiry/components/FinancialIntegrityPreviewModal.tsx
+@@ -49,23 +49,8 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose:
+       {loading ? <p>Loading financial evidence…</p> : null}
+       {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
+       {report ? <>
+-        <div className="ui-alert ui-alert-error">Partial report: event fund is verified only where the stated evidence criteria pass. Opening composition status is shown separately. Ledger figures use different date bases; do not add wallet to gross bank receipts.</div>
+-        <section><h3>Financial partition · IDR</h3>
+-          <p>{report.financialPartition.status} · Accounted {amount(report.financialPartition.accountedFund)}
+-            · Bank minus accounted {amount(report.financialPartition.difference)}
+-            · Unallocated closing {amount(report.financialPartition.unallocatedFund)}
+-            · Unresolved expense {amount(report.financialPartition.unresolvedUnassignedExpense)}</p>
+-        </section>
++        <div className="ui-alert ui-alert-error">Evidence status is shown separately for bank statements and business movement. Profit is historical reporting value, not available bank cash or wallet funds.</div>
+         <p><strong>Period:</strong> {report.period.from} to {report.period.to} · <strong>Generated:</strong> {report.generatedAt} · <strong>Data cutoff:</strong> {report.dataCutoff}. Each page request is a new database snapshot.</p>
+-        <section><h3>Structured opening composition</h3>
+-          <p>{report.structuredBaseline.status} · {report.structuredBaseline.reasonCode}</p>
+-          {report.structuredBaseline.baseline ? <>
+-            <p>{report.structuredBaseline.baseline.effectiveDate.slice(0, 10)} · {report.structuredBaseline.baseline.evidenceReference}</p>
+-            <ul>{report.structuredBaseline.baseline.lines.map(line => <li key={line.id}>{line.kind} · {line.bankAccountId ?? line.eventCodeId ?? "GLOBAL"} · {amount(line.amount)}</li>)}</ul>
+-          </> : null}
+-        </section>
+-        <p><strong>Global IDR opening discrepancy:</strong> {amount(report.openingDiscrepancy.amount)} · {report.openingDiscrepancy.status}. {report.openingDiscrepancy.reason}</p>
+-        <p>Verified unallocated opening fund {amount(report.openingDiscrepancy.verifiedUnallocatedOpening)}</p>
+         <section><h3>Bank reconciliation by account</h3><div className={styles.financialScroll}><table><thead><tr>
+           <th>Bank account</th><th>Baseline</th><th>Period opening</th><th>Credit</th><th>Debit</th><th>Calculated closing</th><th>Statement closing</th><th>Calculated minus statement</th><th>Status</th><th>Other evidence</th>
+         </tr></thead><tbody>{report.bank.map(row => <tr key={row.bankAccountId}>
+@@ -74,6 +59,13 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose:
+           <td>{amount(row.calculatedClosing, row.currencyCode)}</td><td>{amount(row.actualClosing, row.currencyCode)}</td><td>{amount(row.difference, row.currencyCode)}</td>
+           <td><strong>{row.status}</strong>{row.coverageReason ? <small>{row.coverageReason}</small> : null}</td><td>Imported BANK-row net {amount(row.observedNet, row.currencyCode)}; pending {amount(row.pendingNet, row.currencyCode)}; excluded {amount(row.excludedNet, row.currencyCode)}; manual {amount(row.manualNet, row.currencyCode)}</td>
+         </tr>)}</tbody></table></div>{report.bank.length === 0 ? <p>No bank account in this scope.</p> : null}</section>
++        <section><h3>Event profit report · IDR</h3><p>{report.eventProfit.period.from} to {report.eventProfit.period.to}. Profit starts after each Event Code's last historical calculation date. Historical breakdown before that date is unavailable.</p>
++          <div className={styles.financialScroll}><table><thead><tr><th>Event</th><th>Initial profit</th><th>Last calculation</th><th>Before period</th><th>Allocated income</th><th>Expense</th><th>Period profit</th><th>Accumulated profit</th><th>Status</th></tr></thead><tbody>
++            {report.eventProfit.rows.map(row => <tr key={row.eventCodeId}><td>{row.code} · {row.eventName} ({row.eventType})</td><td>{amount(row.initialAccumulatedProfit)}</td><td>{row.lastProfitCalculationDate ?? "Unavailable"}</td><td>{amount(row.accumulatedProfitBeforePeriod)}</td><td>{amount(row.periodAllocatedIncome)}</td><td>{amount(row.periodExpense)}</td><td>{amount(row.periodProfit)}</td><td>{amount(row.accumulatedProfit)}</td><td>{row.status}<small>{row.reason}</small></td></tr>)}
++          </tbody></table></div></section>
++        <section><h3>Wallet and business movement reconciliation</h3><p><strong>{report.businessMovement.status}</strong> · {report.businessMovement.reason}</p>
++          <p>Finalized bank movement {amount(report.businessMovement.bankNetMovement)} = classified event movement {amount(report.businessMovement.classifiedEventMovement)} + net wallet movement {amount(report.businessMovement.netWalletMovement)} + other evidenced bank movement {amount(report.businessMovement.otherEvidencedBankMovement)}. Difference {amount(report.businessMovement.difference)}.</p>
++          <p>Wallet movement: Time Based {amount(report.businessMovement.timeWalletMovement)} · Campaign {amount(report.businessMovement.campaignWalletMovement)} · Item Sale {amount(report.businessMovement.itemWalletMovement)}. Carry Transfers are internal allocations and never add bank cash.</p></section>
+         <section><h3>Event attribution — global across bank accounts</h3><p>Gross attributed closing includes finalized manual adjustments. Allocated fund closing is shown only for a verified subset.</p>
+           <div className={styles.financialScroll}><table><thead><tr><th>Event</th><th>Type</th><th>Opening status</th><th>Allocated opening assumption</th><th>Gross bank credit</th><th>Bank expense</th><th>Manual adjustment</th><th>Gross attributed closing</th><th>Allocation activity evidence</th><th>Transfer in / out</th><th>Allocated fund closing</th><th>Allocated income / expense</th><th>Wallet / pending</th><th>Period movement</th></tr></thead>
+           <tbody>{report.event.map(row => <tr key={row.eventCodeId}><td>{row.code} · {row.eventName}{row.active ? "" : " (inactive)"}</td>
+@@ -88,6 +80,7 @@ export function FinancialIntegrityPreviewModal(props: { open: boolean; onClose:
+           <div className={styles.financialExceptionGrid}>{report.exceptions.flatMap(group =>
+             Object.entries(group).filter(([key]) => key !== "currencyCode").map(([key, value]) =>
+               <div key={`${group.currencyCode}-${key}`}><span>{group.currencyCode} · {key.replace(/([A-Z])/g, " $1")}</span><strong>{amount(value, group.currencyCode)}</strong></div>))}</div></section>
++        {report.structuredBaseline.baseline ? <details><summary>Legacy opening composition evidence</summary><p>{report.structuredBaseline.status} · {report.structuredBaseline.reasonCode}. This legacy evidence is separate from historical profit and is not required for the new report.</p></details> : null}
+         <section><h3>Carry Transfer activity — global, no bank movement</h3><p>{report.carryTransfers.total} transfer and reversal records in this period; page {report.carryTransfers.page}. These are allocation evidence, never extra bank credit or debit.</p>
+           <div className={styles.financialScroll}><table><thead><tr><th>Effective date</th><th>Member</th><th>Source</th><th>Destination</th><th>Amount</th><th>Status</th><th>Reason</th></tr></thead>
+           <tbody>{report.carryTransfers.items.map(row => <tr key={row.id}><td>{row.effectiveDate ?? "—"}</td>
+diff --git a/frontend/src/features/reconciliation/transaction-inquiry/components/TransactionInquiryScreen.tsx b/frontend/src/features/reconciliation/transaction-inquiry/components/TransactionInquiryScreen.tsx
+index 70e6a11..56f1e88 100644
+--- a/frontend/src/features/reconciliation/transaction-inquiry/components/TransactionInquiryScreen.tsx
++++ b/frontend/src/features/reconciliation/transaction-inquiry/components/TransactionInquiryScreen.tsx
+@@ -8,6 +8,7 @@ import { useAuthSession } from "@/features/auth/context/AuthSessionContext";
+ import { useTransactionInquiry } from "../hooks/useTransactionInquiry";
+ import { GenerateReportModal } from "./GenerateReportModal";
+ import { FinancialIntegrityPreviewModal } from "./FinancialIntegrityPreviewModal";
++import { EventProfitReportModal } from "./EventProfitReportModal";
+ import { TransactionDetailModal } from "./TransactionDetailModal";
+ import { TransactionInquirySummary } from "./TransactionInquirySummary";
+ import { TransactionInquiryTable } from "./TransactionInquiryTable";
+@@ -20,6 +21,7 @@ export function TransactionInquiryScreen() {
+   const canRetryItemSale = user.menuCodes.includes("RECON_EDIT_INCOME");
+   const [reportOpen, setReportOpen] = useState(false);
+   const [financialOpen, setFinancialOpen] = useState(false);
++  const [profitOpen, setProfitOpen] = useState(false);
+ 
+   return (
+     <div className={`${styles.page} page-stack`}>
+@@ -27,7 +29,8 @@ export function TransactionInquiryScreen() {
+         breadcrumb={["Reconciliation", "Transaction Inquiry"]}
+         title="Transaction Inquiry"
+         description="Review transactions, download the existing transaction PDF, or inspect financial evidence by bank and event."
+-        actions={<><Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setFinancialOpen(true)}>Financial Integrity Preview</Button>
++        actions={<><Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setProfitOpen(true)}>Event Profit Report</Button>
++          <Button type="button" variant="secondary" disabled={inquiry.loading} onClick={() => setFinancialOpen(true)}>Financial Integrity Preview</Button>
+           <Button type="button" icon={<FileDown size={16} />} disabled={inquiry.loading || inquiry.workspace.summary.totalTransactions === 0} onClick={() => setReportOpen(true)}>Generate Report</Button></>}
+       />
+       {inquiry.error ? <div className="ui-alert ui-alert-error">{inquiry.error}</div> : null}
+@@ -99,6 +102,7 @@ export function TransactionInquiryScreen() {
+         onGenerate={inquiry.generateReport}
+       />
+       <FinancialIntegrityPreviewModal open={financialOpen} onClose={() => setFinancialOpen(false)} period={inquiry.period} bankAccountId={inquiry.bankAccountId} />
++      <EventProfitReportModal open={profitOpen} onClose={() => setProfitOpen(false)} month={inquiry.period.month} events={inquiry.workspace.eventOptions} />
+     </div>
+   );
+ }
+diff --git a/frontend/src/lib/api.ts b/frontend/src/lib/api.ts
+index d0992de..79dee46 100644
+--- a/frontend/src/lib/api.ts
++++ b/frontend/src/lib/api.ts
+@@ -1,7 +1,7 @@
+ import { clearWorkspaceTabsSession } from "./workspace-tabs-session";
+ import { clearWorkspaceCache } from "./workspace-cache";
+ 
+-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
++const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:4000/api";
+ 
+ const TOKEN_KEY = "arya_token";
+ const USER_KEY = "arya_user";

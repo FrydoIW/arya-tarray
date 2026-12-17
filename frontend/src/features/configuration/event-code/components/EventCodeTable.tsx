@@ -111,14 +111,20 @@ export function EventCodeTable({
       placeholder: "Optional description"
     },
     {
-      key: "openingBalance",
-      header: "Opening Balance",
+      key: "initialAccumulatedProfit",
+      header: "Initial Accumulated Profit",
       minWidth: "210px",
-      render: (row) => <div className={styles.openingTableCell}>
-        <strong>{row.openingBalance == null ? "Not configured" : `Rp ${formatMoneyInput(row.openingBalance)}`}</strong>
-        <small>{row.openingBalanceLockedAt ? "Locked" : row.openingBalanceDate ?? "No baseline date"}</small>
+      render: (row) => (row.childProfitCount ?? 0) > 0 ? <div className={styles.openingTableCell}>
+        <strong>Managed by children</strong>
+        <small>{row.configuredChildProfitCount} of {row.childProfitCount} configured</small>
+        {row.initialAccumulatedProfit != null || row.initialProfitUpdatedAt ? <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
+          Legacy profit history
+        </Button> : null}
+      </div> : <div className={styles.openingTableCell}>
+        <strong>{row.initialAccumulatedProfit == null ? "Not configured" : `Rp ${formatMoneyInput(row.initialAccumulatedProfit)}`}</strong>
+        <small>{row.lastProfitCalculationDate ?? "No calculation date"}</small>
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
-          {mode === "EDIT" && (row.isDraft || row.openingBalanceEditable) ? "Configure" : "View & audit"}
+          {mode === "EDIT" ? "Configure" : "View & audit"}
         </Button>
       </div>
     },
@@ -173,7 +179,7 @@ export function EventCodeTable({
             label={row.isDraft ? "Remove draft row" : `Delete Event Code ${row.code}`}
             icon={<Trash2 size={16} />}
             variant="danger"
-            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt)}
+            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt) || Boolean(row.initialProfitUpdatedAt)}
             onClick={() => onDelete(row.id)}
           />
         </div>
@@ -300,11 +306,12 @@ export function EventCodeTable({
         )}
       />
       <EventOpeningBalanceModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
+        legacy={(openingEvent?.childProfitCount ?? 0) > 0}
         onClose={() => setOpeningEvent(null)} onStage={values => {
           if (!openingEvent) return;
-          onCellChange(openingEvent.id, "openingBalance", values.openingBalance);
-          onCellChange(openingEvent.id, "openingBalanceDate", values.openingBalanceDate);
-          onCellChange(openingEvent.id, "openingBalanceRemark", values.openingBalanceRemark);
+          onCellChange(openingEvent.id, "initialAccumulatedProfit", values.initialAccumulatedProfit);
+          onCellChange(openingEvent.id, "lastProfitCalculationDate", values.lastProfitCalculationDate);
+          onCellChange(openingEvent.id, "initialProfitRemark", values.initialProfitRemark);
         }} />
     </CollapsibleSection>
   );

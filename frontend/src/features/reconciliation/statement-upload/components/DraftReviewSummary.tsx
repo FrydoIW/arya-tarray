@@ -31,7 +31,7 @@ export function DraftReviewSummary({ resolved, needsReview, relevantTransactions
         <span className={styles.noticeIcon}><Info size={17} /></span>
         <div>
           <strong>{message}</strong>
-          <small>{relevantTransactions.toLocaleString("en-US")} donation income transactions require Final Event and a valid sender name. Expense Event Code is optional; expenses do not require donor, Child, Campaign, or item quantity.</small>
+          <small>{relevantTransactions.toLocaleString("en-US")} donation income transactions require a Final Event and valid sender name. An expense may be assigned to a child or shared by its Event Code.</small>
         </div>
       </Card>
     </div>

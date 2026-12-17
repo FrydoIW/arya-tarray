@@ -208,9 +208,12 @@ export async function assertCorrectionApprovalCampaignValid(tx: Prisma.Transacti
       if (eventId && (!event || (!event.activeFlag && item.beforeEventCodeId !== eventId))) {
         throw new HttpError(409, "Expense Final Event is inactive or no longer available.");
       }
-      if (item.proposedEventCodeChildId || item.proposedEventCampaignId || item.proposedItemSaleQuantity != null) {
-        throw new HttpError(409, "Expense classification uses only a Final Event and remark.");
+      if (item.proposedEventCampaignId || item.proposedItemSaleQuantity != null) {
+        throw new HttpError(409, "Expense classification accepts a Final Event and an optional Child.");
       }
+      if (item.proposedEventCodeChildId) assertCorrectionChildStillValid({
+        item, eventCodeById, childById, childrenByParentId, requiresClassification: true
+      });
       continue;
     }
     const requiresClassification = correctionItemRequiresClassification(item);

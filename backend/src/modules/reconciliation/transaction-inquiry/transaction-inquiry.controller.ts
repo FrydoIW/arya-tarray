@@ -8,6 +8,21 @@ import {
 import { financialIntegrityQuerySchema } from "./transaction-inquiry.schema.js";
 import { getFinancialIntegrityPreview } from "./financial-integrity.service.js";
 import { buildFinancialIntegrityPdf } from "./financial-integrity.pdf.js";
+import { eventProfitQuerySchema } from "./event-profit-report.schema.js";
+import { getEventProfitReport } from "./event-profit-report.service.js";
+import { buildEventProfitPdf } from "./event-profit-report.pdf.js";
+
+export async function getEventProfitController(req: Request, res: Response) {
+  res.json(await getEventProfitReport(eventProfitQuerySchema.parse(req.query)));
+}
+
+export async function getEventProfitPdfController(req: Request, res: Response) {
+  const report = await getEventProfitReport(eventProfitQuerySchema.parse(req.query));
+  const pdf = buildEventProfitPdf(report);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="event-profit-${report.period.from}-${report.period.to}.pdf"`);
+  res.send(pdf);
+}
 import {
   generateTransactionInquiryReport,
   getTransactionInquiryDetail,

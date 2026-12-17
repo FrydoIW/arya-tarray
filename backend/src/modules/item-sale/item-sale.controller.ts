@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
+import { z } from "zod";
 import { adjustItemSaleStockSchema, allocateItemSaleWalletSchema, configureItemSaleSchema, itemSaleAllocationParamsSchema, itemSaleChildParamsSchema, itemSaleFundParamsSchema, itemSaleTransactionParamsSchema, reverseItemSaleWalletAllocationSchema, updateItemSalePriceSchema } from "./item-sale.schema.js";
-import { adjustItemSaleStock, allocateItemSaleWallet, configureItemSale, getItemSaleConfig, getItemSaleWalletFund, getItemSaleWalletSummary, retryItemSalePurchase, reverseItemSaleWalletAllocation, updateItemSalePrice } from "./item-sale.service.js";
+import { adjustItemSaleStock, allocateItemSaleWallet, configureItemSale, configureStandaloneItemSale, getItemSaleConfig, getItemSaleWalletFund, getItemSaleWalletSummary, retryItemSalePurchase, reverseItemSaleWalletAllocation, updateItemSalePrice } from "./item-sale.service.js";
 
 export async function detail(req: Request, res: Response) {
   const { childId } = itemSaleChildParamsSchema.parse(req.params);
@@ -9,6 +10,10 @@ export async function detail(req: Request, res: Response) {
 export async function configure(req: Request, res: Response) {
   const { childId } = itemSaleChildParamsSchema.parse(req.params);
   res.status(201).json(await configureItemSale(childId, configureItemSaleSchema.parse(req.body), req.auth!.userId));
+}
+export async function configureStandalone(req: Request, res: Response) {
+  const eventCodeId = z.string().uuid().parse(req.params.eventCodeId);
+  res.status(201).json(await configureStandaloneItemSale(eventCodeId, configureItemSaleSchema.parse(req.body), req.auth!.userId));
 }
 export async function price(req: Request, res: Response) {
   const { childId } = itemSaleChildParamsSchema.parse(req.params);

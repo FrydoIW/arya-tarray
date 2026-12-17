@@ -3,6 +3,7 @@ import { prisma } from "../../../lib/prisma.js";
 import { HttpError } from "../../../lib/http.js";
 import { countOccupiedChildSlots, businessDayUtcStart } from "../../member/time-based/time-based-child-domain.js";
 import type { ChildExecuteInput, ChildValueInput } from "./event-code-child.schema.js";
+import { lockEventCodeRows } from "./event-opening-balance.js";
 
 const childSelect = {
   id: true,
@@ -15,6 +16,10 @@ const childSelect = {
   capacity: true,
   unitAmount: true,
   durationMonths: true,
+  standaloneItem: true,
+  initialAccumulatedProfit: true,
+  lastProfitCalculationDate: true,
+  initialProfitRemark: true,
   itemSaleConfig: { select: { unitPrice: true, stockOnHand: true, version: true } },
   createdAt: true,
   updatedAt: true,
@@ -44,8 +49,9 @@ const childSelect = {
 
 export type EventCodeChildRecord = Awaited<ReturnType<typeof prisma.eventCodeChild.findMany>>[number];
 
-export function listEventCodeChildren() {
+export function listEventCodeChildren(includeStandalone = false) {
   return prisma.eventCodeChild.findMany({
+    where: includeStandalone ? undefined : { standaloneItem: false },
     select: childSelect,
     orderBy: [{ eventCode: { code: "asc" } }, { displayOrder: "asc" }, { childCode: "asc" }, { childName: "asc" }]
   });
@@ -124,14 +130,14 @@ export async function applyChildChangesAtomic(input: {
     const existing = updatedIds.length
       ? await tx.eventCodeChild.findMany({
           where: { id: { in: updatedIds } },
-          select: { id: true, eventCodeId: true, capacity: true, unitAmount: true, durationMonths: true, childCode: true }
+          select: { id: true, eventCodeId: true, capacity: true, unitAmount: true, durationMonths: true, childCode: true, standaloneItem: true }
         })
       : [];
     const existingById = new Map(existing.map((item) => [item.id, item]));
 
     for (const update of input.updates) {
       const current = existingById.get(update.id);
-      if (!current) throw new HttpError(404, "Salah satu Child yang diubah tidak ditemukan");
+      if (!current || current.standaloneItem) throw new HttpError(404, "Child not found");
       if (current.eventCodeId !== update.input.eventCodeId) {
         throw new HttpError(409, "A Child cannot be moved to another Event Code. Deactivate it and create a new Child instead.");
       }
@@ -141,6 +147,14 @@ export async function applyChildChangesAtomic(input: {
       ...input.creates.map((item) => item.eventCodeId),
       ...input.updates.map((item) => item.input.eventCodeId)
     ])];
+    const deleting = input.deletes.length ? await tx.eventCodeChild.findMany({
+      where: { id: { in: input.deletes } },
+      select: { eventCodeId: true, standaloneItem: true, initialAccumulatedProfit: true, _count: { select: { initialProfitHistory: true } } }
+    }) : [];
+    if (deleting.some(child => child.standaloneItem || child.initialAccumulatedProfit != null || child._count.initialProfitHistory > 0)) {
+      throw new HttpError(409, "An item owned by its parent or a child with profit history cannot be deleted here.");
+    }
+    await lockEventCodeRows(tx, [...parentIds, ...deleting.map(child => child.eventCodeId)]);
     if (parentIds.length) {
       const parents = await tx.eventCode.findMany({
         where: { id: { in: parentIds } },
@@ -214,6 +228,14 @@ export async function applyChildChangesAtomic(input: {
       codeOwners.set(key, `create-${index}`);
     });
 
+    // A previously standalone item becomes a named variant when another item is
+    // added. Its identity, stock, and purchase history stay on the same row.
+    const parentsReceivingChildren = [...new Set(input.creates.map(child => child.eventCodeId))];
+    await tx.eventCodeChild.updateMany({
+      where: { eventCodeId: { in: parentsReceivingChildren }, standaloneItem: true },
+      data: { standaloneItem: false, updatedById: input.userId }
+    });
+
     if (input.deletes.length > 0) {
       await tx.eventCodeChild.deleteMany({ where: { id: { in: input.deletes } } });
     }
@@ -276,6 +298,7 @@ export async function applyChildChangesAtomic(input: {
     }
 
     return tx.eventCodeChild.findMany({
+      where: { standaloneItem: false },
       select: childSelect,
       orderBy: [{ eventCode: { code: "asc" } }, { displayOrder: "asc" }, { childCode: "asc" }, { childName: "asc" }]
     });

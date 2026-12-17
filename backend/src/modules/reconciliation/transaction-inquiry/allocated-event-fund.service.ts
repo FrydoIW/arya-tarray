@@ -8,22 +8,23 @@ const add = (map: Map<string, Prisma.Decimal>, key: string, amount: Prisma.Decim
 /** Evidence reconciliation only. Caller supplies the report's repeatable-read transaction. */
 export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   baseline: Baseline; start: Date; end: Date; postingCutoff: Date; currencySupported: boolean;
+  movementFrom?: Date;
   bankFilter: boolean; allBanksMatched: boolean; matchedBankIds: Set<string>; itemEvidenceComplete: boolean;
 }) {
   const opening = input.baseline.baseline;
-  const from = opening?.effectiveDate ?? input.start;
+  const from = input.movementFrom ?? opening?.effectiveDate ?? input.start;
   const [events, receipts, time, campaign, overflow, transfers, itemEntries, purchases, standardAllocations] = await Promise.all([
     tx.eventCode.findMany({ select: { id: true, eventType: true } }),
     tx.bankTransaction.findMany({ where: { status: "FINALIZED", OR: [{ reconciliationExcludedAt: null }, { exclusionCategory: "VALID_BANK_ALLOCATION_EXCLUDED" }],
       transactionDate: { gte: from, lt: input.end }, statementUpload: { status: { not: "WITHDRAWN" } } },
-      select: { id: true, eventCodeId: true, originalAmount: true, sourceType: true, transactionDate: true, reconciliationExcludedAt: true,
+      select: { id: true, eventCodeId: true, eventCodeChildId: true, originalAmount: true, sourceType: true, transactionDate: true, reconciliationExcludedAt: true,
         memberIdentity: { select: { memberId: true, verificationStatus: true } },
         statementUpload: { select: { bankAccountId: true, bankAccount: { select: { currencyCode: true } } } } } }),
     tx.memberEventBalanceLedger.findMany({ where: { entryStatus: "ACTIVE", effectiveDate: { lt: input.end } },
-      include: { subscription: { select: { eventCodeId: true, memberId: true } },
+      include: { subscription: { select: { eventCodeId: true, eventCodeChildId: true, memberId: true } },
         coverage: { select: { subscriptionId: true, coverageStatus: true, amountApplied: true } } } }),
     tx.memberEventCampaignAllocation.findMany({ where: { allocationStatus: "ACTIVE", effectiveDate: { gte: from, lt: input.end } },
-      include: { eventCampaign: { select: { eventCodeId: true } } } }),
+      include: { eventCampaign: { select: { eventCodeId: true } }, bankTransaction: { select: { eventCodeChildId: true } } } }),
     tx.memberEventCampaignWalletLedger.findMany({ where: { entryStatus: "ACTIVE", effectiveDate: { lt: input.end } },
       include: { eventCampaign: { select: { eventCodeId: true } } } }),
     tx.memberEventCarryTransfer.findMany({ where: { effectiveDate: { gte: from, lt: input.end } },
@@ -43,6 +44,16 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   const sourceCount = new Map<string, number>();
   const sourceApplied = new Map<string, Prisma.Decimal>();
   const accountIds = new Map<string, Set<string>>();
+  const childIncome = new Map<string, Prisma.Decimal>(), childPeriodIncome = new Map<string, Prisma.Decimal>();
+  const childExpense = new Map<string, Prisma.Decimal>(), childPeriodExpense = new Map<string, Prisma.Decimal>();
+  function addIncome(eventId: string, childId: string | null | undefined, amount: Prisma.Decimal, inPeriod: boolean) {
+    add(income, eventId, amount);
+    if (inPeriod) add(periodIncome, eventId, amount);
+    if (childId) {
+      add(childIncome, childId, amount);
+      if (inPeriod) add(childPeriodIncome, childId, amount);
+    }
+  }
   let unassigned = zero, unresolvedExpense = zero;
   for (const row of receipts) {
     if (row.statementUpload.bankAccount.currencyCode !== "IDR") continue;
@@ -58,6 +69,10 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     else {
       add(expense, id, row.originalAmount.negated());
       if (row.transactionDate! >= input.start) add(periodExpense, id, row.originalAmount.negated());
+      if (row.eventCodeChildId) {
+        add(childExpense, row.eventCodeChildId, row.originalAmount.negated());
+        if (row.transactionDate! >= input.start) add(childPeriodExpense, row.eventCodeChildId, row.originalAmount.negated());
+      }
     }
   }
   for (const row of time) {
@@ -76,14 +91,12 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     } else if (row.entryType === "COVERAGE_USE") {
       if (!row.coverage || row.coverage.coverageStatus !== "ACTIVE" || row.coverage.subscriptionId !== row.subscriptionId
         || !row.coverage.amountApplied?.equals(row.amountDelta.negated())) issue.set(id, "COVERAGE_ALLOCATION_MISMATCH");
-      add(income, id, row.amountDelta.negated());
-      if (row.effectiveDate >= input.start) add(periodIncome, id, row.amountDelta.negated());
+      addIncome(id, row.subscription.eventCodeChildId, row.amountDelta.negated(), row.effectiveDate >= input.start);
     } else if (!["TRANSFER_IN", "TRANSFER_OUT"].includes(row.entryType)) issue.set(id, "UNKNOWN_TIME_LEDGER_TYPE");
   }
   for (const row of campaign) {
     const id = row.eventCampaign.eventCodeId;
-    add(income, id, row.amountDelta);
-    if (row.effectiveDate >= input.start) add(periodIncome, id, row.amountDelta);
+    addIncome(id, row.bankTransaction?.eventCodeChildId, row.amountDelta, row.effectiveDate >= input.start);
     if (row.allocationType === "DIRECT_CONTRIBUTION") {
       if (!row.bankTransactionId || receiptsById.get(row.bankTransactionId)?.eventCodeId !== id) issue.set(id, "CAMPAIGN_ALLOCATION_SOURCE_MISSING");
       if (row.bankTransactionId) {
@@ -152,29 +165,33 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     const stockBefore = row.inventoryMovements.filter(entry => entry.createdAt < postingStart).reduce((sum, entry) => sum + entry.quantityDelta, 0);
     if (stock === 0) {
       if (!applied.equals(zero)) add(itemReserved, row.eventCodeId, applied);
-      add(income, row.eventCodeId, baselineApplied.negated());
-      if (stockBefore < 0) add(periodIncome, row.eventCodeId, (purchasePriorApplied.get(row.id) ?? zero).negated());
+      addIncome(row.eventCodeId, row.eventCodeChildId, baselineApplied.negated(), false);
+      if (stockBefore < 0) {
+        const reversal = (purchasePriorApplied.get(row.id) ?? zero).negated();
+        add(periodIncome, row.eventCodeId, reversal);
+        add(childPeriodIncome, row.eventCodeChildId, reversal);
+      }
       continue;
     }
     const snapshot = purchaseSnapshots.get(row.id)
       ?? (row.updatedAt < input.postingCutoff ? row.totalAmount : null);
     if (!snapshot || !applied.equals(snapshot) || stock >= 0)
       issue.set(row.eventCodeId, "PURCHASE_LEDGER_OR_INVENTORY_MISMATCH");
-    add(income, row.eventCodeId, applied.minus(baselineApplied));
-    add(periodIncome, row.eventCodeId, applied.minus(stockBefore < 0 ? purchasePriorApplied.get(row.id) ?? zero : zero));
+    addIncome(row.eventCodeId, row.eventCodeChildId, applied.minus(baselineApplied), false);
+    const currentPeriodApplied = applied.minus(stockBefore < 0 ? purchasePriorApplied.get(row.id) ?? zero : zero);
+    add(periodIncome, row.eventCodeId, currentPeriodApplied);
+    add(childPeriodIncome, row.eventCodeChildId, currentPeriodApplied);
   }
   const result = events.map(event => {
     const id = event.id;
     const relevant = (receiptsByEvent.get(id) ?? []).filter(row => row.originalAmount.gt(0));
     if (event.eventType === "STANDARD") {
-      const direct = relevant.reduce((sum, row) => sum.plus(row.originalAmount), zero);
-      add(income, id, direct);
-      add(periodIncome, id, relevant.filter(row => row.transactionDate! >= input.start).reduce((sum, row) => sum.plus(row.originalAmount), zero));
+      for (const row of relevant) addIncome(id, row.eventCodeChildId, row.originalAmount, row.transactionDate! >= input.start);
     } else if (event.eventType === "TIME_BASED" || event.eventType === "CAMPAIGN") {
       for (const row of relevant) if (sourceCount.get(row.id) !== 1 || !sourceApplied.get(row.id)?.equals(row.originalAmount))
         issue.set(id, "ALLOCATION_RECEIPT_COVERAGE_INCOMPLETE");
     }
-    if (event.eventType === "ITEM_SALE" && (!input.itemEvidenceComplete))
+    if (event.eventType === "ITEM_SALE" && (!input.itemEvidenceComplete || itemEntries.length > 20000))
       issue.set(id, "ITEM_POSTING_HISTORY_INCOMPLETE");
     const applied = income.get(id) ?? zero, held = wallet.get(id) ?? zero;
     if (!(source.get(id) ?? zero).plus(transferNet.get(id) ?? zero).equals(applied.plus(held).plus(itemReserved.get(id) ?? zero)))
@@ -185,6 +202,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     const closingVerified = movementVerified && input.baseline.status === "VERIFIED" && baselineLine != null;
     const movement = (periodIncome.get(id) ?? zero).minus(periodExpense.get(id) ?? zero);
     return { eventCodeId: id, allocatedIncome: applied.toFixed(2), expense: (expense.get(id) ?? zero).toFixed(2),
+      periodIncome: (periodIncome.get(id) ?? zero).toFixed(2), periodExpense: (periodExpense.get(id) ?? zero).toFixed(2),
       wallet: held.toFixed(2), pendingAllocation: (itemReserved.get(id) ?? zero).toFixed(2), periodAllocatedMovement: movement.toFixed(2),
       periodMovementStatus: movementVerified ? "VERIFIED" as const : "UNVERIFIED" as const,
       allocatedFundClosing: closingVerified ? baselineLine!.amount.plus(applied).minus(expense.get(id) ?? zero).toFixed(2) : null,
@@ -195,5 +213,6 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   });
   const initialUnallocated = opening?.lines.find(row => row.kind === "UNALLOCATED")?.amount;
   const unallocated = input.baseline.status === "VERIFIED" && initialUnallocated ? initialUnallocated.plus(unassigned) : null;
-  return { events: result, unresolvedUnassignedExpense: unresolvedExpense.toFixed(2), unallocatedFund: unallocated?.toFixed(2) ?? null };
+  return { events: result, childIncome, childPeriodIncome, childExpense, childPeriodExpense,
+    unresolvedUnassignedExpense: unresolvedExpense.toFixed(2), unallocatedFund: unallocated?.toFixed(2) ?? null };
 }

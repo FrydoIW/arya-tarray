@@ -125,20 +125,20 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     },
     {
       key: "eventCodeChildId", header: "Child", minWidth: "170px",
-      editable: (row) => props.canEdit && !row.originalAmount.startsWith("-") && row.requiresClassification && Boolean(row.eventCodeId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
+      editable: (row) => props.canEdit && (row.requiresClassification || row.originalAmount.startsWith("-")) && Boolean(row.eventCodeId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
       getValue: (row) => row.eventCodeChildId ?? "",
       renderEditor: ({ row, value, onChange }) => {
         const originalChildId = props.originalById.get(row.id)?.eventCodeChildId ?? null;
         const eligible = detail.eventCodeChildren.filter((child) => child.eventCodeId === row.eventCodeId && (child.activeFlag || child.id === originalChildId || child.id === row.eventCodeChildId));
         if (eligible.length === 0) return <span className={styles.notApplicableText}>—</span>;
-        return <Select className={styles.eventSelect} value={String(value ?? "")} disabled={!props.canEdit || props.busy} onChange={(event) => onChange(event.target.value || null)} aria-label={`Child row ${row.rowNo || "manual"}`}><option value="">Select Child...</option>{eligible.map((child) => <option value={child.id} key={child.id}>{child.childCode} - {child.childName}{!child.activeFlag ? " (historical)" : ""}</option>)}</Select>;
+        return <Select className={styles.eventSelect} value={String(value ?? "")} disabled={!props.canEdit || props.busy} onChange={(event) => onChange(event.target.value || null)} aria-label={`Child row ${row.rowNo || "manual"}`}><option value="">{row.originalAmount.startsWith("-") ? "Shared event expense" : "Select Child..."}</option>{eligible.map((child) => <option value={child.id} key={child.id}>{child.childCode} - {child.childName}{!child.activeFlag ? " (historical)" : ""}</option>)}</Select>;
       },
       render: (row) => {
-        if (row.originalAmount.startsWith("-") || !row.requiresClassification || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
+        if ((!row.requiresClassification && !row.originalAmount.startsWith("-")) || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
         const parentChildren = detail.eventCodeChildren.filter((child) => child.eventCodeId === row.eventCodeId);
         if (parentChildren.length === 0) return <span className={styles.notApplicableText}>—</span>;
         const current = detail.eventCodeChildren.find((child) => child.id === row.eventCodeChildId) ?? null;
-        return <span className={current ? styles.finalEvent : styles.noMatch}>{getChildLabel(current) ?? "Select Child..."}</span>;
+        return <span className={current ? styles.finalEvent : styles.noMatch}>{getChildLabel(current) ?? (row.originalAmount.startsWith("-") ? "Shared event expense" : "Select Child...")}</span>;
       }
     },
     {

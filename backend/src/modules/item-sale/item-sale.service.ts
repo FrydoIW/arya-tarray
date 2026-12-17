@@ -414,7 +414,24 @@ async function requireItemChild(tx: Tx, childId: string) {
 }
 
 export function configureItemSale(childId: string, input: ConfigureItemSaleInput, userId: string) {
+  return memberTransaction(tx => configureItemInventory(tx, childId, input, userId));
+}
+
+export function configureStandaloneItemSale(eventCodeId: string, input: ConfigureItemSaleInput, userId: string) {
   return memberTransaction(async tx => {
+    await tx.$queryRaw`SELECT event_code_id FROM arya_event_code WHERE event_code_id = ${eventCodeId} FOR UPDATE`;
+    const event = await tx.eventCode.findUnique({ where: { id: eventCodeId }, include: { children: { select: { id: true } } } });
+    if (!event || event.eventType !== "ITEM_SALE" || !event.activeFlag) throw new HttpError(400, "Choose an active ITEM_SALE Event Code.");
+    if (event.children.length) throw new HttpError(409, "Inventory already belongs to this Event Code or its items. Reload Item Sale.");
+    const item = await tx.eventCodeChild.create({ data: {
+      eventCodeId, standaloneItem: true, childCode: event.code, childName: event.eventName,
+      createdById: userId, updatedById: userId
+    }, select: { id: true } });
+    return configureItemInventory(tx, item.id, input, userId);
+  });
+}
+
+async function configureItemInventory(tx: Tx, childId: string, input: ConfigureItemSaleInput, userId: string) {
     const child = await requireItemChild(tx, childId);
     if (child.itemSaleConfig) throw new HttpError(409, "ITEM_SALE configuration already exists. Use price or stock adjustment actions.");
     const duplicate = await tx.itemSaleInventoryMovement.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { eventCodeChildId: true } });
@@ -428,7 +445,6 @@ export function configureItemSale(childId: string, input: ConfigureItemSaleInput
       unitPrice: config.unitPrice.toString(), stockOnHand: config.stockOnHand, version: config.version
     }, reason: input.reason, userId });
     return getItemSaleConfigRecord(tx, child.id);
-  });
 }
 
 async function getItemSaleConfigRecord(tx: Tx, childId: string) {
