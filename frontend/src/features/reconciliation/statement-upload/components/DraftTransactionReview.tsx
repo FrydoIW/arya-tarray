@@ -384,7 +384,7 @@ export function DraftTransactionReview({
           <Select
             className={styles.eventSelect}
             value={row.eventCodeChildId ?? ""}
-            disabled={disabled}
+            disabled={disabled || (row.eventCampaignId != null && campaigns.some(item => item.id === row.eventCampaignId && item.eventCodeChildId != null))}
             onChange={(event) => onFinalEventChange(row.id, row.eventCodeId ?? null, event.target.value || null, row.eventCampaignId ?? null)}
             aria-label={`Child row ${row.rowNo}`}
           >
@@ -435,9 +435,9 @@ export function DraftTransactionReview({
         }
         if (event?.eventType !== "CAMPAIGN") return <span className={styles.notApplicableText}>—</span>;
         const eligible = campaigns.filter((item) => item.eventCodeId === row.eventCodeId && ((item.activeFlag && (!item.startDate || row.transactionDate.slice(0, 10) >= item.startDate) && (!item.endDate || row.transactionDate.slice(0, 10) <= item.endDate)) || item.id === row.eventCampaignId));
-        return <Select className={styles.eventSelect} value={row.eventCampaignId ?? ""} disabled={disabled} onChange={(event) => onFinalEventChange(row.id, row.eventCodeId ?? null, row.eventCodeChildId ?? null, event.target.value || null)} aria-label={`Campaign row ${row.rowNo}`}>
+        return <Select className={styles.eventSelect} value={row.eventCampaignId ?? ""} disabled={disabled} onChange={(event) => { const selected = campaigns.find(item => item.id === event.target.value); onFinalEventChange(row.id, row.eventCodeId ?? null, selected?.eventCodeChildId ?? null, event.target.value || null); }} aria-label={`Campaign row ${row.rowNo}`}>
           <option value="">Select Campaign...</option>
-          {eligible.map((item) => <option key={item.id} value={item.id}>{item.campaignName}{!item.activeFlag ? " (historical)" : ""}</option>)}
+          {eligible.map((item) => <option key={item.id} value={item.id}>{item.campaignName}{item.eventCodeChildId ? ` · ${eventCodeChildren.find(child => child.id === item.eventCodeChildId)?.childName ?? "Child"}` : ""}{!item.activeFlag ? " (historical)" : ""}</option>)}
         </Select>;
       }
     },

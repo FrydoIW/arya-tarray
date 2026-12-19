@@ -392,6 +392,7 @@ model EventInitialProfitHistory {
 model EventCampaign {
   id           String    @id @default(uuid()) @map("event_campaign_id") @db.Char(36)
   eventCodeId  String    @map("event_code_id") @db.Char(36)
+  eventCodeChildId String? @map("event_code_child_id") @db.Char(36)
   campaignName String    @map("campaign_name") @db.VarChar(200)
   startDate    DateTime? @map("start_date") @db.Date
   endDate      DateTime? @map("end_date") @db.Date
@@ -404,6 +405,7 @@ model EventCampaign {
   updatedById  String?   @map("updated_by") @db.Char(36)
 
   eventCode                   EventCode                          @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_event_code")
+  eventCodeChild              EventCodeChild?                    @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_child_parent")
   createdBy                   User?                              @relation("EventCampaignCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_created_by")
   updatedBy                   User?                              @relation("EventCampaignUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_updated_by")
   transactions                BankTransaction[]
@@ -416,6 +418,7 @@ model EventCampaign {
   sourceCarryTransfers        MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferSourceCampaign")
 
   @@index([eventCodeId, activeFlag], map: "idx_event_campaign_event_active")
+  @@index([eventCodeChildId, eventCodeId], map: "idx_event_campaign_child_parent")
   @@index([startDate, endDate], map: "idx_event_campaign_period")
   @@index([createdById], map: "idx_event_campaign_created_by")
   @@index([updatedById], map: "idx_event_campaign_updated_by")
@@ -470,6 +473,7 @@ model EventCodeChild {
   updatedById    String?  @map("updated_by") @db.Char(36)
 
   eventCode                  EventCode                      @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_event_code")
+  campaigns                  EventCampaign[]
   createdBy                  User?                          @relation("EventCodeChildCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_created_by")
   updatedBy                  User?                          @relation("EventCodeChildUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_updated_by")
   transactions               BankTransaction[]

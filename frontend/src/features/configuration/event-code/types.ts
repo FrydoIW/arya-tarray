@@ -76,6 +76,8 @@ export type { EventType };
 export type EventCampaign = {
   id: string;
   eventCodeId: string;
+    eventCodeChildId: string | null;
+    eventCodeChild?: { id: string; childCode: string; childName: string } | null;
   campaignName: string;
   eventCode: { id: string; code: string; eventName: string };
   startDate: string | null;
@@ -93,7 +95,7 @@ export type EventCampaign = {
   remark: string | null;
 };
 
-export type CampaignInput = Pick<EventCampaign, "eventCodeId" | "campaignName" | "startDate" | "endDate" | "targetAmount" | "activeFlag" | "remark">;
+export type CampaignInput = Pick<EventCampaign, "eventCodeId" | "eventCodeChildId" | "campaignName" | "startDate" | "endDate" | "targetAmount" | "activeFlag" | "remark">;
 
 export type EventTimeRule = {
   eventCodeId: string;

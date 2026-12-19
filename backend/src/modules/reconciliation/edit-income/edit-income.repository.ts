@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import { storedTransactionIsExpense, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
-import { assertCampaignClassification } from "../campaign-classification.js";
+import { assertCampaignClassification, campaignChildId } from "../campaign-classification.js";
 import { resolveTimeBasedUnits, selectTimeBasedClassificationRule } from "../time-based-classification.js";
 import { assertConfirmedItemSaleUnchanged } from "../../item-sale/item-sale.service.js";
 import { assertChildClassification, selectSingleEligibleChild } from "../event-child-classification.js";
@@ -129,7 +129,7 @@ export async function loadEditIncomeDetailRecord(statementId: string) {
         { activeFlag: true, eventCode: { activeFlag: true } },
         { transactions: { some: { statementUploadId: statementId } } }
       ] },
-      select: { id: true, eventCodeId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
+      select: { id: true, eventCodeId: true, eventCodeChildId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
       orderBy: [{ activeFlag: "desc" }, { startDate: "desc" }, { campaignName: "asc" }]
     }),
     prisma.eventCodeChild.findMany({
@@ -258,7 +258,7 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
     ))];
     const [selectedEvents, selectedCampaigns, selectedChildren] = await Promise.all([
       tx.eventCode.findMany({ where: { id: { in: selectedEventIds } }, select: { id: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } }),
-      tx.eventCampaign.findMany({ where: { id: { in: selectedCampaignIds } }, select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true } }),
+      tx.eventCampaign.findMany({ where: { id: { in: selectedCampaignIds } }, select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true } }),
       tx.eventCodeChild.findMany({
         where: { eventCodeId: { in: selectedEventIds } },
         select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true,
@@ -294,7 +294,8 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
         const event = requested.eventCodeId ? selectedEventById.get(requested.eventCodeId) ?? null : null;
         if (requested.direction === "INCOMING" && event?.eventType === "TIME_BASED") throw new HttpError(400, "TIME_BASED Event Codes are not available for manual adjustments because they have no MemberIdentity for sponsorship allocation.");
         const children = requested.eventCodeId ? childrenByParent.get(requested.eventCodeId) ?? [] : [];
-        const childId = requested.eventCodeChildId ?? null;
+        const campaign = requested.eventCampaignId ? selectedCampaignById.get(requested.eventCampaignId) ?? null : null;
+        const childId = requested.direction === "INCOMING" && campaign ? campaignChildId(campaign, requested.eventCodeChildId ?? null) : requested.eventCodeChildId ?? null;
         const child = childId ? children.find((item) => item.id === childId) ?? null : null;
         assertChildClassification({
           eventCode: event,
@@ -381,7 +382,8 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       });
       const event = requested.eventCodeId ? selectedEventById.get(requested.eventCodeId) ?? null : null;
       const children = requested.eventCodeId ? childrenByParent.get(requested.eventCodeId) ?? [] : [];
-      const childId = requested.eventCodeChildId ?? null;
+      const campaign = requested.eventCampaignId ? selectedCampaignById.get(requested.eventCampaignId) ?? null : null;
+      const childId = requiresClassification && campaign ? campaignChildId(campaign, requested.eventCodeChildId ?? null) : requested.eventCodeChildId ?? null;
       const child = childId ? children.find((item) => item.id === childId) ?? null : null;
       assertChildClassification({
         eventCode: event,

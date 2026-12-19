@@ -6,6 +6,7 @@ import { assertCampaignParentActive, assertCampaignPeriodContainsTransactions } 
 export const campaignSelect = {
   id: true,
   eventCodeId: true,
+  eventCodeChildId: true,
   campaignName: true,
   startDate: true,
   endDate: true,
@@ -15,7 +16,8 @@ export const campaignSelect = {
   createdAt: true,
   updatedAt: true,
   updatedBy: { select: { id: true, fullName: true } },
-  eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } }
+  eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } },
+  eventCodeChild: { select: { id: true, childCode: true, childName: true } }
 } as const;
 
 export function officialCampaignAmountWhere(ids: string[]): Prisma.BankTransactionWhereInput {
@@ -44,18 +46,18 @@ export async function listCampaignRecords(options: { activeRelevantFrom?: Date; 
 }
 
 export async function applyCampaignChangesAtomic(input: {
-  creates: Array<{ eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; targetAmount: string | null; activeFlag: boolean; remark: string | null }>;
-  updates: Array<{ id: string; input: { eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; targetAmount: string | null; activeFlag: boolean; remark: string | null } }>;
+  creates: Array<{ eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; targetAmount: string | null; activeFlag: boolean; remark: string | null }>;
+  updates: Array<{ id: string; input: { eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; targetAmount: string | null; activeFlag: boolean; remark: string | null } }>;
   userId: string;
 }) {
   return prisma.$transaction(async (tx) => {
     const updatedIds = input.updates.map((item) => item.id);
     if (new Set(updatedIds).size !== updatedIds.length) throw new HttpError(400, "Duplicate Campaign update");
-    const existing = updatedIds.length ? await tx.eventCampaign.findMany({ where: { id: { in: updatedIds } }, select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true } }) : [];
+    const existing = updatedIds.length ? await tx.eventCampaign.findMany({ where: { id: { in: updatedIds } }, select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true } }) : [];
     if (existing.length !== updatedIds.length) throw new HttpError(404, "One or more Campaigns no longer exist");
-    const existingById = new Map(existing.map((item) => [item.id, item.eventCodeId]));
-    if (input.updates.some((item) => existingById.get(item.id) !== item.input.eventCodeId)) {
-      throw new HttpError(400, "A Campaign cannot move to another Event Code");
+    const existingById = new Map(existing.map((item) => [item.id, item]));
+    if (input.updates.some((item) => existingById.get(item.id)?.eventCodeId !== item.input.eventCodeId || existingById.get(item.id)?.eventCodeChildId !== item.input.eventCodeChildId)) {
+      throw new HttpError(400, "A Campaign cannot move to another Event Code or Child");
     }
     const eventIds = [...new Set([...input.creates.map((item) => item.eventCodeId), ...input.updates.map((item) => item.input.eventCodeId)])];
     const eventCodes = await tx.eventCode.findMany({ where: { id: { in: eventIds }, eventType: "CAMPAIGN" }, select: { id: true, activeFlag: true } });
@@ -63,6 +65,12 @@ export async function applyCampaignChangesAtomic(input: {
     const activeEventIds = new Set(eventCodes.filter((item) => item.activeFlag).map((item) => item.id));
     if (input.creates.some((item) => !activeEventIds.has(item.eventCodeId))) {
       throw new HttpError(400, "New Campaigns require an active Event Code");
+    }
+    const children = await tx.eventCodeChild.findMany({ where: { eventCodeId: { in: eventIds }, standaloneItem: false }, select: { id: true, eventCodeId: true, activeFlag: true } });
+    for (const create of input.creates) {
+      const eventChildren = children.filter(child => child.eventCodeId === create.eventCodeId);
+      if (eventChildren.length ? !create.eventCodeChildId || !eventChildren.some(child => child.id === create.eventCodeChildId && child.activeFlag) : create.eventCodeChildId !== null)
+        throw new HttpError(409, "Select an active Child for this Campaign Event Code, or use the parent when it has no Children.");
     }
     const dateChangedIds = input.updates.filter(update => {
       const before = existing.find(row => row.id === update.id)!;
@@ -96,6 +104,7 @@ export async function applyCampaignChangesAtomic(input: {
       await tx.eventCampaign.create({
         data: {
           eventCodeId: create.eventCodeId,
+          eventCodeChildId: create.eventCodeChildId,
           campaignName: create.campaignName,
           startDate: create.startDate ? new Date(`${create.startDate}T00:00:00.000Z`) : null,
           endDate: create.endDate ? new Date(`${create.endDate}T00:00:00.000Z`) : null,

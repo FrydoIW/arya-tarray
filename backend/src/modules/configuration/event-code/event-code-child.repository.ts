@@ -167,6 +167,9 @@ export async function applyChildChangesAtomic(input: {
         if (!parent.activeFlag) {
           throw new HttpError(409, `Event Code ${parent.code} is inactive. Activate it before creating a Child.`);
         }
+        if (parent.eventType === "CAMPAIGN" && await tx.eventCampaign.count({ where: { eventCodeId: parent.id, eventCodeChildId: null, activeFlag: true } })) {
+          throw new HttpError(409, `Event Code ${parent.code} has an active parent Campaign. Close it before creating a Child.`);
+        }
         if (create.capacity !== null && parent.eventType !== "TIME_BASED") {
           throw new HttpError(409, `Event Code ${parent.code} bukan TIME_BASED. Subscription capacity hanya berlaku untuk child TIME_BASED.`);
         }

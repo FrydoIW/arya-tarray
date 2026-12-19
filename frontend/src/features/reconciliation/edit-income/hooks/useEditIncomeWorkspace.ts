@@ -270,6 +270,7 @@ export function useEditIncomeWorkspace() {
       transaction.id === transactionId ? {
         ...transaction,
         [field]: value,
+        ...(field === "eventCampaignId" ? { eventCodeChildId: detail?.campaigns.find(campaign => campaign.id === value)?.eventCodeChildId ?? null } : {}),
         ...(field === "eventCodeId" && value !== transaction.eventCodeId ? { eventCodeChildId: null, eventCampaignId: null } : {})
       } : transaction
     ));

@@ -4,6 +4,7 @@ import { isValidPeriodDate } from "../../../lib/period.js";
 const date = z.string().refine(isValidPeriodDate, "Date must use YYYY-MM-DD format").nullable();
 export const campaignValueSchema = z.object({
   eventCodeId: z.string().uuid(),
+  eventCodeChildId: z.string().uuid().nullable().default(null),
   campaignName: z.string().trim().min(1).max(200),
   startDate: date,
   endDate: date,

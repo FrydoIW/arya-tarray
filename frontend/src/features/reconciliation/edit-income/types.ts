@@ -58,7 +58,7 @@ export type EditIncomeEventCode = {
   timeRule?: { unitAmount: string; durationMonths: number; activeFlag: boolean } | null;
 };
 
-export type EditIncomeCampaign = { id: string; eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+export type EditIncomeCampaign = { id: string; eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
 
 export type EditIncomeEventCodeChild = {
   id: string;

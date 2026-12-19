@@ -24,7 +24,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
       include: { subscription: { select: { eventCodeId: true, eventCodeChildId: true, memberId: true } },
         coverage: { select: { subscriptionId: true, coverageStatus: true, amountApplied: true } } } }),
     tx.memberEventCampaignAllocation.findMany({ where: { allocationStatus: "ACTIVE", effectiveDate: { gte: from, lt: input.end } },
-      include: { eventCampaign: { select: { eventCodeId: true } }, bankTransaction: { select: { eventCodeChildId: true } } } }),
+      include: { eventCampaign: { select: { eventCodeId: true, eventCodeChildId: true } }, bankTransaction: { select: { eventCodeChildId: true } } } }),
     tx.memberEventCampaignWalletLedger.findMany({ where: { entryStatus: "ACTIVE", effectiveDate: { lt: input.end } },
       include: { eventCampaign: { select: { eventCodeId: true } } } }),
     tx.memberEventCarryTransfer.findMany({ where: { effectiveDate: { gte: from, lt: input.end } },
@@ -96,7 +96,9 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   }
   for (const row of campaign) {
     const id = row.eventCampaign.eventCodeId;
-    addIncome(id, row.bankTransaction?.eventCodeChildId, row.amountDelta, row.effectiveDate >= input.start);
+    if (row.bankTransaction && row.bankTransaction.eventCodeChildId !== row.eventCampaign.eventCodeChildId)
+      issue.set(id, "CAMPAIGN_CHILD_ATTRIBUTION_MISMATCH");
+    addIncome(id, row.eventCampaign.eventCodeChildId, row.amountDelta, row.effectiveDate >= input.start);
     if (row.allocationType === "DIRECT_CONTRIBUTION") {
       if (!row.bankTransactionId || receiptsById.get(row.bankTransactionId)?.eventCodeId !== id) issue.set(id, "CAMPAIGN_ALLOCATION_SOURCE_MISSING");
       if (row.bankTransactionId) {

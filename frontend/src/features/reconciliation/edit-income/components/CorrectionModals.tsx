@@ -50,6 +50,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
   }, [props.defaultDate, props.open]);
 
   const eligibleChildren = props.eventCodeChildren.filter((child) => child.eventCodeId === eventCodeId && child.activeFlag);
+  const campaignChildId = props.campaigns.find(item => item.id === eventCampaignId)?.eventCodeChildId ?? null;
 
   function submit() {
     if (!transactionDate || !description.trim() || !/^\d{1,18}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
@@ -60,7 +61,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
       setError("Final Event is required for an adjustment.");
       return;
     }
-    if (direction === "INCOMING" && eligibleChildren.length > 1 && !eventCodeChildId) {
+    if (direction === "INCOMING" && eligibleChildren.length > 1 && !eventCodeChildId && !campaignChildId) {
       setError("Child selection is required for this Final Event.");
       return;
     }
@@ -84,7 +85,7 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
       description: description.trim(),
       amount,
       eventCodeId,
-      eventCodeChildId: eventCodeChildId || (direction === "INCOMING" && eligibleChildren.length === 1 ? eligibleChildren[0].id : null),
+      eventCodeChildId: campaignChildId || eventCodeChildId || (direction === "INCOMING" && eligibleChildren.length === 1 ? eligibleChildren[0].id : null),
       eventCampaignId: direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" ? eventCampaignId : null,
       itemSaleQuantity: direction === "INCOMING" && selectedEvent?.eventType === "ITEM_SALE" ? Number(itemSaleQuantity) : null,
       remark: remark.trim() || null,
@@ -102,9 +103,9 @@ export function AddAdjustmentModal(props: AddAdjustmentModalProps) {
           <label className={styles.field}><span>Date</span><input type="date" value={transactionDate} disabled={props.disabled} onChange={(event) => setTransactionDate(event.target.value)} /></label>
           <label className={styles.field}><span>Amount</span><MoneyInput value={amount} disabled={props.disabled} placeholder="500000" onValueChange={setAmount} /></label>
           <label className={styles.field}><span>Final Event {direction === "OUTGOING" ? "(optional)" : ""}</span><select value={eventCodeId} disabled={props.disabled} onChange={(event) => { setEventCodeId(event.target.value); setEventCodeChildId(""); setEventCampaignId(""); }}><option value="">{direction === "OUTGOING" ? "Unallocated expense" : "Select Event..."}</option>{props.eventCodes.filter(eventCode => direction === "OUTGOING" || eventCode.eventType !== "TIME_BASED").map((eventCode) => <option value={eventCode.id} key={eventCode.id}>{eventCode.code} - {eventCode.eventName}{eventCode.activeFlag ? "" : " (Inactive)"}</option>)}</select></label>
-          {(direction === "OUTGOING" ? eligibleChildren.length > 0 : eligibleChildren.length > 1) && <label className={styles.field}><span>Child</span><select value={eventCodeChildId} disabled={props.disabled} onChange={(event) => setEventCodeChildId(event.target.value)}><option value="">{direction === "OUTGOING" ? "Shared event expense" : "Select Child..."}</option>{eligibleChildren.map((child) => <option key={child.id} value={child.id}>{child.childCode} - {child.childName}</option>)}</select></label>}
+          {(direction === "OUTGOING" ? eligibleChildren.length > 0 : eligibleChildren.length > 1) && <label className={styles.field}><span>Child</span><select value={campaignChildId ?? eventCodeChildId} disabled={props.disabled || Boolean(campaignChildId)} onChange={(event) => setEventCodeChildId(event.target.value)}><option value="">{direction === "OUTGOING" ? "Shared event expense" : "Select Child..."}</option>{eligibleChildren.map((child) => <option key={child.id} value={child.id}>{child.childCode} - {child.childName}</option>)}</select></label>}
           {direction === "INCOMING" && eligibleChildren.length === 1 && <label className={styles.field}><span>Child</span><input value={`${eligibleChildren[0].childCode} - ${eligibleChildren[0].childName} (auto)`} disabled readOnly /></label>}
-          {direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" && <label className={styles.field}><span>Campaign</span><select value={eventCampaignId} disabled={props.disabled} onChange={(event) => setEventCampaignId(event.target.value)}><option value="">Select Campaign...</option>{props.campaigns.filter((item) => item.eventCodeId === eventCodeId && item.activeFlag && (!item.startDate || transactionDate >= item.startDate) && (!item.endDate || transactionDate <= item.endDate)).map((item) => <option key={item.id} value={item.id}>{item.campaignName}</option>)}</select></label>}
+          {direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "CAMPAIGN" && <label className={styles.field}><span>Campaign</span><select value={eventCampaignId} disabled={props.disabled} onChange={(event) => { const selected = props.campaigns.find(item => item.id === event.target.value); setEventCampaignId(event.target.value); setEventCodeChildId(selected?.eventCodeChildId ?? ""); }}><option value="">Select Campaign...</option>{props.campaigns.filter((item) => item.eventCodeId === eventCodeId && item.activeFlag && (!item.startDate || transactionDate >= item.startDate) && (!item.endDate || transactionDate <= item.endDate)).map((item) => <option key={item.id} value={item.id}>{item.campaignName}{item.eventCodeChildId ? ` · ${eligibleChildren.find(child => child.id === item.eventCodeChildId)?.childName ?? "Child"}` : ""}</option>)}</select></label>}
           {direction === "INCOMING" && props.eventCodes.find((item) => item.id === eventCodeId)?.eventType === "ITEM_SALE" && <label className={styles.field}><span>Quantity</span><input type="number" min={1} step={1} value={itemSaleQuantity} disabled={props.disabled} onChange={event => setItemSaleQuantity(event.target.value)} /></label>}
         </div>
         {direction === "INCOMING" ? <p className={styles.modalHint}>TIME_BASED programs are unavailable for manual adjustments because they require a verified payment identity for sponsorship allocation.</p> : null}

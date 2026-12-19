@@ -10,7 +10,7 @@ import { buildApprovalApproverSnapshot, LEGACY_APPROVAL_SNAPSHOT_MESSAGE } from 
 import { canonicalDatabaseFingerprint, canonicalDuplicateSignature, matchDuplicateTransactions, signedAmountCents } from "./statement-upload.duplicate.js";
 import { centsToDecimalString } from "./statement-upload.classifier.js";
 import { normalizeAccountNumber } from "./statement-upload.parser.js";
-import { assertCampaignClassification, selectSingleEligibleCampaign } from "../campaign-classification.js";
+import { assertCampaignClassification, campaignChildId, selectSingleEligibleCampaign } from "../campaign-classification.js";
 import { resolveTimeBasedUnits, selectTimeBasedClassificationRule } from "../time-based-classification.js";
 import {
   assertChildClassification,
@@ -139,7 +139,7 @@ export async function loadStatementUploadWorkspaceRecords(statementId?: string) 
         { activeFlag: true, eventCode: { activeFlag: true } },
         ...(statementId ? [{ transactions: { some: { statementUploadId: statementId } } }] : [])
       ] },
-      select: { id: true, eventCodeId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
+      select: { id: true, eventCodeId: true, eventCodeChildId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
       orderBy: [{ startDate: "desc" }, { campaignName: "asc" }]
     }),
     prisma.eventCodeChild.findMany({
@@ -406,7 +406,7 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
           const campaignEventCodeIds = classifiedEventCodes.filter((eventCode) => eventCode.eventType === "CAMPAIGN").map((eventCode) => eventCode.id);
           const campaigns = campaignEventCodeIds.length ? await tx.eventCampaign.findMany({
             where: { eventCodeId: { in: campaignEventCodeIds } },
-            select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true }
+            select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true }
           }) : [];
           const classifiedEventCodeById = new Map(classifiedEventCodes.map((eventCode) => [eventCode.id, eventCode]));
           const childRecords = classifiedEventCodeIds.length ? await tx.eventCodeChild.findMany({
@@ -437,10 +437,12 @@ export async function persistParsedStatement(input: PersistParsedStatementInput)
               suffixCode: transaction.suffixCode,
               suggestedEventCodeId: transaction.suggestedEventCodeId,
               eventCodeId: transaction.eventCodeId,
-              eventCodeChildId: selectSingleEligibleChild(
-                transaction.eventCodeId ? classifiedEventCodeById.get(transaction.eventCodeId) ?? null : null,
-                transaction.eventCodeId ? childrenByParent.get(transaction.eventCodeId) ?? [] : []
-              ),
+              eventCodeChildId: (() => {
+                const selectedCampaignId = selectSingleEligibleCampaign({ eventCode: transaction.eventCodeId ? classifiedEventCodeById.get(transaction.eventCodeId) ?? null : null, campaigns, transactionDate: transaction.transactionDate });
+                return selectedCampaignId ? campaigns.find(campaign => campaign.id === selectedCampaignId)?.eventCodeChildId ?? null
+                  : selectSingleEligibleChild(transaction.eventCodeId ? classifiedEventCodeById.get(transaction.eventCodeId) ?? null : null,
+                    transaction.eventCodeId ? childrenByParent.get(transaction.eventCodeId) ?? [] : []);
+              })(),
               eventCampaignId: selectSingleEligibleCampaign({
                 eventCode: transaction.eventCodeId ? classifiedEventCodeById.get(transaction.eventCodeId) ?? null : null,
                 campaigns,
@@ -765,7 +767,7 @@ export async function updateTransactionFinalEventAtomic(input: {
       effectiveChildId = incoming ? childId ?? selectSingleEligibleChild(eventCode, children) : childId;
       const campaign = input.eventCampaignId ? await tx.eventCampaign.findUnique({
         where: { id: input.eventCampaignId },
-        select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true }
+        select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true }
       }) : null;
       assertCampaignClassification({
         eventCode,
@@ -776,6 +778,7 @@ export async function updateTransactionFinalEventAtomic(input: {
         requireComplete: false,
         historicalCampaignId: current.eventCodeId === input.eventCodeId ? current.eventCampaignId : null
       });
+      if (incoming && campaign) effectiveChildId = campaignChildId(campaign, childId);
       if (incoming && (effectiveChildId || children.length === 0)) {
         const effectiveChild = children.find(item => item.id === effectiveChildId) ?? null;
         resolveTimeBasedUnits({ eventCode, rule: selectTimeBasedClassificationRule(eventCode, effectiveChild),
@@ -920,7 +923,7 @@ export async function executeStatementAtomic(input: { statementId: string; userI
             eventCampaignId: true,
             eventCode: { select: { id: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } },
             eventCodeChild: { select: { id: true, eventCodeId: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true } },
-            eventCampaign: { select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true } },
+            eventCampaign: { select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true } },
             transactionDate: true
             ,itemSalePurchase: { select: { id: true, quantity: true } }
           }
@@ -1035,6 +1038,8 @@ export async function executeStatementAtomic(input: { statementId: string; userI
         requireComplete: true,
         historicalCampaignId: null
       });
+      if (transaction.eventCampaign && transaction.eventCodeChildId !== campaignChildId(transaction.eventCampaign, transaction.eventCodeChildId))
+        throw new HttpError(400, "Transaction Child must match its Campaign");
       resolveTimeBasedUnits({ eventCode: transaction.eventCode,
         rule: selectTimeBasedClassificationRule(transaction.eventCode, transaction.eventCodeChild),
         transaction, requiresClassification: true });

@@ -123,7 +123,7 @@ export function EventCodeScreen() {
       <EventCodeChildSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}
         refreshKey={sectionRefresh}
         onSaved={() => { void eventCodes.refresh(); bumpSections(); }} />
-      <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+      <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} refreshKey={sectionRefresh} />
       <ItemSaleInventorySection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}
         refreshKey={sectionRefresh} onSaved={bumpSections} />
       <EventTimeRuleSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}

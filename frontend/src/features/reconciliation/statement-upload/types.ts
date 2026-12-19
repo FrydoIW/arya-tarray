@@ -13,7 +13,7 @@ export type EventCodeOption = {
   timeRule?: { unitAmount: string; durationMonths: number; activeFlag: boolean } | null;
 };
 
-export type CampaignOption = { id: string; eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+export type CampaignOption = { id: string; eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
 
 export type EventCodeChildOption = {
   id: string;

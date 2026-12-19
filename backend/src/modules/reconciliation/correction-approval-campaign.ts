@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { HttpError } from "../../lib/http.js";
-import { assertCampaignClassification } from "./campaign-classification.js";
+import { assertCampaignClassification, campaignChildId } from "./campaign-classification.js";
 import { assertChildClassification } from "./event-child-classification.js";
 import { childConfigurationComplete, subscriptionOccupiesSlot, businessDayUtcStart, tryResolveChildSlot } from "../member/time-based/time-based-child-domain.js";
 import { storedTransactionIsExpense, storedTransactionRequiresClassification } from "./reconciliation-classification.js";
@@ -56,6 +56,7 @@ export type PersistedEventCode = {
 export type PersistedCampaign = {
   id: string;
   eventCodeId: string;
+  eventCodeChildId: string | null;
   activeFlag: boolean;
   startDate: Date | null;
   endDate: Date | null;
@@ -102,7 +103,7 @@ export async function loadPersistedCorrectionClassification(tx: Prisma.Transacti
     campaignIds.length
       ? tx.eventCampaign.findMany({
           where: { id: { in: campaignIds } },
-          select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true }
+          select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true }
         })
       : Promise.resolve([] as PersistedCampaign[]),
     childIds.length
@@ -219,6 +220,9 @@ export async function assertCorrectionApprovalCampaignValid(tx: Prisma.Transacti
     const requiresClassification = correctionItemRequiresClassification(item);
     const transactionDate = item.action === "ADDED" ? item.manualTransactionDate : item.bankTransaction?.transactionDate ?? null;
     assertCorrectionCampaignStillValid({ item, eventCodeById, campaignById, transactionDate, requiresClassification });
+    const campaign = item.proposedEventCampaignId ? campaignById.get(item.proposedEventCampaignId) ?? null : null;
+    if (campaign && item.proposedEventCodeChildId !== campaignChildId(campaign, item.proposedEventCodeChildId))
+      throw new HttpError(409, "Correction Child must match its Campaign");
     assertCorrectionChildStillValid({ item, eventCodeById, childById, childrenByParentId, requiresClassification });
   }
 }

@@ -125,7 +125,7 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
     },
     {
       key: "eventCodeChildId", header: "Child", minWidth: "170px",
-      editable: (row) => props.canEdit && (row.requiresClassification || row.originalAmount.startsWith("-")) && Boolean(row.eventCodeId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
+      editable: (row) => props.canEdit && (row.requiresClassification || row.originalAmount.startsWith("-")) && Boolean(row.eventCodeId) && !detail.campaigns.some(campaign => campaign.id === row.eventCampaignId && campaign.eventCodeChildId) && row.correctionAction !== "EXCLUDED" && !row.reconciliationExcludedAt,
       getValue: (row) => row.eventCodeChildId ?? "",
       renderEditor: ({ row, value, onChange }) => {
         const originalChildId = props.originalById.get(row.id)?.eventCodeChildId ?? null;
@@ -162,7 +162,7 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
         const current = detail.campaigns.find((item) => item.id === row.eventCampaignId);
         if (!props.canEdit || row.correctionAction === "EXCLUDED" || row.reconciliationExcludedAt) return <span>{current?.campaignName ?? "Select Campaign..."}</span>;
         const eligible = detail.campaigns.filter((item) => item.eventCodeId === row.eventCodeId && ((item.activeFlag && (!item.startDate || (row.transactionDate ?? "").slice(0, 10) >= item.startDate) && (!item.endDate || (row.transactionDate ?? "").slice(0, 10) <= item.endDate)) || item.id === row.eventCampaignId));
-        return <Select className={styles.eventSelect} value={row.eventCampaignId ?? ""} disabled={props.busy} onChange={(event) => props.onTransactionChange(row.id, "eventCampaignId", event.target.value || null)} aria-label={`Campaign row ${row.rowNo || "manual"}`}><option value="">Select Campaign...</option>{eligible.map((item) => <option key={item.id} value={item.id}>{item.campaignName}{!item.activeFlag ? " (historical)" : ""}</option>)}</Select>;
+        return <Select className={styles.eventSelect} value={row.eventCampaignId ?? ""} disabled={props.busy} onChange={(event) => props.onTransactionChange(row.id, "eventCampaignId", event.target.value || null)} aria-label={`Campaign row ${row.rowNo || "manual"}`}><option value="">Select Campaign...</option>{eligible.map((item) => <option key={item.id} value={item.id}>{item.campaignName}{item.eventCodeChildId ? ` · ${detail.eventCodeChildren.find(child => child.id === item.eventCodeChildId)?.childName ?? "Child"}` : ""}{!item.activeFlag ? " (historical)" : ""}</option>)}</Select>;
       }
     },
     {
