@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { adjustItemSaleStockSchema, allocateItemSaleWalletSchema, configureItemSaleSchema, itemSaleAllocationParamsSchema, itemSaleChildParamsSchema, itemSaleFundParamsSchema, itemSaleTransactionParamsSchema, reverseItemSaleWalletAllocationSchema, updateItemSalePriceSchema } from "./item-sale.schema.js";
-import { adjustItemSaleStock, allocateItemSaleWallet, configureItemSale, configureStandaloneItemSale, getItemSaleConfig, getItemSaleWalletFund, getItemSaleWalletSummary, retryItemSalePurchase, reverseItemSaleWalletAllocation, updateItemSalePrice } from "./item-sale.service.js";
+import { adjustItemSaleStockSchema, allocateItemSaleWalletSchema, allocateFlexibleItemSaleWalletSchema, configureItemSaleSchema, itemSaleAllocationParamsSchema, itemSaleChildParamsSchema, itemSaleFundParamsSchema, itemSaleTransactionParamsSchema, reverseItemSaleWalletAllocationSchema, updateItemSalePriceSchema } from "./item-sale.schema.js";
+import { adjustItemSaleStock, allocateItemSaleWallet, allocateFlexibleItemSaleWallet, configureItemSale, configureStandaloneItemSale, getItemSaleConfig, getItemSaleWalletFund, getItemSaleWalletSummary, retryItemSalePurchase, reverseItemSaleWalletAllocation, updateItemSalePrice } from "./item-sale.service.js";
 
 export async function detail(req: Request, res: Response) {
   const { childId } = itemSaleChildParamsSchema.parse(req.params);
@@ -37,6 +37,10 @@ export async function walletFund(req: Request, res: Response) {
 export async function allocateWallet(req: Request, res: Response) {
   const input = allocateItemSaleWalletSchema.parse(req.body);
   res.status(201).json(await allocateItemSaleWallet({ ...input, userId: req.auth!.userId }));
+}
+export async function allocateFlexibleWallet(req: Request, res: Response) {
+  const input = allocateFlexibleItemSaleWalletSchema.parse(req.body);
+  res.status(201).json(await allocateFlexibleItemSaleWallet({ ...input, userId: req.auth!.userId }));
 }
 export async function reverseWalletAllocation(req: Request, res: Response) {
   const { allocationId } = itemSaleAllocationParamsSchema.parse(req.params);

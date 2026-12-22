@@ -196,19 +196,34 @@ export function summarizeCarrySummary(input: {
   subscriptions: Array<{ subscriptionId: string; event: { code: string; eventName: string }; referenceNo: string | null; displayName: string | null;
     carryBalance: string; activeFlag: boolean; eventActiveFlag: boolean; status: string }>;
   campaigns: Array<{ campaignId: string; eventCode: string; eventName: string; campaignName: string; carryBalance: string; status: string }>;
+  itemSaleFunds?: Array<{ id: string; unallocatedAmount: { toString(): string }; bankTransaction: {
+    referenceNo: string | null; eventCode: { code: string; eventName: string } | null } }>;
+  flexibleWallets?: Array<{ id: string; walletType: string; balance: { toString(): string };
+    eventCode: { code: string; eventName: string; activeFlag: boolean } }>;
 }) {
   const sources = [
     ...input.subscriptions.map(subscription => ({ sourceType: "TIME_BASED" as const, sourceSubscriptionId: subscription.subscriptionId,
-      sourceCampaignId: null, code: subscription.event.code, name: subscription.event.eventName, detail: subscription.referenceNo ?? subscription.displayName,
+      sourceCampaignId: null, sourceItemSaleFundId: null, sourceFlexibleWalletId: null, code: subscription.event.code, name: subscription.event.eventName, detail: subscription.referenceNo ?? subscription.displayName,
       balanceCents: decimalStringToCents(subscription.carryBalance), activeFlag: subscription.activeFlag && subscription.eventActiveFlag, status: subscription.status })),
-    ...input.campaigns.map(campaign => ({ sourceType: "CAMPAIGN" as const, sourceSubscriptionId: null, sourceCampaignId: campaign.campaignId,
+    ...input.campaigns.map(campaign => ({ sourceType: "CAMPAIGN" as const, sourceSubscriptionId: null, sourceCampaignId: campaign.campaignId, sourceItemSaleFundId: null, sourceFlexibleWalletId: null,
       code: campaign.eventCode, name: campaign.eventName, detail: campaign.campaignName, balanceCents: decimalStringToCents(campaign.carryBalance),
-      activeFlag: campaign.status === "ACTIVE", status: campaign.status }))
+      activeFlag: campaign.status === "ACTIVE", status: campaign.status })),
+    ...(input.itemSaleFunds ?? []).map(fund => ({ sourceType: "ITEM_SALE" as const, sourceSubscriptionId: null,
+      sourceCampaignId: null, sourceItemSaleFundId: fund.id, sourceFlexibleWalletId: null, code: fund.bankTransaction.eventCode?.code ?? "ITEM",
+      name: fund.bankTransaction.eventCode?.eventName ?? "Item Sale", detail: fund.bankTransaction.referenceNo,
+      balanceCents: decimalStringToCents(fund.unallocatedAmount.toString()), activeFlag: true, status: "OPEN" })),
+    ...(input.flexibleWallets ?? []).map(wallet => ({ sourceType: wallet.walletType === "STANDARD" ? "STANDARD" as const : "ITEM_SALE" as const,
+      sourceSubscriptionId: null, sourceCampaignId: null, sourceItemSaleFundId: null, sourceFlexibleWalletId: wallet.id,
+      code: wallet.eventCode.code, name: wallet.eventCode.eventName, detail: "Saldo donatur",
+      balanceCents: decimalStringToCents(wallet.balance.toString()), activeFlag: wallet.eventCode.activeFlag, status: "OPEN" }))
   ].filter(source => source.balanceCents > 0n)
     .sort((a, b) => a.sourceType.localeCompare(b.sourceType) || a.code.localeCompare(b.code) || (a.detail ?? "").localeCompare(b.detail ?? ""));
   const timeBased = sources.filter(source => source.sourceType === "TIME_BASED").reduce((sum, source) => sum + source.balanceCents, 0n);
   const campaign = sources.filter(source => source.sourceType === "CAMPAIGN").reduce((sum, source) => sum + source.balanceCents, 0n);
-  return { total: centsToDecimal(timeBased + campaign), timeBased: centsToDecimal(timeBased), campaign: centsToDecimal(campaign),
+  const itemSale = sources.filter(source => source.sourceType === "ITEM_SALE").reduce((sum, source) => sum + source.balanceCents, 0n);
+  const standard = sources.filter(source => source.sourceType === "STANDARD").reduce((sum, source) => sum + source.balanceCents, 0n);
+  return { total: centsToDecimal(timeBased + campaign + itemSale + standard), timeBased: centsToDecimal(timeBased), campaign: centsToDecimal(campaign),
+    itemSale: centsToDecimal(itemSale), standard: centsToDecimal(standard),
     sources: sources.map(({ balanceCents, ...source }) => ({ ...source, balance: centsToDecimal(balanceCents) })) };
 }
 
@@ -418,7 +433,8 @@ export async function getSponsorship(memberId: string) {
     const value = totalsByType.get(type) ?? { amount: 0n, transactionCount: 0 };
     return [type, { amount: centsToDecimal(value.amount), transactionCount: value.transactionCount }];
   }));
-  const carrySummary = summarizeCarrySummary({ subscriptions, campaigns });
+  const carrySummary = summarizeCarrySummary({ subscriptions, campaigns, itemSaleFunds: result.itemSaleFunds,
+    flexibleWallets: result.flexibleWallets });
   const childOccupancyById = new Map(result.childSlotGroups.flatMap((row) =>
     row.eventCodeChildId ? [[row.eventCodeChildId, row._count._all] as const] : []
   ));
@@ -440,7 +456,7 @@ export async function getSponsorship(memberId: string) {
       configurationComplete
     };
   });
-  return { standardDestinations: result.standardDestinations, subscriptions, contributions, campaigns,
+  return { standardDestinations: result.standardDestinations, itemSaleDestinations: result.itemSaleDestinations, subscriptions, contributions, campaigns,
     carrySummary, childOptions,
     availableCampaigns: result.campaignOptions.filter(campaign => {
       const state = targetState.get(campaign.id);

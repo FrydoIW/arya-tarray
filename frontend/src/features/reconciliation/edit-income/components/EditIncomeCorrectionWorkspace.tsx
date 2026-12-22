@@ -147,12 +147,17 @@ export function EditIncomeCorrectionWorkspace(props: Props) {
         if (row.originalAmount.startsWith("-")) return <span className={styles.notApplicableText}>—</span>;
         const event = getEventCode(detail.eventCodes, row.eventCodeId);
         if (event?.eventType === "TIME_BASED") {
-          const historical = compatibleHistoricalTimePreview(row.sponsorship, row.eventCodeId, row.originalAmount);
+          const original = props.originalById.get(row.id);
+          const historical = original?.eventCodeChildId === row.eventCodeChildId
+            ? compatibleHistoricalTimePreview(row.sponsorship, row.eventCodeId, row.originalAmount) : null;
           if (historical) return <span className={styles.finalEvent}>
             Applied rate: {formatMoney(historical.unitAmount)} / {historical.durationMonths} month · {historical.grantedMonths} months {historical.allocated ? "granted" : "from payment alone"} · {formatMoney(historical.principalAmount)} payment
           </span>;
-          const rule = event.timeRule;
-          if (!rule?.activeFlag || !row.baseAmount) return <span className={styles.notApplicableText}>Rule needed</span>;
+          const child = detail.eventCodeChildren.find(item => item.id === row.eventCodeChildId && item.eventCodeId === event.id);
+          const rule = row.eventCodeChildId
+            ? child?.unitAmount && child.durationMonths ? { unitAmount: child.unitAmount, durationMonths: child.durationMonths, activeFlag: child.activeFlag } : null
+            : event.timeRule;
+          if (!rule?.activeFlag) return <span className={styles.notApplicableText}>Rule needed</span>;
           const preview = paymentOnlyTimePreview(row.originalAmount, rule.unitAmount, rule.durationMonths);
           return preview
             ? <span className={styles.finalEvent}>{formatMoney(rule.unitAmount)} / {rule.durationMonths} month · payment alone: {preview.months} month + {formatMoney(preview.remainder)} carry</span>

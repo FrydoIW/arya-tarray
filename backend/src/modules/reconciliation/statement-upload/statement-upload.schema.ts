@@ -26,6 +26,9 @@ export const updateSenderNameSchema = z.object({
   reason: z.string().trim().min(3).max(1000)
 }).strict();
 
+export const updateDraftDonorSchema = z.object({ memberId: z.string().uuid().nullable() }).strict();
+export const donorSearchSchema = z.object({ search: z.string().trim().max(150).default("") });
+
 export const statementParamsSchema = z.object({
   statementId: z.string().uuid()
 });

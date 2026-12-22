@@ -1,4 +1,5 @@
 import { HttpError } from "../../../lib/http.js";
+import { prisma } from "../../../lib/prisma.js";
 import {
   centsToDecimalString,
   classifyParsedTransaction
@@ -13,6 +14,8 @@ import { parseBcaStatementCsv } from "./statement-upload.csv.js";
 import type { UpdateFinalEventInput, WithdrawStatementInput } from "./statement-upload.schema.js";
 import type { UpdateSenderNameInput } from "./statement-upload.schema.js";
 import { effectiveSenderName, validDonationSenderName } from "../sender-name.js";
+import { matchStatementDonors, uniqueDonor, type DonorOption } from "./statement-donor.js";
+import { normalizeIdentityName } from "../../member/member-identity/member-identity.utils.js";
 import { storedChildNeedsAttention, type ChildOption } from "../event-child-classification.js";
 import {
   executeStatementAtomic,
@@ -25,6 +28,8 @@ import {
   resolveStatementDuplicateAtomic,
   updateTransactionFinalEventAtomic,
   updateTransactionSenderNameAtomic,
+  updateDraftDonor,
+  searchStatementDonors,
   withdrawStatementAtomic
 } from "./statement-upload.repository.js";
 
@@ -36,6 +41,18 @@ type CurrentStatement = NonNullable<WorkspaceRecords["currentStatement"]>;
 type CurrentTransaction = CurrentStatement["transactions"][number];
 type RawSummaryRecords = WorkspaceRecords["rawStatements"];
 
+export function mapWorkspaceCampaign(campaign: WorkspaceRecords["campaigns"][number]) {
+  return {
+    id: campaign.id,
+    eventCodeId: campaign.eventCodeId,
+    eventCodeChildId: campaign.eventCodeChildId,
+    campaignName: campaign.campaignName,
+    startDate: campaign.startDate?.toISOString().slice(0, 10) ?? null,
+    endDate: campaign.endDate?.toISOString().slice(0, 10) ?? null,
+    activeFlag: campaign.activeFlag
+  };
+}
+
 function decimalToString(value: { toString(): string } | null) {
   return value === null ? null : value.toString();
 }
@@ -46,8 +63,12 @@ function inferDirection(transaction: { transactionType: string | null; originalA
   return transaction.originalAmount.toString().startsWith("-") ? "DB" : "CR";
 }
 
-function mapTransaction(transaction: CurrentTransaction) {
+function mapTransaction(transaction: CurrentTransaction, matches: Map<string, DonorOption[]> = new Map()) {
   const direction = inferDirection(transaction);
+  const effectiveName = effectiveSenderName(transaction);
+  const candidate = uniqueDonor(matches, effectiveName);
+  const donor = transaction.draftMemberSelectionSource === "MANUAL"
+    ? transaction.draftMember : transaction.memberIdentity?.member ?? candidate;
   return {
     id: transaction.id,
     rowNo: transaction.rowNo ?? 0,
@@ -58,6 +79,10 @@ function mapTransaction(transaction: CurrentTransaction) {
     senderName: transaction.senderName,
     operatorSenderName: transaction.operatorSenderName,
     effectiveSenderName: effectiveSenderName(transaction),
+    donor: donor ? { id: donor.id, memberCode: donor.memberCode, memberName: donor.memberName } : null,
+    donorSource: transaction.draftMemberSelectionSource === "MANUAL" ? "MANUAL"
+      : transaction.memberIdentity?.member ? "LINKED" : candidate ? "AUTO" : null,
+    donorMatchAmbiguous: Boolean(effectiveName && (matches.get(normalizeIdentityName(effectiveName))?.length ?? 0) > 1),
     senderNameComplete: !storedTransactionRequiresClassification(transaction)
       || validDonationSenderName(effectiveSenderName(transaction)),
     description: transaction.description ?? transaction.transactionType ?? "",
@@ -235,7 +260,7 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
           overlaps: records.overlappingStatements
         }
       : null,
-    transactions: statement ? statement.transactions.map(mapTransaction) : [],
+    transactions: statement ? statement.transactions.map(row => mapTransaction(row, records.donorMatches)) : [],
     duplicates,
     duplicateSummary: {
       pendingReview: duplicates.filter(row => row.matchType === "POSSIBLE" && row.resolutionStatus === "PENDING_REVIEW").length,
@@ -257,6 +282,7 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
       childName: child.childName,
       displayOrder: child.displayOrder,
       activeFlag: child.activeFlag,
+      standaloneItem: child.standaloneItem,
       capacity: child.capacity,
       unitAmount: child.unitAmount?.toString() ?? null,
       durationMonths: child.durationMonths,
@@ -264,14 +290,7 @@ function mapWorkspace(records: WorkspaceRecords, childrenByParentId: Map<string,
       itemSaleStockOnHand: child.itemSaleConfig?.stockOnHand ?? null,
       itemSaleVersion: child.itemSaleConfig?.version ?? null
     })),
-    campaigns: records.campaigns.map((campaign) => ({
-      id: campaign.id,
-      eventCodeId: campaign.eventCodeId,
-      campaignName: campaign.campaignName,
-      startDate: campaign.startDate?.toISOString().slice(0, 10) ?? null,
-      endDate: campaign.endDate?.toISOString().slice(0, 10) ?? null,
-      activeFlag: campaign.activeFlag
-    })),
+    campaigns: records.campaigns.map(mapWorkspaceCampaign),
     bankAccounts: records.bankAccounts.map((account) => ({
       id: account.id,
       label: `${account.bankName} - ${account.accountName} (${account.accountNo})`,
@@ -469,7 +488,8 @@ export async function updateFinalEvent(
   ))];
   const children = childrenByParent(await loadChildrenForParents(parentIds));
   return {
-    transaction: mapTransaction(updatedTransaction),
+    transaction: mapTransaction(updatedTransaction,
+      await matchStatementDonors(prisma, [effectiveSenderName(updatedTransaction)])),
     summary: mapSummary(rawStatements, children)
   };
 }
@@ -478,6 +498,13 @@ export async function updateSenderName(statementId: string, transactionId: strin
   input: UpdateSenderNameInput, userId: string) {
   await updateTransactionSenderNameAtomic({ statementId, transactionId,
     senderName: input.senderName, reason: input.reason, userId });
+  return getStatementUploadWorkspace(statementId);
+}
+
+export async function searchDonors(search: string) { return searchStatementDonors(search); }
+
+export async function updateDonor(statementId: string, transactionId: string, memberId: string | null, userId: string) {
+  await updateDraftDonor({ statementId, transactionId, memberId, userId });
   return getStatementUploadWorkspace(statementId);
 }
 

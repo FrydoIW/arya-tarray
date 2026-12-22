@@ -42,6 +42,14 @@ export function createCampaignWalletTransfer(memberId: string, sourceCampaignId:
   return apiFetch<CarryTransferResult>(`${base}/${encodeURIComponent(memberId)}/campaigns/${encodeURIComponent(sourceCampaignId)}/carry-transfers`,
     { method: "POST", body: JSON.stringify(input) });
 }
+export function createItemSaleWalletTransfer(memberId: string, sourceFundId: string, input: CarryTransferInput) {
+  return apiFetch<CarryTransferResult>(`${base}/${encodeURIComponent(memberId)}/item-sale-funds/${encodeURIComponent(sourceFundId)}/carry-transfers`,
+    { method: "POST", body: JSON.stringify(input) });
+}
+export function createFlexibleWalletTransfer(memberId: string, sourceWalletId: string, input: CarryTransferInput) {
+  return apiFetch<CarryTransferResult>(`${base}/${encodeURIComponent(memberId)}/flexible-wallets/${encodeURIComponent(sourceWalletId)}/carry-transfers`,
+    { method: "POST", body: JSON.stringify(input) });
+}
 export function reverseCarryTransfer(memberId: string, transferId: string, input: CarryTransferReverseInput) {
   return apiFetch<CarryTransferReversalResult>(`${base}/${encodeURIComponent(memberId)}/carry-transfers/${encodeURIComponent(transferId)}/reverse`,
     { method: "POST", body: JSON.stringify(input) });

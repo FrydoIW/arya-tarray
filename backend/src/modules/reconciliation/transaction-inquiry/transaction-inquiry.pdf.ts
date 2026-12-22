@@ -62,6 +62,7 @@ function ascii(value: string) {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[–—]/g, "-")
+    .replace(/[·]/g, "-")
     .replace(/[^\x20-\x7E]/g, "?");
 }
 
@@ -84,6 +85,26 @@ function truncate(text: string, maxWidth: number, size: number) {
 export class PdfPage {
   commands: string[] = [];
 
+  coloredText(x: number, top: number, value: string, size: number, bold: boolean, color: string) {
+    const y = PAGE_HEIGHT - top;
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} rg BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${escapePdf(value)}) Tj ET Q`);
+  }
+
+  fillRect(x: number, top: number, width: number, height: number, color: string) {
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} rg ${x} ${PAGE_HEIGHT - top - height} ${width} ${height} re f Q`);
+  }
+
+  coloredLine(x1: number, top1: number, x2: number, top2: number, color: string, width = 0.5) {
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} RG ${width} w ${x1} ${PAGE_HEIGHT - top1} m ${x2} ${PAGE_HEIGHT - top2} l S Q`);
+  }
+
+  image(name: string, x: number, top: number, width: number, height: number) {
+    this.commands.push(`q ${width} 0 0 ${height} ${x} ${PAGE_HEIGHT - top - height} cm /${name} Do Q`);
+  }
+
   text(x: number, top: number, value: string, size = 9, bold = false) {
     const y = PAGE_HEIGHT - top;
     this.commands.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${escapePdf(value)}) Tj ET`);
@@ -104,9 +125,20 @@ export class PdfPage {
   }
 }
 
+function pdfColor(hex: string) {
+  const value = hex.replace("#", "");
+  return [0, 2, 4].map(index => (parseInt(value.slice(index, index + 2), 16) / 255).toFixed(3));
+}
+
 export class PdfDocument {
   pages: PdfPage[] = [];
+  images: { name: string; data: Buffer; width: number; height: number }[] = [];
   addPage() { const page = new PdfPage(); this.pages.push(page); return page; }
+  addJpeg(data: Buffer, width: number, height: number) {
+    const name = `Im${this.images.length + 1}`;
+    this.images.push({ name, data, width, height });
+    return name;
+  }
 
   build() {
     const objects: string[] = [];
@@ -117,6 +149,7 @@ export class PdfDocument {
       pageRefs.push(next++);
       contentRefs.push(next++);
     }
+    const imageRefs = this.images.map(() => next++);
     objects[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
     objects[2] = `<< /Type /Pages /Kids [${pageRefs.map((ref) => `${ref} 0 R`).join(" ")}] /Count ${pageRefs.length} >>`;
     objects[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`;
@@ -124,8 +157,12 @@ export class PdfDocument {
 
     this.pages.forEach((page, index) => {
       const content = page.content();
-      objects[pageRefs[index]] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentRefs[index]} 0 R >>`;
+      const xObjects = this.images.map((image, imageIndex) => `/${image.name} ${imageRefs[imageIndex]} 0 R`).join(" ");
+      objects[pageRefs[index]] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << ${xObjects} >> >> /Contents ${contentRefs[index]} 0 R >>`;
       objects[contentRefs[index]] = `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`;
+    });
+    this.images.forEach((image, index) => {
+      objects[imageRefs[index]] = `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.data.length} >>\nstream\n${image.data.toString("latin1")}\nendstream`;
     });
 
     let output = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
@@ -266,11 +303,25 @@ function memberDetailLines(row: PdfReportTransaction) {
   });
 }
 
+function detailLines(value: string, width: number) {
+  const clean = ascii(value);
+  const maxChars = Math.max(8, Math.floor(width / (6.5 * 0.52)));
+  if (clean.length <= maxChars) return [clean];
+  const firstBreak = clean.lastIndexOf(" ", maxChars);
+  const split = firstBreak > maxChars / 2 ? firstBreak : maxChars;
+  return [clean.slice(0, split), truncate(clean.slice(split).trim(), width, 6.5)];
+}
+
 function drawTransactionRow(page: PdfPage, row: PdfReportTransaction, top: number, memberLines: string[], height: number) {
   const values = [row.date, row.description, row.referenceNo, row.type, row.amount, row.member, row.finalEvent, row.campaign, row.status];
   DETAIL_COLUMNS.forEach((column, index) => {
     if (index === 5) {
       memberLines.forEach((line, lineIndex) => page.text(column.start + 4, top + 14 + lineIndex * 8, line, 6.5));
+      return;
+    }
+    if (index === 1 || index === 6) {
+      detailLines(values[index], column.width - 8).forEach((line, lineIndex) =>
+        page.text(column.start + 4, top + 14 + lineIndex * 8, line, 6.5));
       return;
     }
     const maxWidth = column.width - 8;
@@ -312,7 +363,9 @@ export function buildTransactionInquiryPdf(input: TransactionInquiryPdfInput) {
     let rowTop = transactionHeader(page, 42);
     for (const row of input.transactions) {
       const memberLines = memberDetailLines(row);
-      const height = 22 + Math.max(0, memberLines.length - 1) * 8;
+      const height = 22 + Math.max(0, memberLines.length - 1,
+        detailLines(row.description, DETAIL_COLUMNS[1].width - 8).length - 1,
+        detailLines(row.finalEvent, DETAIL_COLUMNS[6].width - 8).length - 1) * 8;
       if (rowTop + height + 2 > 548) {
         page = document.addPage();
         rowTop = transactionHeader(page, 42);

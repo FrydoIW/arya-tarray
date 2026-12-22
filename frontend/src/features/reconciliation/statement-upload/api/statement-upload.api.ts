@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/api";
 import type {
+  DonorOption,
   StatementUploadResponse,
   StatementUploadWorkspace,
   UpdateFinalEventInput,
@@ -7,6 +8,17 @@ import type {
   UploadStatementInput,
   WithdrawStatementResponse
 } from "../types";
+
+export function searchStatementDonors(search: string): Promise<DonorOption[]> {
+  return apiFetch<DonorOption[]>(`/reconciliation/statement-upload/donors?search=${encodeURIComponent(search)}`);
+}
+
+export function updateDraftTransactionDonor(input: { statementId: string; transactionId: string; memberId: string | null }): Promise<StatementUploadWorkspace> {
+  return apiFetch<StatementUploadWorkspace>(
+    `/reconciliation/statement-upload/${encodeURIComponent(input.statementId)}/transactions/${encodeURIComponent(input.transactionId)}/donor`,
+    { method: "PATCH", body: JSON.stringify({ memberId: input.memberId }) }
+  );
+}
 
 export function getStatementUploadWorkspace(statementId?: string, signal?: AbortSignal): Promise<StatementUploadWorkspace> {
   const query = statementId ? `?statementId=${encodeURIComponent(statementId)}` : "";

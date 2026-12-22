@@ -94,15 +94,20 @@ export const reviseOpeningCoverageSchema = openingCoverageSchema.and(z.object({ 
 
 export const carryTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceSubscriptionId: z.string().uuid() });
 export const campaignWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceCampaignId: z.string().uuid() });
+export const itemSaleWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceFundId: z.string().uuid() });
+export const flexibleWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceWalletId: z.string().uuid() });
 export const carryTransferCreateSchema = z.object({
   destinationStandardEventId: z.string().uuid().optional(),
+  destinationStandardWalletEventId: z.string().uuid().optional(),
+  destinationItemSaleEventId: z.string().uuid().optional(),
   destinationSubscriptionId: z.string().uuid().optional(),
   destinationCampaignId: z.string().uuid().optional(),
   amount: carryTransferAmount,
   reason: correctionReason,
   idempotencyKey: carryTransferIdempotencyKey
-}).strict().refine(value => [value.destinationSubscriptionId, value.destinationCampaignId, value.destinationStandardEventId].filter(Boolean).length === 1, {
-  message: "Choose exactly one destination subscription or Campaign"
+}).strict().refine(value => [value.destinationSubscriptionId, value.destinationCampaignId, value.destinationStandardEventId,
+  value.destinationStandardWalletEventId, value.destinationItemSaleEventId].filter(Boolean).length === 1, {
+  message: "Choose exactly one destination"
 });
 export const carryTransferReverseParamsSchema = z.object({ memberId: z.string().uuid(), transferId: z.string().uuid() });
 export const carryTransferReverseSchema = z.object({

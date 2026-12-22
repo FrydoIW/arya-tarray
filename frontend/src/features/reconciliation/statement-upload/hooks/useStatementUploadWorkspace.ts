@@ -8,13 +8,14 @@ import {
   executeStatementDraft,
   getStatementUploadWorkspace,
   resolveStatementDuplicate,
+  updateDraftTransactionDonor,
   uploadStatement,
   updateDraftTransactionFinalEvent,
   updateDraftTransactionSenderName,
   withdrawStatementDraft
 } from "../api/statement-upload.api";
 import type { DraftRowStatusFilter, StatementUploadWorkspace, UploadAttemptResult } from "../types";
-import { autoSelectChildId, getDraftRowStatus, requiresEventClassification } from "../utils/statement-upload.utils";
+import { autoSelectChildId, eligibleCampaignsForOwner, getDraftRowStatus, requiresEventClassification, suggestedItemSaleQuantity } from "../utils/statement-upload.utils";
 
 const EMPTY_WORKSPACE: StatementUploadWorkspace = {
   summary: { draftStatements: 0, totalTransactions: 0, needsReview: 0, readyForSubmission: 0 },
@@ -65,6 +66,7 @@ export function useStatementUploadWorkspace() {
   const [pageSize, setPageSize] = useState(25);
   const workspaceRequestRef = useRef<AbortController | null>(null);
   const uploadRequestRef = useRef<AbortController | null>(null);
+  const autoQuantityAttempted = useRef(new Set<string>());
 
   const loadWorkspace = useCallback(async (statementId?: string, force = false, consumerSignal?: AbortSignal) => {
     const ownedController = consumerSignal ? null : new AbortController();
@@ -117,6 +119,7 @@ export function useStatementUploadWorkspace() {
   }, [loadWorkspace]);
 
   const refresh = useCallback(async () => {
+    autoQuantityAttempted.current.clear();
     setLoading(true);
     setError("");
     setMessage("");
@@ -193,7 +196,7 @@ export function useStatementUploadWorkspace() {
   const canEditDraft = workspace.statement?.status === "RAW" && !busy;
   const canUpload = !loading && !busy;
   const canExecute = Boolean(
-    canEditDraft && workspace.statement?.id && (workspace.transactions.length > 0 || workspace.statement.totalTransaction === 0) && needsReview === 0
+    canEditDraft && !savingTransactionId && workspace.statement?.id && (workspace.transactions.length > 0 || workspace.statement.totalTransaction === 0) && needsReview === 0
       && workspace.duplicateSummary.pendingReview === 0
   );
 
@@ -259,26 +262,46 @@ export function useStatementUploadWorkspace() {
     eventCampaignId: string | null = null
   ) {
     const transaction = workspace.transactions.find((item) => item.id === transactionId);
+    if (!transaction) return;
     const parentChanged = transaction && transaction.eventCodeId !== eventCodeId;
     const campaignChildId = eventCampaignId ? workspace.campaigns.find(item => item.id === eventCampaignId)?.eventCodeChildId ?? null : null;
-    const effectiveChildId = transaction?.direction === "DB" ? (parentChanged ? null : eventCodeChildId) : parentChanged || eventCodeChildId !== null
-      ? eventCodeChildId
-      : autoSelectChildId({ ...transaction!, eventCodeId }, workspace.eventCodeChildren);
+    const effectiveChildId = transaction.direction === "DB" ? (parentChanged ? null : eventCodeChildId)
+      : parentChanged ? autoSelectChildId({ ...transaction, eventCodeId, eventCodeChildId: null }, workspace.eventCodeChildren)
+        : eventCodeChildId !== null ? eventCodeChildId
+          : autoSelectChildId({ ...transaction, eventCodeId }, workspace.eventCodeChildren);
+    const event = workspace.eventCodes.find(item => item.id === eventCodeId);
+    const hasChildren = workspace.eventCodeChildren.some(child => child.eventCodeId === eventCodeId);
+    const ownerChanged = parentChanged || transaction.eventCodeChildId !== effectiveChildId;
+    let selectedCampaignId = eventCampaignId;
+    if (transaction.direction !== "DB" && event?.eventType === "CAMPAIGN" && !eventCampaignId && ownerChanged
+      && (!hasChildren || effectiveChildId)) {
+      const eligible = eligibleCampaignsForOwner(workspace.campaigns, eventCodeId, effectiveChildId, transaction.transactionDate);
+      selectedCampaignId = eligible.length === 1 ? eligible[0].id : null;
+    }
+    const currentQuantity = transaction.itemSaleQuantity ?? transaction.itemSale?.quantity ?? null;
+    const item = event?.eventType === "ITEM_SALE" && effectiveChildId
+      ? workspace.eventCodeChildren.find(child => child.id === effectiveChildId && child.eventCodeId === eventCodeId)
+      : null;
+    const suggestedQuantity = transaction.direction === "CR" && currentQuantity === null && item?.itemSaleUnitPrice
+      ? suggestedItemSaleQuantity(transaction.originalAmount, item.itemSaleUnitPrice, item.itemSaleStockOnHand)
+      : null;
     await saveTransaction(transactionId, {
       eventCodeId,
       eventCodeChildId: campaignChildId ?? effectiveChildId,
-      eventCampaignId: transaction?.direction === "DB" || parentChanged ? null : eventCampaignId
+      eventCampaignId: transaction.direction === "DB" ? null : selectedCampaignId,
+      ...(suggestedQuantity !== null ? { itemSaleQuantity: suggestedQuantity } : {})
     }, "Final Event saved.");
   }
 
-  async function updateSenderName(transactionId: string, senderName: string | null, reason: string) {
+  async function updateSenderName(transactionId: string, senderName: string | null) {
     const statementId = workspace.statement?.id;
     if (!canEditDraft || !statementId || savingTransactionId) return false;
     setSavingTransactionId(transactionId);
     setError("");
     setMessage("");
     try {
-      const next = await updateDraftTransactionSenderName({ statementId, transactionId, senderName, reason });
+      const next = await updateDraftTransactionSenderName({ statementId, transactionId, senderName,
+        reason: "Sender name entered or corrected by operator during Statement Upload" });
       if (selectedStatementId.current !== statementId) return false;
       invalidateWorkspaceCache(STATEMENT_WORKSPACE_PREFIX);
       setWorkspaceCache(statementWorkspaceKey(statementId), next);
@@ -287,6 +310,28 @@ export function useStatementUploadWorkspace() {
       return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Failed to save sender name.");
+      return false;
+    } finally {
+      setSavingTransactionId(null);
+    }
+  }
+
+  async function updateDonor(transactionId: string, memberId: string | null) {
+    const statementId = workspace.statement?.id;
+    if (!canEditDraft || !statementId || savingTransactionId) return false;
+    setSavingTransactionId(transactionId);
+    setError("");
+    setMessage("");
+    try {
+      const next = await updateDraftTransactionDonor({ statementId, transactionId, memberId });
+      if (selectedStatementId.current !== statementId) return false;
+      invalidateWorkspaceCache(STATEMENT_WORKSPACE_PREFIX);
+      setWorkspaceCache(statementWorkspaceKey(statementId), next);
+      setWorkspace(next);
+      setMessage("Donor selection saved.");
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Failed to save donor selection.");
       return false;
     } finally {
       setSavingTransactionId(null);
@@ -314,6 +359,24 @@ export function useStatementUploadWorkspace() {
       itemSaleQuantity
     }, "Item quantity saved.");
   }
+
+  useEffect(() => {
+    if (!canEditDraft || loading || savingTransactionId || !workspace.statement?.id) return;
+    for (const transaction of workspace.transactions) {
+      if (transaction.direction !== "CR" || transaction.excluded || !transaction.eventCodeChildId
+        || transaction.itemSaleQuantity != null || transaction.itemSale?.quantity != null
+        || workspace.eventCodes.find(event => event.id === transaction.eventCodeId)?.eventType !== "ITEM_SALE") continue;
+      const item = workspace.eventCodeChildren.find(child => child.id === transaction.eventCodeChildId);
+      if (!item?.itemSaleUnitPrice) continue;
+      const quantity = suggestedItemSaleQuantity(transaction.originalAmount, item.itemSaleUnitPrice, item.itemSaleStockOnHand);
+      if (quantity === null) continue;
+      const attemptKey = `${workspace.statement.id}:${transaction.id}:${item.id}:${transaction.originalAmount}:${item.itemSaleUnitPrice}:${item.itemSaleStockOnHand}`;
+      if (autoQuantityAttempted.current.has(attemptKey)) continue;
+      autoQuantityAttempted.current.add(attemptKey);
+      void updateItemSaleQuantity(transaction.id, quantity);
+      break;
+    }
+  }, [workspace, canEditDraft, loading, savingTransactionId]);
 
   async function upload(file: File, bankAccountId: string) {
     if (!canUpload || !bankAccountId || uploadRequestRef.current) return;
@@ -504,6 +567,7 @@ export function useStatementUploadWorkspace() {
     selectDraft,
     updateFinalEvent,
     updateSenderName,
+    updateDonor,
     updateRemark,
     updateItemSaleQuantity,
     upload,

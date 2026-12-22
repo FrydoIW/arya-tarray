@@ -26,13 +26,19 @@ type Props = {
 export function TransferHistoryPanel({ history, loading, error, canMutate, busy, onReverse, onPageChange, onPageSizeChange, onRefresh }: Props) {
   const columns: DataTableColumn<CarryTransferRecord>[] = [
     { key: "effectiveDate", header: "Tanggal", minWidth: "110px", render: row => formatDate(row.effectiveDate) },
-    { key: "source", header: "Program Sumber", minWidth: "210px", render: row => row.sourceType === "CAMPAIGN" && row.sourceCampaign
+    { key: "source", header: "Program Sumber", minWidth: "210px", render: row => row.sourceType === "ITEM_SALE" && row.sourceItemSaleFund
+      ? <div className={styles.name}><strong>{row.sourceItemSaleFund.bankTransaction.eventCode?.code ?? "ITEM"} · {row.sourceItemSaleFund.bankTransaction.eventCode?.eventName ?? "Item Sale"}</strong><small>{row.sourceItemSaleFund.bankTransaction.referenceNo ?? "Saldo Item Sale"}</small></div>
+      : row.sourceFlexibleWallet
+      ? <div className={styles.name}><strong>{row.sourceFlexibleWallet.eventCode.code} · {row.sourceFlexibleWallet.eventCode.eventName}</strong><small>{row.sourceFlexibleWallet.walletType} wallet</small></div>
+      : row.sourceType === "CAMPAIGN" && row.sourceCampaign
       ? <div className={styles.name}><strong>{row.sourceCampaign.eventCode} · {row.sourceCampaign.eventName}</strong><small>{row.sourceCampaign.campaignName} · Campaign wallet</small></div>
       : row.source
         ? <div className={styles.name}><strong>{row.source.eventCode} · {row.source.eventName}</strong><small>{subscriptionLabel(row.source)}</small></div> : "—" },
     { key: "destination", header: "Program Tujuan", minWidth: "210px", render: row => row.destination
       ? <div className={styles.name}><strong>{row.destination.eventCode} · {row.destination.eventName}</strong><small>{subscriptionLabel(row.destination)}</small></div>
-      : row.destinationStandard ? <span>STANDARD · {row.destinationStandard.code} · {row.destinationStandard.eventName}</span> : row.destinationCampaign ? <div className={styles.name}><strong>{row.destinationCampaign.eventCode} · {row.destinationCampaign.eventName}</strong><small>{row.destinationCampaign.campaignName} · Campaign</small></div> : "—" },
+      : row.destinationStandard ? <span>STANDARD · {row.destinationStandard.code} · {row.destinationStandard.eventName}</span>
+        : row.destinationFlexibleWallet ? <div className={styles.name}><strong>{row.destinationFlexibleWallet.eventCode.code} · {row.destinationFlexibleWallet.eventCode.eventName}</strong><small>{row.destinationFlexibleWallet.walletType} wallet</small></div>
+          : row.destinationCampaign ? <div className={styles.name}><strong>{row.destinationCampaign.eventCode} · {row.destinationCampaign.eventName}</strong><small>{row.destinationCampaign.campaignName} · Campaign</small></div> : "—" },
     { key: "amount", header: "Jumlah", align: "right", minWidth: "130px", render: row => <strong className={styles.money}>{formatMoney(row.amount)}</strong> },
     { key: "status", header: "Status", minWidth: "100px", render: row => <span className={styles.statusPill} data-status={row.status}>{row.status}</span> },
     { key: "reason", header: "Reason", minWidth: "210px", render: row => <span className={styles.wrapText}>{row.reason}</span> },

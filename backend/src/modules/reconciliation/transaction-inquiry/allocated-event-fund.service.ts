@@ -13,7 +13,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
 }) {
   const opening = input.baseline.baseline;
   const from = input.movementFrom ?? opening?.effectiveDate ?? input.start;
-  const [events, receipts, time, campaign, overflow, transfers, itemEntries, purchases, standardAllocations] = await Promise.all([
+  const [events, receipts, time, campaign, overflow, transfers, itemEntries, purchases, standardAllocations, flexibleEntries] = await Promise.all([
     tx.eventCode.findMany({ select: { id: true, eventType: true } }),
     tx.bankTransaction.findMany({ where: { status: "FINALIZED", OR: [{ reconciliationExcludedAt: null }, { exclusionCategory: "VALID_BANK_ALLOCATION_EXCLUDED" }],
       transactionDate: { gte: from, lt: input.end }, statementUpload: { status: { not: "WITHDRAWN" } } },
@@ -29,11 +29,17 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
       include: { eventCampaign: { select: { eventCodeId: true } } } }),
     tx.memberEventCarryTransfer.findMany({ where: { effectiveDate: { gte: from, lt: input.end } },
       include: { sourceSubscription: { select: { eventCodeId: true } }, sourceCampaign: { select: { eventCodeId: true } },
+        sourceItemSaleFund: { select: { bankTransaction: { select: { eventCodeId: true } } } },
+        sourceFlexibleWallet: { select: { eventCodeId: true } },
+        destinationItemSaleFund: { select: { bankTransaction: { select: { eventCodeId: true } } } },
+        destinationFlexibleWallet: { select: { eventCodeId: true } },
         destinationSubscription: { select: { eventCodeId: true } }, destinationCampaign: { select: { eventCodeId: true } } } }),
     tx.itemSaleFundLedger.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 20001,
       include: { fund: { select: { bankTransactionId: true, bankTransaction: { select: { eventCodeId: true } } } } } }),
     tx.itemSalePurchase.findMany({ include: { inventoryMovements: true } }),
-    tx.standardFundAllocation.findMany({ where: { effectiveDate: { gte: from, lt: input.end } }, include: { carryTransfer: true } })
+    tx.standardFundAllocation.findMany({ where: { effectiveDate: { gte: from, lt: input.end } }, include: { carryTransfer: true } }),
+    tx.memberFlexibleWalletEntry.findMany({ where: { createdAt: { lt: input.postingCutoff } },
+      include: { wallet: { select: { eventCodeId: true } } } })
   ]);
   const income = new Map<string, Prisma.Decimal>(), periodIncome = new Map<string, Prisma.Decimal>();
   const wallet = new Map<string, Prisma.Decimal>(), expense = new Map<string, Prisma.Decimal>();
@@ -113,8 +119,10 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     if (row.entryType === "CAMPAIGN_OVERFLOW" && row.bankTransactionId) add(sourceApplied, row.bankTransactionId, row.amountDelta);
   }
   for (const row of transfers) {
-    const sourceId = row.sourceStandardEventId ?? row.sourceSubscription?.eventCodeId ?? row.sourceCampaign?.eventCodeId;
-    const targetId = row.destinationStandardEventId ?? row.destinationSubscription?.eventCodeId ?? row.destinationCampaign?.eventCodeId;
+    const sourceId = row.sourceStandardEventId ?? row.sourceSubscription?.eventCodeId ?? row.sourceCampaign?.eventCodeId
+      ?? row.sourceItemSaleFund?.bankTransaction.eventCodeId ?? row.sourceFlexibleWallet?.eventCodeId;
+    const targetId = row.destinationStandardEventId ?? row.destinationSubscription?.eventCodeId ?? row.destinationCampaign?.eventCodeId
+      ?? row.destinationItemSaleFund?.bankTransaction.eventCodeId ?? row.destinationFlexibleWallet?.eventCodeId;
     if (sourceId) add(transferNet, sourceId, row.amount.negated());
     if (targetId) add(transferNet, targetId, row.amount);
   }
@@ -127,7 +135,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     if (row.effectiveDate >= input.start) add(periodIncome, row.eventCodeId, row.amountDelta);
   }
   const itemTypes = new Set(["SOURCE_RECEIPT", "SOURCE_REVERSAL", "SOURCE_REINSTATEMENT", "OWNERSHIP_UPDATE",
-    "SALE_ALLOCATION", "SALE_RELEASE", "WALLET_ALLOCATION", "WALLET_RELEASE"]);
+    "SALE_ALLOCATION", "SALE_RELEASE", "WALLET_ALLOCATION", "WALLET_RELEASE", "CARRY_TRANSFER_OUT", "CARRY_TRANSFER_IN"]);
   const purchaseById = new Map(purchases.map(row => [row.id, row]));
   const purchaseApplied = new Map<string, Prisma.Decimal>();
   const itemReserved = new Map<string, Prisma.Decimal>();
@@ -157,6 +165,19 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
         }
       }
     }
+  }
+  for (const row of flexibleEntries) {
+    const id = row.wallet.eventCodeId;
+    add(wallet, id, row.amountDelta);
+    if (row.createdAt < baselinePostingStart) add(source, id, row.amountDelta);
+    if (["PURCHASE_USE", "PURCHASE_RELEASE"].includes(row.entryType)) {
+      if (!row.purchaseId || !purchaseById.has(row.purchaseId)) issue.set(id, "ITEM_PURCHASE_REFERENCE_MISSING");
+      else {
+        add(purchaseApplied, row.purchaseId, row.amountDelta.negated());
+        if (row.createdAt < baselinePostingStart) add(purchaseBaselineApplied, row.purchaseId, row.amountDelta.negated());
+        if (row.createdAt < postingStart) add(purchasePriorApplied, row.purchaseId, row.amountDelta.negated());
+      }
+    } else if (!["TRANSFER_IN", "TRANSFER_OUT"].includes(row.entryType)) issue.set(id, "UNKNOWN_FLEXIBLE_WALLET_TYPE");
   }
   for (const row of purchases) {
     if (!receiptsById.has(row.bankTransactionId) && !purchaseApplied.has(row.id)) continue;

@@ -16,6 +16,7 @@
     "test:financial-flow": "tsx --test tests/financial-flow.test.ts",
     "test:financial-completion": "tsx --test tests/financial-completion.test.ts",
     "test:financial-residual": "tsx --test tests/financial-residual.test.ts",
+    "test:donor-wallet:integration": "tsx --test tests/donor-wallet.integration.test.ts",
     "test:financial-integrity:performance": "tsx --test tests/financial-integrity.performance.test.ts",
     "test:event-opening": "tsx --test tests/event-opening-balance.test.ts",
     "test:event-opening:race": "tsx --test tests/event-opening-race.test.ts",

@@ -128,6 +128,9 @@ export function getItemSaleWallet() {
 export function allocateItemSaleWallet(payload: { sourceFundId: string; purchaseId: string; amount: string; reason: string; idempotencyKey: string }) {
   return apiFetch("/configuration/event-codes/item-sale/wallet/allocations", { method: "POST", body: JSON.stringify(payload) });
 }
+export function allocateFlexibleItemSaleWallet(payload: { sourceWalletId: string; purchaseId: string; amount: string; reason: string; idempotencyKey: string }) {
+  return apiFetch("/configuration/event-codes/item-sale/wallet/flexible-allocations", { method: "POST", body: JSON.stringify(payload) });
+}
 export function reverseItemSaleWalletAllocation(allocationId: string, reason: string) {
   return apiFetch(`/configuration/event-codes/item-sale/wallet/allocations/${allocationId}/reverse`, { method: "POST", body: JSON.stringify({ reason }) });
 }

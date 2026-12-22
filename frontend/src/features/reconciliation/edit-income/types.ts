@@ -67,6 +67,8 @@ export type EditIncomeEventCodeChild = {
   childName: string;
   displayOrder: number;
   activeFlag: boolean;
+  unitAmount?: string | null;
+  durationMonths?: number | null;
   itemSaleUnitPrice?: string | null;
   itemSaleStockOnHand?: number | null;
 };

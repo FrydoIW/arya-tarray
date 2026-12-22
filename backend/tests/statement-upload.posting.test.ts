@@ -33,9 +33,8 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   await prisma.userRole.createMany({ data: [{ userId: operator.id, roleId: operatorRole.id }, { userId: approver.id, roleId: approverRole.id }] });
   await prisma.roleMenu.createMany({ data: [{ roleId: operatorRole.id, menuId: uploadMenu.id },
     { roleId: operatorRole.id, menuId: signMenu.id }, { roleId: approverRole.id, menuId: signMenu.id }] });
-  await prisma.approvalConfig.create({ data: { menuId: uploadMenu.id, approvers: { create: [
-    { approverUserId: operator.id }, { approverUserId: approver.id }
-  ] } } });
+  const approvalConfig = await prisma.approvalConfig.create({ data: { menuId: uploadMenu.id,
+    approvers: { create: { approverUserId: operator.id } } } });
 
   const events = {} as Record<"TIME_BASED" | "CAMPAIGN" | "ITEM_SALE" | "STANDARD", { id: string }>;
   for (const [code, eventType] of [["101", "TIME_BASED"], ["102", "CAMPAIGN"], ["103", "ITEM_SALE"], ["104", "STANDARD"]] as const) {
@@ -77,9 +76,10 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   assert.equal(transactions.slice(5).filter(storedTransactionNeedsFinalEvent).length, 0,
     "A bank debit without Final Event remains a valid unallocated expense.");
   await assert.rejects(updateFinalEvent(statementId, transactions[5].id, { eventCodeId: randomUUID(), remark: "Invalid" }, operator.id), /inactive or no longer available/);
-  await assert.rejects(updateFinalEvent(statementId, transactions[5].id, { eventCodeId: events.TIME_BASED.id, eventCodeChildId: timeChild.id }, operator.id), /only a Final Event and remark/);
-  await assert.rejects(updateFinalEvent(statementId, transactions[6].id, { eventCodeId: events.CAMPAIGN.id, eventCampaignId: campaign.id }, operator.id), /only a Final Event and remark/);
-  await assert.rejects(updateFinalEvent(statementId, transactions[7].id, { eventCodeId: events.ITEM_SALE.id, itemSaleQuantity: 1 }, operator.id), /only a Final Event and remark/);
+  assert.equal((await updateFinalEvent(statementId, transactions[5].id, {
+    eventCodeId: events.TIME_BASED.id, eventCodeChildId: timeChild.id }, operator.id)).transaction.eventCodeChildId, timeChild.id);
+  await assert.rejects(updateFinalEvent(statementId, transactions[6].id, { eventCodeId: events.CAMPAIGN.id, eventCampaignId: campaign.id }, operator.id), /Final Event and an optional Child/);
+  await assert.rejects(updateFinalEvent(statementId, transactions[7].id, { eventCodeId: events.ITEM_SALE.id, itemSaleQuantity: 1 }, operator.id), /Final Event and an optional Child/);
   for (const [index, kind] of ["TIME_BASED", "CAMPAIGN", "ITEM_SALE", "STANDARD"].entries()) {
     const row = transactions[index + 5];
     const updated = await updateFinalEvent(statementId, row.id, { eventCodeId: events[kind as keyof typeof events].id,
@@ -114,16 +114,15 @@ test("isolated MySQL: CSV posts all event types and reverses effects after corre
   const approval = await prisma.reconciliationApproval.findUniqueOrThrow({ where: { statementUploadId: statementId } });
   const { approveSignApproval, rejectSignApproval } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
   const { getSignApprovalDetail } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
-  assert.equal((await getSignApprovalDetail(approval.id, operator.id)).approval.canDecide, false);
-  await assert.rejects(approveSignApproval(approval.id, { remark: "Self approval" }, operator.id), /request maker cannot approve or reject/);
-  await assert.rejects(rejectSignApproval(approval.id, { remark: "Self rejection" }, operator.id), /request maker cannot approve or reject/);
-  assert.equal((await prisma.reconciliationApproval.findUniqueOrThrow({ where: { id: approval.id } })).status, "PENDING");
-  assert.equal((await rejectSignApproval(approval.id, { remark: "Synthetic review rejection" }, approver.id)).status, "REJECTED");
+  assert.equal((await getSignApprovalDetail(approval.id, operator.id)).approval.canDecide, true);
+  await assert.rejects(approveSignApproval(approval.id, { remark: "Unassigned checker" }, approver.id), /not an approver assigned/);
+  assert.equal((await rejectSignApproval(approval.id, { remark: "Synthetic review rejection" }, operator.id)).status, "REJECTED");
   assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, status: "FINALIZED" } }), 0);
   await executeStatement(statementId, operator.id);
   assert.equal((await prisma.reconciliationApproval.findUniqueOrThrow({ where: { id: approval.id } })).status, "PENDING");
-  await assert.rejects(approveSignApproval(approval.id, { remark: "Self approval after resubmission" }, operator.id), /request maker cannot approve or reject/);
-  assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic posting approval" }, approver.id)).status, "APPROVED");
+  assert.equal((await getSignApprovalDetail(approval.id, operator.id)).approval.canDecide, true);
+  assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic posting approval" }, operator.id)).status, "APPROVED");
+  await prisma.approvalConfigApprover.create({ data: { approvalConfigId: approvalConfig.id, approverUserId: approver.id } });
   assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statementId, status: "FINALIZED" } }), 9);
   assert.equal(await prisma.memberEventBalanceLedger.count({ where: { bankTransactionId: discovered[0].id, entryType: "PAYMENT", entryStatus: "ACTIVE" } }), 1);
   assert.equal(await prisma.memberEventCoverage.count({ where: { bankTransactionId: discovered[0].id, coverageStatus: "ACTIVE" } }), 1);

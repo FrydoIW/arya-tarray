@@ -32,6 +32,39 @@ export type StatementCoverageRow = {
 
 export type StatementPeriod = { id: string; periodFrom: Date | null; periodTo: Date | null; status: string; correctionProposals: { id: string }[] };
 
+/** A dated comparison for the latest complete statement inside a wider report period. */
+export function latestAvailableStatement(input: {
+  from: Date; to: Date; currencyCode: string;
+  attempts: StatementEvidence[]; statements: StatementPeriod[];
+  rowStats: Map<string, StatementCoverageRow>;
+}) {
+  const statementById = new Map(input.statements.map(row => [row.id, row]));
+  const candidates = input.attempts.filter(item => {
+    const statement = item.statementUploadId ? statementById.get(item.statementUploadId) : null;
+    return statement?.status === "FINALIZED" && item.sourceCurrencyCode === input.currencyCode
+      && item.sourcePeriodFrom != null && item.sourcePeriodTo != null
+      && item.sourcePeriodFrom >= input.from && item.sourcePeriodTo <= input.to
+      && day(statement.periodFrom) === day(item.sourcePeriodFrom)
+      && day(statement.periodTo) === day(item.sourcePeriodTo)
+      && item.sourceOpeningBalance != null && item.sourceClosingBalance != null
+      && item.sourceOpeningBalance.plus(item.sourceTotalCredit).minus(item.sourceTotalDebit).equals(item.sourceClosingBalance);
+  }).sort((a, b) => b.sourcePeriodTo!.getTime() - a.sourcePeriodTo!.getTime());
+  const latest = candidates[0];
+  if (!latest || candidates[1]?.sourcePeriodTo?.getTime() === latest.sourcePeriodTo!.getTime()) return null;
+  const rows = input.rowStats.get(latest.statementUploadId!);
+  const rowsComplete = rows && rows.bankRows === BigInt(latest.sourceTotalTransaction)
+    && rows.finalizedRows === rows.bankRows && rows.pendingRows === 0n && rows.excludedRows === 0n
+    && rows.manualRows === 0n && rows.outsidePeriodRows === 0n
+    && latest.importedTransactionCount === latest.sourceTotalTransaction && latest.duplicateTransactionCount === 0;
+  const calculated = rowsComplete ? latest.sourceOpeningBalance!.plus(rows.credit).minus(rows.debit) : null;
+  return {
+    from: day(latest.sourcePeriodFrom), to: day(latest.sourcePeriodTo),
+    calculatedClosing: calculated?.toFixed(2) ?? null,
+    statementClosing: latest.sourceClosingBalance!.toFixed(2),
+    difference: calculated?.minus(latest.sourceClosingBalance!)?.toFixed(2) ?? null
+  };
+}
+
 export function verifyStatementCoverage(input: {
   from: Date;
   to: Date;

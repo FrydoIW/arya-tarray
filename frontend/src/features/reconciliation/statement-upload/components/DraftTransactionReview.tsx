@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, CircleMinus, RotateCw, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { CheckCircle2, ChevronDown, CircleMinus, RotateCw, Search, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
@@ -19,14 +20,18 @@ import type {
 } from "../types";
 import {
   childrenOfParent,
+  eligibleCampaignsForOwner,
   formatStatementMoney,
   getDraftRowStatus,
   getDraftRowStatusLabel,
   getEventCode,
   getEventCodeLabel,
+  itemSaleTotal,
   requiresEventClassification
 } from "../utils/statement-upload.utils";
 import styles from "../styles/statement-upload.module.css";
+import { searchStatementDonors } from "../api/statement-upload.api";
+import type { DonorOption } from "../types";
 
 type Props = {
   rows: DraftTransaction[];
@@ -49,7 +54,8 @@ type Props = {
   onReload: () => void;
   onFinalEventChange: (transactionId: string, eventCodeId: string | null, eventCodeChildId?: string | null, eventCampaignId?: string | null) => void;
   onRemarkChange: (transactionId: string, remark: string | null) => void;
-  onSenderNameChange: (transactionId: string, senderName: string | null, reason: string) => Promise<boolean> | void;
+  onSenderNameChange: (transactionId: string, senderName: string | null) => Promise<boolean> | void;
+  onDonorChange: (transactionId: string, memberId: string | null) => Promise<boolean> | void;
   onItemSaleQuantityChange: (transactionId: string, quantity: number | null) => Promise<boolean> | void;
 };
 
@@ -93,33 +99,139 @@ function RemarkCell({ row, disabled, onCommit }: { row: DraftTransaction; disabl
 }
 
 function SenderNameCell({ row, disabled, onSave }: { row: DraftTransaction; disabled: boolean;
-  onSave: (name: string | null, reason: string) => Promise<boolean> | void }) {
+  onSave: (name: string | null) => Promise<boolean> | void }) {
   const effective = row.operatorSenderName ?? row.senderName ?? "";
   const [name, setName] = useState(effective);
-  const [reason, setReason] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => { setName(effective); setReason(""); setError(""); }, [effective]);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setName(effective); setError(""); }, [effective]);
   if (!row.requiresClassification || row.excluded) return <span>{row.senderName || "—"}</span>;
-  const changed = name.trim() !== effective;
-  async function save() {
+  async function commit() {
     const value = name.replace(/\s+/g, " ").trim();
+    if (value === effective) return;
     if (!value) { setError("Enter the sender name."); return; }
-    if (reason.trim().length < 3) { setError("Enter a reason of at least 3 characters."); return; }
     setError("");
-    const ok = await onSave(value === row.senderName ? null : value, reason.trim());
-    if (ok) setReason("");
+    setSaving(true);
+    try {
+      const ok = await onSave(value === row.senderName ? null : value);
+      if (ok === false) setError("Sender name could not be saved. Leave the field to retry.");
+    } catch {
+      setError("Sender name could not be saved. Leave the field to retry.");
+    } finally { setSaving(false); }
   }
   return <div className={styles.descriptionCell}>
     <small>Bank parsed: {row.senderName || "—"}</small>
     <input className="ui-table-input" aria-label={`Sender name row ${row.rowNo}`}
-      value={name} maxLength={255} disabled={disabled} placeholder="Enter sender name"
-      onChange={event => setName(event.target.value)} />
-    {changed && <><input className="ui-table-input" aria-label={`Sender correction reason row ${row.rowNo}`}
-      value={reason} maxLength={1000} disabled={disabled} placeholder="Reason for correction"
-      onChange={event => setReason(event.target.value)} />
-      <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void save()}>Save name</Button></>}
+      value={name} maxLength={255} disabled={disabled || saving} placeholder="Enter sender name"
+      onChange={event => { setName(event.target.value); setError(""); }}
+      onBlur={() => void commit()}
+      onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    {saving && <small>Saving…</small>}
     {row.senderNameComplete === false && <small className={styles.noMatch}>Sender name required before Execute.</small>}
     {error && <small className={styles.noMatch}>{error}</small>}
+  </div>;
+}
+
+function DonorCell({ row, disabled, onSave }: { row: DraftTransaction; disabled: boolean;
+  onSave: (memberId: string | null) => Promise<boolean> | void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<DonorOption[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [position, setPosition] = useState({ top: 0, left: 0, width: 260, maxHeight: 260 });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: MouseEvent) {
+      const target = event.target as Node;
+      if (!triggerRef.current?.contains(target) && !pickerRef.current?.contains(target)) setOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") { setOpen(false); triggerRef.current?.focus(); }
+    }
+    function closeOnScroll(event: Event) {
+      if (!pickerRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function closeOnResize() { setOpen(false); }
+    document.addEventListener("mousedown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    document.addEventListener("scroll", closeOnScroll, true);
+    window.addEventListener("resize", closeOnResize);
+    searchRef.current?.focus();
+    return () => {
+      document.removeEventListener("mousedown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("scroll", closeOnScroll, true);
+      window.removeEventListener("resize", closeOnResize);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      void searchStatementDonors(query.trim()).then(result => {
+        if (active) { setOptions(result); setError(""); setLoading(false); }
+      }).catch(() => { if (active) { setError("Could not search donors."); setLoading(false); } });
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [open, query]);
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  if (row.direction === "DB" || !row.requiresClassification || row.excluded) return <span className={styles.notApplicableText}>—</span>;
+  const label = row.donor ? `${row.donor.memberCode} · ${row.donor.memberName}` : row.donorMatchAmbiguous ? "Multiple matches — select donor" : "Select donor";
+  function togglePicker() {
+    if (disabled || saving) return;
+    if (open) { setOpen(false); return; }
+    const bounds = triggerRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const width = Math.min(Math.max(bounds.width, 280), window.innerWidth - 24);
+    const left = Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12));
+    const above = window.innerHeight - bounds.bottom < 240 && bounds.top > 240;
+    setPosition({ top: above ? Math.max(12, bounds.top - 268) : bounds.bottom + 5,
+      left, width, maxHeight: Math.min(260, above ? bounds.top - 20 : window.innerHeight - bounds.bottom - 18) });
+    setQuery("");
+    setOptions([]);
+    setError("");
+    setOpen(true);
+  }
+  async function choose(memberId: string | null) {
+    setSaving(true);
+    setError("");
+    try {
+      const ok = await onSave(memberId);
+      if (ok !== false) { setOpen(false); triggerRef.current?.focus(); }
+    } catch { setError("Could not save donor selection."); }
+    finally { setSaving(false); }
+  }
+  return <div className={`${styles.descriptionCell} ${styles.donorCell}`}>
+    <small className={styles.donorSpacer} aria-hidden="true">&nbsp;</small>
+    <button ref={triggerRef} type="button" className={styles.donorTrigger} disabled={disabled || saving}
+      role="combobox" aria-label={`Donor row ${row.rowNo}`} aria-haspopup="listbox" aria-expanded={open}
+      aria-controls={open ? listId : undefined} title={label} onClick={togglePicker}>
+      <span className={row.donor ? "" : styles.donorPlaceholder}>{label}</span><ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {open && createPortal(<div ref={pickerRef} className={styles.donorPicker} style={position}>
+      <label className={styles.donorSearch}><Search size={15} aria-hidden="true" />
+        <input ref={searchRef} aria-label={`Search donor row ${row.rowNo}`} value={query} maxLength={150}
+          placeholder="Search name or code" onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && options.length === 1) void choose(options[0].id); }} />
+      </label>
+      <div id={listId} role="listbox" aria-label={`Donors for row ${row.rowNo}`} className={styles.donorOptions}>
+        {row.donor && <button type="button" role="option" aria-selected={false} className={styles.donorOption}
+          disabled={saving} onClick={() => void choose(null)}>Clear selection</button>}
+        {loading ? <span className={styles.donorEmpty}>Searching...</span>
+          : error ? <span className={styles.donorEmpty}>{error}</span>
+          : options.length ? options.map(option => <button key={option.id} type="button" role="option"
+              aria-selected={row.donor?.id === option.id} className={styles.donorOption} disabled={saving}
+              onClick={() => void choose(option.id)}>{option.memberCode} · {option.memberName}</button>)
+            : <span className={styles.donorEmpty}>No donors found</span>}
+      </div>
+    </div>, document.body)}
   </div>;
 }
 
@@ -225,10 +337,11 @@ function ItemSaleQuantityCell({
   }
 
   const quantity = parseQuantity(value);
-  const total = quantity ? String(Number(child.itemSaleUnitPrice) * quantity) : null;
+  const total = quantity ? itemSaleTotal(child.itemSaleUnitPrice!, quantity) : null;
 
   return <div className={styles.itemSaleCell}>
-    <div className={styles.itemSalePrimary}>
+    <div className={styles.itemSaleQuantityRow}>
+      <span>Qty</span>
       <input
         className={`ui-table-input ${styles.itemSaleQuantityInput}`}
         type="number"
@@ -243,10 +356,12 @@ function ItemSaleQuantityCell({
         onBlur={() => { focused.current = false; commit(); }}
         onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
       />
-      <span className={styles.itemSalePrice}>{formatMoney(child.itemSaleUnitPrice!)}<small>/ unit</small></span>
+    </div>
+    <div className={styles.itemSaleDetails}>
+      <span>Unit {formatMoney(child.itemSaleUnitPrice!)}</span>
+      <span>Stock {child.itemSaleStockOnHand ?? 0}</span>
     </div>
     <div className={styles.itemSaleMeta}>
-      <span>Stock {child.itemSaleStockOnHand ?? 0}</span>
       <span>{total ? `Total ${formatMoney(total)}` : "Quantity required"}</span>
       {row.itemSale?.status ? <span className={styles.itemSaleStatus}>{row.itemSale.status}</span> : null}
       {saving ? <span className={styles.itemSaleSaving}>Saving…</span> : null}
@@ -276,7 +391,7 @@ export function DraftTransactionReview({
   onReload,
   onFinalEventChange,
   onRemarkChange
-  ,onItemSaleQuantityChange, onSenderNameChange
+  ,onItemSaleQuantityChange, onSenderNameChange, onDonorChange
 }: Props) {
   const columns = useMemo<DataTableColumn<DraftTransaction>[]>(() => [
     {
@@ -314,7 +429,14 @@ export function DraftTransactionReview({
       header: "Sender Name",
       minWidth: "230px",
       render: row => <SenderNameCell row={row} disabled={disabled}
-        onSave={(name, reason) => onSenderNameChange(row.id, name, reason)} />
+        onSave={name => onSenderNameChange(row.id, name)} />
+    },
+    {
+      key: "donor",
+      header: "Donor",
+      minWidth: "235px",
+      render: row => <DonorCell row={row} disabled={disabled}
+        onSave={memberId => onDonorChange(row.id, memberId)} />
     },
     {
       key: "suffixCode",
@@ -373,6 +495,7 @@ export function DraftTransactionReview({
         if ((!requiresEventClassification(row) && row.direction !== "DB") || !row.eventCodeId) return <span className={styles.notApplicableText}>—</span>;
         const parentChildren = childrenOfParent(eventCodeChildren, row.eventCodeId);
         if (parentChildren.length === 0) return <span className={styles.notApplicableText}>—</span>;
+        if (parentChildren.length === 1 && parentChildren[0].standaloneItem) return <span className={styles.notApplicableText}>—</span>;
         if (disabled) {
           const selected = parentChildren.find((item) => item.id === row.eventCodeChildId) ?? null;
           return selected
@@ -384,8 +507,8 @@ export function DraftTransactionReview({
           <Select
             className={styles.eventSelect}
             value={row.eventCodeChildId ?? ""}
-            disabled={disabled || (row.eventCampaignId != null && campaigns.some(item => item.id === row.eventCampaignId && item.eventCodeChildId != null))}
-            onChange={(event) => onFinalEventChange(row.id, row.eventCodeId ?? null, event.target.value || null, row.eventCampaignId ?? null)}
+            disabled={disabled}
+            onChange={(event) => onFinalEventChange(row.id, row.eventCodeId ?? null, event.target.value || null, null)}
             aria-label={`Child row ${row.rowNo}`}
           >
             <option value="">{row.direction === "DB" ? "Shared event expense" : "Select Child..."}</option>
@@ -408,7 +531,7 @@ export function DraftTransactionReview({
         const child = eventCodeChildren.find(item => item.id === row.eventCodeChildId);
         if (!child) return <span className={styles.noMatch}>Child configuration not found</span>;
         if (!child.itemSaleUnitPrice) return <span className={styles.noMatch} title={`Item config is missing for ${child.childCode}`}>Item config missing for {child.childCode}</span>;
-        return <ItemSaleQuantityCell row={row} child={child as EventCodeChildOption} disabled={disabled}
+        return <ItemSaleQuantityCell key={row.eventCodeChildId} row={row} child={child as EventCodeChildOption} disabled={disabled}
           onSave={(quantity) => onItemSaleQuantityChange(row.id, quantity)} />;
       }
     },
@@ -434,7 +557,12 @@ export function DraftTransactionReview({
             : <span className={styles.noMatch}>Positive principal required</span>;
         }
         if (event?.eventType !== "CAMPAIGN") return <span className={styles.notApplicableText}>—</span>;
-        const eligible = campaigns.filter((item) => item.eventCodeId === row.eventCodeId && ((item.activeFlag && (!item.startDate || row.transactionDate.slice(0, 10) >= item.startDate) && (!item.endDate || row.transactionDate.slice(0, 10) <= item.endDate)) || item.id === row.eventCampaignId));
+        const hasChildren = childrenOfParent(eventCodeChildren, row.eventCodeId).length > 0;
+        if (hasChildren && !row.eventCodeChildId) return <span className={styles.noMatch}>Select Child first</span>;
+        const eligible = eligibleCampaignsForOwner(campaigns, row.eventCodeId ?? null, row.eventCodeChildId ?? null, row.transactionDate);
+        const selected = campaigns.find(item => item.id === row.eventCampaignId && item.eventCodeId === row.eventCodeId && item.eventCodeChildId === (row.eventCodeChildId ?? null));
+        if (selected && !eligible.some(item => item.id === selected.id)) eligible.push(selected);
+        if (!eligible.length) return <span className={styles.noMatch}>No active Campaign for this date</span>;
         return <Select className={styles.eventSelect} value={row.eventCampaignId ?? ""} disabled={disabled} onChange={(event) => { const selected = campaigns.find(item => item.id === event.target.value); onFinalEventChange(row.id, row.eventCodeId ?? null, selected?.eventCodeChildId ?? null, event.target.value || null); }} aria-label={`Campaign row ${row.rowNo}`}>
           <option value="">Select Campaign...</option>
           {eligible.map((item) => <option key={item.id} value={item.id}>{item.campaignName}{item.eventCodeChildId ? ` · ${eventCodeChildren.find(child => child.id === item.eventCodeChildId)?.childName ?? "Child"}` : ""}{!item.activeFlag ? " (historical)" : ""}</option>)}
@@ -473,7 +601,7 @@ export function DraftTransactionReview({
       sticky: "right",
       render: (row) => <RowStatus status={getDraftRowStatus(row, eventCodes, eventCodeChildren)} />
     }
-  ], [disabled, eventCodes, eventCodeChildren, campaigns, onFinalEventChange, onRemarkChange, onItemSaleQuantityChange, onSenderNameChange]);
+  ], [disabled, eventCodes, eventCodeChildren, campaigns, onFinalEventChange, onRemarkChange, onItemSaleQuantityChange, onSenderNameChange, onDonorChange]);
 
   return (
     <CollapsibleSection

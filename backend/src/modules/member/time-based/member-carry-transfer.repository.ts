@@ -5,7 +5,7 @@ import { decimalStringToCents } from "../../../lib/money.js";
 import { resolveTransferReversibility } from "./member-carry-transfer.foundation.js";
 
 export type CarryTransferReadClient = Pick<Prisma.TransactionClient,
-  "$queryRaw" | "standardFundAllocation" | "member" | "memberEventCarryTransfer" | "memberEventBalanceLedger" | "memberEventCampaignAllocation">;
+  "$queryRaw" | "standardFundAllocation" | "member" | "memberEventCarryTransfer" | "memberEventBalanceLedger" | "memberEventCampaignAllocation" | "memberFlexibleWalletEntry" | "memberFlexibleWallet">;
 
 const subscriptionView = {
   id: true, referenceNo: true, displayName: true,
@@ -33,6 +33,10 @@ export async function loadMemberCarryTransfers(
     orderBy: [{ effectiveDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     select: {
       sourceStandardEventId: true, destinationStandardEventId: true,
+      sourceItemSaleFundId: true, destinationItemSaleFundId: true,
+      sourceFlexibleWalletId: true, destinationFlexibleWalletId: true,
+      sourceFlexibleWallet: { select: { id: true, walletType: true, eventCode: { select: { code: true, eventName: true } } } },
+      destinationFlexibleWallet: { select: { id: true, walletType: true, eventCode: { select: { code: true, eventName: true } } } },
       sourceStandardEvent: { select: { id: true, code: true, eventName: true } },
       destinationStandardEvent: { select: { id: true, code: true, eventName: true } },
       standardAllocation: { select: { amountDelta: true } },
@@ -42,6 +46,8 @@ export async function loadMemberCarryTransfers(
       createdAt: true, reversedAt: true,
       sourceSubscription: { select: subscriptionView },
       sourceCampaign: { select: { id: true, campaignName: true, eventCode: { select: { id: true, code: true, eventName: true } } } },
+      sourceItemSaleFund: { select: { id: true, bankTransaction: { select: { referenceNo: true,
+        eventCode: { select: { code: true, eventName: true } } } } } },
       destinationSubscription: { select: subscriptionView },
       destinationCampaign: { select: { id: true, campaignName: true, eventCode: { select: { id: true, code: true, eventName: true } } } },
       createdBy: { select: actorView },
@@ -63,6 +69,13 @@ export async function loadMemberCarryTransfers(
     }) : []
   ]) : [[], []];
   const inboundByTransfer = new Map(inboundEntries.map(row => [row.carryTransferId, row]));
+  const destinationWalletIds = [...new Set(rows.flatMap(row => row.destinationFlexibleWalletId ? [row.destinationFlexibleWalletId] : []))];
+  const [walletEntries, wallets] = destinationWalletIds.length ? await Promise.all([
+    client.memberFlexibleWalletEntry.findMany({ where: { walletId: { in: destinationWalletIds } },
+      select: { id: true, walletId: true, carryTransferId: true, entryType: true, amountDelta: true, createdAt: true } }),
+    client.memberFlexibleWallet.findMany({ where: { id: { in: destinationWalletIds } }, select: { id: true, balance: true } })
+  ]) : [[], []];
+  const walletBalance = new Map(wallets.map(row => [row.id, decimalStringToCents(row.balance.toString())]));
   const allocationStatusByTransfer = new Map(campaignAllocations.map(row => [row.carryTransferId, row.allocationStatus]));
   const subscriptionIds = [...new Set(inboundEntries.map(row => row.subscriptionId))];
   const [laterNegativeEntries, balanceGroups] = subscriptionIds.length ? await Promise.all([
@@ -99,6 +112,15 @@ export async function loadMemberCarryTransfers(
       standardAllocationCents: row.standardAllocation ? decimalStringToCents(row.standardAllocation.amountDelta.toFixed(2)) : null,
       destinationSubscriptionId: row.destinationSubscriptionId,
       destinationCampaignId: row.destinationCampaignId,
+      destinationFlexibleWalletId: row.destinationFlexibleWalletId,
+      destinationWalletInbound: row.destinationFlexibleWalletId ? walletEntries.find(entry =>
+        entry.walletId === row.destinationFlexibleWalletId && entry.carryTransferId === row.id && entry.entryType === "TRANSFER_IN") ?? null : null,
+      destinationWalletLaterDebit: row.destinationFlexibleWalletId ? (() => {
+        const inboundEntry = walletEntries.find(entry => entry.walletId === row.destinationFlexibleWalletId && entry.carryTransferId === row.id && entry.entryType === "TRANSFER_IN");
+        return Boolean(inboundEntry && walletEntries.some(entry => entry.walletId === row.destinationFlexibleWalletId && entry.amountDelta.lessThan(0)
+          && (entry.createdAt > inboundEntry.createdAt || (entry.createdAt.getTime() === inboundEntry.createdAt.getTime() && entry.id > inboundEntry.id))));
+      })() : false,
+      destinationWalletBalanceCents: row.destinationFlexibleWalletId ? walletBalance.get(row.destinationFlexibleWalletId) ?? null : null,
       amountCents: decimalStringToCents(row.amount.toString()),
       inbound,
       laterNegativeEntries: inbound ? laterNegativeEntries.filter(entry => entry.subscriptionId === inbound.subscriptionId) : [],

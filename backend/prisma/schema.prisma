@@ -34,6 +34,7 @@ model Member {
   createdBy              User?                              @relation("MemberCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_created_by")
   updatedBy              User?                              @relation("MemberUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_updated_by")
   identities             MemberIdentity[]
+  draftTransactions      BankTransaction[]                  @relation("DraftDonorSelection")
   identityHistoryFrom    MemberIdentityHistory[]            @relation("MemberIdentityHistoryFromMember")
   identityHistoryTo      MemberIdentityHistory[]            @relation("MemberIdentityHistoryToMember")
   eventSubscriptions     MemberEventSubscription[]
@@ -43,6 +44,7 @@ model Member {
   campaignParticipations MemberEventCampaignParticipation[]
   itemSalePurchases      ItemSalePurchase[]                 @relation("ItemSalePurchaseBuyer")
   itemSaleFunds          ItemSaleFund[]                     @relation("ItemSaleFundOwner")
+  flexibleWallets        MemberFlexibleWallet[]
 
   @@index([memberName], map: "idx_member_name")
   @@index([initialName], map: "idx_member_initial_name")
@@ -187,6 +189,7 @@ model User {
   createdItemInventoryMovements            ItemSaleInventoryMovement[]        @relation("ItemSaleInventoryMovementCreatedBy")
   itemSaleAuditActions                     ItemSaleAudit[]                    @relation("ItemSaleAuditActionBy")
   createdItemSaleFunds                     ItemSaleFund[]                     @relation("ItemSaleFundCreatedBy")
+  flexibleWalletEntries                    MemberFlexibleWalletEntry[]
   updatedItemSaleFunds                     ItemSaleFund[]                     @relation("ItemSaleFundUpdatedBy")
   createdItemSaleFundEntries               ItemSaleFundLedger[]               @relation("ItemSaleFundLedgerCreatedBy")
   createdItemSaleFundAllocations           ItemSaleFundAllocation[]            @relation("ItemSaleFundAllocationCreatedBy")
@@ -306,6 +309,7 @@ model RoleMenu {
 }
 
 model EventCode {
+  flexibleWallets MemberFlexibleWallet[]
   standardCarrySources MemberEventCarryTransfer[] @relation("CarryStandardSource")
   standardCarryDestinations MemberEventCarryTransfer[] @relation("CarryStandardDestination")
   standardAllocations StandardFundAllocation[]
@@ -555,6 +559,7 @@ model ItemSaleConfig {
 /// One purchase domain record per bank transaction. Financial evidence remains
 /// on BankTransaction; this record owns quantity, price and inventory lifecycle.
 model ItemSalePurchase {
+  flexibleWalletEntries MemberFlexibleWalletEntry[]
   id                    String    @id @default(uuid()) @map("item_sale_purchase_id") @db.Char(36)
   bankTransactionId     String    @unique(map: "uk_item_sale_purchase_transaction") @map("bank_transaction_id") @db.Char(36)
   eventCodeId           String    @map("event_code_id") @db.Char(36)
@@ -659,6 +664,7 @@ model ItemSaleFund {
   originalAmount      Decimal  @map("original_amount") @db.Decimal(20, 2)
   allocatedSaleAmount Decimal  @default(0) @map("allocated_sale_amount") @db.Decimal(20, 2)
   otherAllocatedAmount Decimal @default(0) @map("other_allocated_amount") @db.Decimal(20, 2)
+  transferredAmount Decimal @default(0) @map("transferred_amount") @db.Decimal(20, 2)
   unallocatedAmount   Decimal  @map("unallocated_amount") @db.Decimal(20, 2)
   status              String   @default("OPEN") @db.VarChar(20)
   version             Int      @default(1) @db.UnsignedInt
@@ -674,6 +680,8 @@ model ItemSaleFund {
   updatedBy       User                 @relation("ItemSaleFundUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_updated_by")
   entries         ItemSaleFundLedger[]
   allocations     ItemSaleFundAllocation[] @relation("ItemSaleFundAllocationSource")
+  outgoingCarryTransfers MemberEventCarryTransfer[] @relation("CarryItemSaleSource")
+  incomingCarryTransfers MemberEventCarryTransfer[] @relation("CarryItemSaleDestination")
 
   @@index([ownerMemberId, status], map: "idx_item_sale_fund_owner_status")
   @@index([ownershipStatus, status], map: "idx_item_sale_fund_ownership_status")
@@ -724,6 +732,7 @@ model ItemSaleFundLedger {
 
   id                String   @id @default(uuid()) @map("item_sale_fund_ledger_id") @db.Char(36)
   fundId            String   @map("item_sale_fund_id") @db.Char(36)
+  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
   purchaseId        String?  @map("item_sale_purchase_id") @db.Char(36)
   entryType         String   @map("entry_type") @db.VarChar(30)
   amountDelta       Decimal  @map("amount_delta") @db.Decimal(20, 2)
@@ -735,15 +744,63 @@ model ItemSaleFundLedger {
   createdById       String   @map("created_by") @db.Char(36)
 
   fund          ItemSaleFund        @relation(fields: [fundId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_fund")
+  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_carry_transfer")
   purchase      ItemSalePurchase?   @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_purchase")
   reversalOf    ItemSaleFundLedger? @relation("ItemSaleFundLedgerReversal", fields: [reversalOfEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_reversal")
   reversalEntry ItemSaleFundLedger? @relation("ItemSaleFundLedgerReversal")
   createdBy     User                @relation("ItemSaleFundLedgerCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_created_by")
 
   @@index([fundId, createdAt], map: "idx_item_sale_fund_ledger_fund_created")
+  @@index([carryTransferId], map: "idx_item_sale_fund_ledger_carry_transfer")
   @@index([purchaseId], map: "idx_item_sale_fund_ledger_purchase")
   @@index([createdById], map: "idx_item_sale_fund_ledger_created_by")
   @@map("arya_item_sale_fund_ledger")
+}
+
+/// Donor-owned unused credit received from internal transfers. Direct STANDARD
+/// donations and bank ITEM_SALE receipts remain in their existing evidence ledgers.
+model MemberFlexibleWallet {
+  id String @id @default(uuid()) @map("member_flexible_wallet_id") @db.Char(36)
+  memberId String @map("member_id") @db.Char(36)
+  eventCodeId String @map("event_code_id") @db.Char(36)
+  walletType String @map("wallet_type") @db.VarChar(20)
+  balance Decimal @default(0) @db.Decimal(20,2)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries MemberFlexibleWalletEntry[]
+  outgoingTransfers MemberEventCarryTransfer[] @relation("CarryFlexibleSource")
+  incomingTransfers MemberEventCarryTransfer[] @relation("CarryFlexibleDestination")
+  @@unique([memberId,eventCodeId], map: "uq_member_flexible_wallet_scope")
+  @@index([walletType,balance], map: "idx_member_flexible_wallet_type_balance")
+  @@map("arya_member_flexible_wallet")
+}
+
+model MemberFlexibleWalletEntry {
+  id String @id @default(uuid()) @map("member_flexible_wallet_entry_id") @db.Char(36)
+  walletId String @map("member_flexible_wallet_id") @db.Char(36)
+  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
+  purchaseId String? @map("item_sale_purchase_id") @db.Char(36)
+  entryType String @map("entry_type") @db.VarChar(30)
+  amountDelta Decimal @map("amount_delta") @db.Decimal(20,2)
+  balanceAfter Decimal @map("balance_after") @db.Decimal(20,2)
+  reversalOfEntryId String? @unique(map: "uq_member_flexible_wallet_reversal") @map("reversal_of_entry_id") @db.Char(36)
+  idempotencyKey String @unique(map: "uq_member_flexible_wallet_entry_key") @map("idempotency_key") @db.VarChar(191)
+  effectiveDate DateTime @map("effective_date") @db.Date
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById String @map("created_by") @db.Char(36)
+  wallet MemberFlexibleWallet @relation(fields: [walletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  purchase ItemSalePurchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversalOf MemberFlexibleWalletEntry? @relation("FlexibleWalletReversal", fields: [reversalOfEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversalEntry MemberFlexibleWalletEntry? @relation("FlexibleWalletReversal")
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([walletId,createdAt], map: "idx_member_flexible_wallet_entry_wallet")
+  @@index([carryTransferId], map: "idx_member_flexible_wallet_entry_transfer")
+  @@index([purchaseId], map: "idx_member_flexible_wallet_entry_purchase")
+  @@map("arya_member_flexible_wallet_entry")
 }
 
 model MemberEventSubscription {
@@ -881,8 +938,18 @@ model MemberEventBalanceLedger {
 model MemberEventCarryTransfer {
   sourceStandardEventId String? @map("source_standard_event_id") @db.Char(36)
   destinationStandardEventId String? @map("destination_standard_event_id") @db.Char(36)
+  sourceItemSaleFundId String? @map("source_item_sale_fund_id") @db.Char(36)
+  destinationItemSaleFundId String? @map("destination_item_sale_fund_id") @db.Char(36)
+  sourceFlexibleWalletId String? @map("source_flexible_wallet_id") @db.Char(36)
+  destinationFlexibleWalletId String? @map("destination_flexible_wallet_id") @db.Char(36)
   sourceStandardEvent EventCode? @relation("CarryStandardSource", fields: [sourceStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   destinationStandardEvent EventCode? @relation("CarryStandardDestination", fields: [destinationStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceItemSaleFund ItemSaleFund? @relation("CarryItemSaleSource", fields: [sourceItemSaleFundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationItemSaleFund ItemSaleFund? @relation("CarryItemSaleDestination", fields: [destinationItemSaleFundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceFlexibleWallet MemberFlexibleWallet? @relation("CarryFlexibleSource", fields: [sourceFlexibleWalletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationFlexibleWallet MemberFlexibleWallet? @relation("CarryFlexibleDestination", fields: [destinationFlexibleWalletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  flexibleWalletEntries MemberFlexibleWalletEntry[]
+  itemSaleFundEntries ItemSaleFundLedger[]
   standardAllocation StandardFundAllocation?
 
   id                                String    @id @default(uuid()) @map("member_event_carry_transfer_id") @db.Char(36)
@@ -921,6 +988,10 @@ model MemberEventCarryTransfer {
   @@index([memberId, effectiveDate], map: "idx_member_event_carry_transfer_member_date")
   @@index([sourceSubscriptionId, status, effectiveDate], map: "idx_member_event_carry_transfer_source")
   @@index([sourceCampaignId, status, effectiveDate], map: "idx_member_event_carry_transfer_source_campaign")
+  @@index([sourceItemSaleFundId, status, effectiveDate], map: "idx_member_event_carry_transfer_source_item")
+  @@index([destinationItemSaleFundId], map: "idx_member_event_carry_transfer_destination_item")
+  @@index([sourceFlexibleWalletId], map: "idx_member_event_carry_transfer_source_flexible")
+  @@index([destinationFlexibleWalletId], map: "idx_member_event_carry_transfer_destination_flexible")
   @@index([destinationSubscriptionId, status, effectiveDate], map: "idx_member_event_carry_transfer_destination")
   @@index([destinationCampaignId, status, effectiveDate], map: "idx_member_event_carry_transfer_campaign_destination")
   @@index([createdById], map: "idx_member_event_carry_transfer_created_by")
@@ -1163,6 +1234,9 @@ model BankTransaction {
 
   memberIdentityId              String?         @map("member_identity_id") @db.Char(36)
   memberIdentity                MemberIdentity? @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_member_identity")
+  draftMemberId                 String?         @map("draft_member_id") @db.Char(36)
+  draftMemberSelectionSource    String?         @map("draft_member_selection_source") @db.VarChar(20)
+  draftMember                   Member?         @relation("DraftDonorSelection", fields: [draftMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_draft_member")
   id                            String          @id @default(uuid()) @map("bank_transaction_id") @db.Char(36)
   statementUploadId             String          @map("statement_upload_id") @db.Char(36)
   rowNo                         Int?            @map("row_no")
@@ -1214,6 +1288,7 @@ model BankTransaction {
   itemSaleFund                      ItemSaleFund?
 
   @@index([memberIdentityId], map: "idx_bank_transaction_member_identity")
+  @@index([draftMemberId], map: "idx_bank_transaction_draft_member")
   @@index([eventCampaignId], map: "idx_bank_transaction_event_campaign")
   @@index([eventCodeChildId], map: "idx_bank_transaction_event_code_child")
   @@index([manualAddedById], map: "idx_bank_transaction_manual_added_by")

@@ -22,6 +22,7 @@ export type EventCodeChildOption = {
   childName: string;
   displayOrder: number;
   activeFlag: boolean;
+  standaloneItem: boolean;
   capacity: number | null;
   unitAmount: string | null;
   durationMonths: number | null;
@@ -84,6 +85,9 @@ export type DraftTransaction = {
   senderName?: string | null;
   operatorSenderName?: string | null;
   effectiveSenderName?: string | null;
+  donor?: DonorOption | null;
+  donorSource?: "AUTO" | "MANUAL" | "LINKED" | null;
+  donorMatchAmbiguous?: boolean;
   senderNameComplete?: boolean;
   description: string;
   originalAmount: string;
@@ -102,6 +106,8 @@ export type DraftTransaction = {
   itemSaleQuantity?: number | null;
   itemSale?: { id: string; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string; status: string; resolutionReason: string | null } | null;
 };
+
+export type DonorOption = { id: string; memberCode: string; memberName: string };
 
 export type StatementUploadSummary = {
   draftStatements: number;

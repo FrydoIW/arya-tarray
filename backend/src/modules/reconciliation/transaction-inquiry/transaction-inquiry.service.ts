@@ -494,7 +494,7 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
 
   return {
     buffer: pdf,
-    fileName: `transaction-inquiry-${filter.periodMode === "DAY" ? filter.date : filter.month}.pdf`
+    fileName: `Arya-Tarray-Transaction-Activity-${filter.periodMode === "DAY" ? filter.date : filter.month}.pdf`
   };
 }
 

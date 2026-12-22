@@ -105,8 +105,8 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
       decidedAt: approval.decidedAt,
       decidedBy: approval.decidedBy,
       remark: approval.remark,
-      canDecide: approval.status === "PENDING" && requestMakerId !== userId,
-      decisionBlockedReason: approval.status === "PENDING" && requestMakerId === userId
+      canDecide: approval.status === "PENDING" && (!correctionProposal || requestMakerId !== userId),
+      decisionBlockedReason: approval.status === "PENDING" && correctionProposal && requestMakerId === userId
         ? "The request maker cannot approve or reject their own request." : null
     },
     statement: {

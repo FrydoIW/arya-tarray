@@ -7,6 +7,8 @@ import {
   transactionParamsSchema,
   updateFinalEventSchema,
   updateSenderNameSchema,
+  updateDraftDonorSchema,
+  donorSearchSchema,
   uploadStatementBodySchema,
   withdrawStatementSchema,
   workspaceQuerySchema
@@ -17,6 +19,8 @@ import {
   resolveDuplicate,
   updateFinalEvent,
   updateSenderName,
+  updateDonor,
+  searchDonors,
   uploadStatement,
   withdrawStatement
 } from "./statement-upload.service.js";
@@ -53,6 +57,17 @@ export async function updateSenderNameController(req: Request, res: Response) {
   const { statementId, transactionId } = transactionParamsSchema.parse(req.params);
   const input = updateSenderNameSchema.parse(req.body ?? {});
   res.json(await updateSenderName(statementId, transactionId, input, req.auth!.userId));
+}
+
+export async function searchDonorsController(req: Request, res: Response) {
+  const { search } = donorSearchSchema.parse(req.query);
+  res.json(await searchDonors(search));
+}
+
+export async function updateDraftDonorController(req: Request, res: Response) {
+  const { statementId, transactionId } = transactionParamsSchema.parse(req.params);
+  const { memberId } = updateDraftDonorSchema.parse(req.body ?? {});
+  res.json(await updateDonor(statementId, transactionId, memberId, req.auth!.userId));
 }
 
 export async function executeStatementController(req: Request, res: Response) {

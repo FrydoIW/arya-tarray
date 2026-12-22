@@ -138,6 +138,7 @@ export async function loadEditIncomeDetailRecord(statementId: string) {
         { transactions: { some: { statementUploadId: statementId } } }
       ] },
       select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true,
+        unitAmount: true, durationMonths: true,
         itemSaleConfig: { select: { unitPrice: true, stockOnHand: true, version: true } } },
       orderBy: [{ activeFlag: "desc" }, { displayOrder: "asc" }, { childCode: "asc" }, { childName: "asc" }]
     })

@@ -82,7 +82,7 @@ export class ApiRequestError extends Error {
 }
 
 
-export async function apiFetchBlob(path: string, init: RequestInit = {}) {
+export async function apiFetchBlob(path: string, init: RequestInit = {}, fallbackFileName = "report.pdf") {
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -106,6 +106,6 @@ export async function apiFetchBlob(path: string, init: RequestInit = {}) {
   const fileNameMatch = /filename="?([^";]+)"?/i.exec(disposition);
   return {
     blob: await response.blob(),
-    fileName: fileNameMatch?.[1] ?? "report.pdf"
+    fileName: fileNameMatch?.[1] ?? fallbackFileName
   };
 }

@@ -14,6 +14,10 @@ export const allocateItemSaleWalletSchema = z.object({
   reason,
   idempotencyKey: z.string().trim().min(8).max(191)
 }).strict();
+export const allocateFlexibleItemSaleWalletSchema = z.object({
+  sourceWalletId: z.string().uuid(), purchaseId: z.string().uuid(), amount: money,
+  reason, idempotencyKey: z.string().trim().min(8).max(191)
+}).strict();
 export const reverseItemSaleWalletAllocationSchema = z.object({ reason }).strict();
 export const configureItemSaleSchema = z.object({
   unitPrice: money,

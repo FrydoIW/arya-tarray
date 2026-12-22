@@ -5,6 +5,8 @@ import { storedTransactionIsExpense, storedTransactionNeedsFinalEvent, storedTra
 import { effectiveSenderName, validDonationSenderName } from "../sender-name.js";
 import { loadActiveStatementApprovalConfigWithEligibleApprovers } from "../reconciliation-approval.js";
 import { discoverMemberIdentities } from "../../member/member-identity/member-identity.service.js";
+import { recordMemberIdentityHistory } from "../../member/member-identity/member-identity-history.js";
+import { matchStatementDonors, uniqueDonor } from "./statement-donor.js";
 import { memberTransaction } from "../../member/member-identity/member-transaction.js";
 import { buildApprovalApproverSnapshot, LEGACY_APPROVAL_SNAPSHOT_MESSAGE } from "../../approval/sign-approval/approval-snapshot.domain.js";
 import { canonicalDatabaseFingerprint, canonicalDuplicateSignature, matchDuplicateTransactions, signedAmountCents } from "./statement-upload.duplicate.js";
@@ -47,6 +49,7 @@ const eventCodeChildSelect = {
   childCode: true,
   childName: true,
   activeFlag: true,
+  standaloneItem: true,
   displayOrder: true,
   capacity: true,
   unitAmount: true,
@@ -72,6 +75,8 @@ const statementInclude = {
       eventCode: { select: eventCodeSelect },
       eventCodeChild: { select: eventCodeChildSelect },
       eventCampaign: { select: { id: true, campaignName: true } }
+      ,draftMember: { select: { id: true, memberCode: true, memberName: true } }
+      ,memberIdentity: { select: { member: { select: { id: true, memberCode: true, memberName: true } } } }
       ,itemSalePurchase: { select: { id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true, status: true, resolutionReason: true } }
     },
     orderBy: [{ rowNo: "asc" as const }, { createdAt: "asc" as const }]
@@ -197,7 +202,38 @@ export async function loadStatementUploadWorkspaceRecords(statementId?: string) 
       })
     : [];
 
-  return { bankAccounts, activeEventCodes, campaigns, eventCodeChildren, rawStatements, currentStatement, overlappingStatements, duplicates };
+  const donorMatches = await matchStatementDonors(prisma,
+    currentStatement?.transactions.map(row => effectiveSenderName(row)) ?? []);
+  return { bankAccounts, activeEventCodes, campaigns, eventCodeChildren, rawStatements, currentStatement, overlappingStatements, duplicates, donorMatches };
+}
+
+export function searchStatementDonors(search: string) {
+  return prisma.member.findMany({ where: { activeFlag: true, ...(search ? { OR: [
+    { memberName: { contains: search } }, { memberCode: { contains: search } }
+  ] } : {}) }, select: { id: true, memberCode: true, memberName: true },
+  orderBy: [{ memberName: "asc" }, { id: "asc" }], take: 25 });
+}
+
+export async function updateDraftDonor(input: { statementId: string; transactionId: string; memberId: string | null; userId: string }) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT statement_upload_id FROM arya_bank_statement_upload
+      WHERE statement_upload_id = ${input.statementId} FOR UPDATE`;
+    const row = await tx.bankTransaction.findFirst({ where: { id: input.transactionId, statementUploadId: input.statementId },
+      include: { statementUpload: { select: { status: true } } } });
+    if (!row) throw new HttpError(404, "Transaction not found in this statement.");
+    if (row.statementUpload.status !== "RAW" || row.reconciliationExcludedAt || !storedTransactionRequiresClassification(row))
+      throw new HttpError(409, "Donor selection is available only for active income draft rows.");
+    if (input.memberId) {
+      const member = await tx.member.findFirst({ where: { id: input.memberId, activeFlag: true }, select: { id: true } });
+      if (!member) throw new HttpError(400, "Select an active donor.");
+    }
+    if (row.draftMemberSelectionSource === "MANUAL" && row.draftMemberId === input.memberId) return;
+    await tx.bankTransaction.update({ where: { id: row.id },
+      data: { draftMemberId: input.memberId, draftMemberSelectionSource: "MANUAL" } });
+    await tx.bankTransactionHistory.create({ data: { bankTransactionId: row.id, fieldName: "draft_donor",
+      oldValue: row.draftMemberId, newValue: input.memberId,
+      remark: "Donor selected during Statement Upload review", changedById: input.userId } });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export function loadChildrenForParents(parentIds: string[]): Promise<ChildOption[]> {
@@ -721,8 +757,10 @@ export async function updateTransactionFinalEventAtomic(input: {
         suggestedEventCode: { select: eventCodeSelect },
         eventCode: { select: eventCodeSelect },
         eventCodeChild: { select: eventCodeChildSelect },
-        eventCampaign: { select: { id: true, campaignName: true } }
-        ,itemSalePurchase: true
+        eventCampaign: { select: { id: true, campaignName: true } },
+        draftMember: { select: { id: true, memberCode: true, memberName: true } },
+        memberIdentity: { select: { member: { select: { id: true, memberCode: true, memberName: true } } } },
+        itemSalePurchase: true
       }
     });
 
@@ -816,8 +854,10 @@ export async function updateTransactionFinalEventAtomic(input: {
         suggestedEventCode: { select: eventCodeSelect },
         eventCode: { select: eventCodeSelect },
         eventCodeChild: { select: eventCodeChildSelect },
-        eventCampaign: { select: { id: true, campaignName: true } }
-        ,itemSalePurchase: true
+        eventCampaign: { select: { id: true, campaignName: true } },
+        draftMember: { select: { id: true, memberCode: true, memberName: true } },
+        memberIdentity: { select: { member: { select: { id: true, memberCode: true, memberName: true } } } },
+        itemSalePurchase: true
       }
     });
 
@@ -886,6 +926,8 @@ export async function updateTransactionFinalEventAtomic(input: {
     return tx.bankTransaction.findUniqueOrThrow({ where: { id: updated.id }, include: {
       statementUpload: { select: { id: true, status: true } }, suggestedEventCode: { select: eventCodeSelect }, eventCode: { select: eventCodeSelect },
       eventCodeChild: { select: eventCodeChildSelect }, eventCampaign: { select: { id: true, campaignName: true } },
+      draftMember: { select: { id: true, memberCode: true, memberName: true } },
+      memberIdentity: { select: { member: { select: { id: true, memberCode: true, memberName: true } } } },
       itemSalePurchase: { select: { id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true, status: true, resolutionReason: true } }
     } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -914,6 +956,8 @@ export async function executeStatementAtomic(input: { statementId: string; userI
             statementUploadId: true,
             createdAt: true,
             memberIdentityId: true,
+            draftMemberId: true,
+            draftMemberSelectionSource: true,
             transactionType: true,
             originalAmount: true,
             baseAmount: true,
@@ -1052,10 +1096,6 @@ export async function executeStatementAtomic(input: { statementId: string; userI
     if (approvalConfig.approvers.length === 0) {
       throw new HttpError(400, "No current eligible configured approver is available for Statement Upload.");
     }
-    if (!approvalConfig.approvers.some((approver) => approver.approverUserId !== input.userId)) {
-      throw new HttpError(409, "A different eligible checker must be configured before this request can be submitted.");
-    }
-
     const now = new Date();
     const statementUpdate = await tx.bankStatementUpload.updateMany({
       where: { id: statement.id, status: "RAW" },
@@ -1123,6 +1163,31 @@ export async function executeStatementAtomic(input: { statementId: string; userI
     const memberDiscovery = await discoverMemberIdentities(tx, activeTransactions.map(transaction => ({
       ...transaction, senderName: effectiveSenderName(transaction)
     })), input.userId);
+    const donorMatches = await matchStatementDonors(tx, activeTransactions.map(row => effectiveSenderName(row)));
+    for (const transaction of activeTransactions) {
+      if (!storedTransactionRequiresClassification(transaction)) continue;
+      const identity = await tx.memberIdentity.findUnique({ where: { identityKey: `TX|${transaction.id}` },
+        select: { id: true, memberId: true, verificationStatus: true } });
+      if (!identity) throw new HttpError(409, "Donor identity changed during submission. Reload the draft.");
+      const chosenId = transaction.draftMemberSelectionSource === "MANUAL"
+        ? transaction.draftMemberId
+        : identity.memberId ?? uniqueDonor(donorMatches, effectiveSenderName(transaction))?.id ?? null;
+      if (chosenId) {
+        const member = await tx.member.findFirst({ where: { id: chosenId, activeFlag: true }, select: { id: true } });
+        if (!member) throw new HttpError(409, "A selected donor is no longer active. Reload and review the draft.");
+      }
+      const nextStatus = chosenId ? "VERIFIED" : "UNVERIFIED";
+      if (identity.memberId === chosenId && identity.verificationStatus === nextStatus) continue;
+      await tx.memberIdentity.update({ where: { id: identity.id }, data: { memberId: chosenId,
+        verificationStatus: nextStatus, verifiedAt: chosenId ? now : null,
+        verifiedById: chosenId ? input.userId : null, updatedById: input.userId } });
+      await recordMemberIdentityHistory(tx, { memberIdentityId: identity.id,
+        action: !chosenId ? "DETACH" : identity.memberId ? "MOVE" : "LINK",
+        before: { memberId: identity.memberId, verificationStatus: identity.verificationStatus },
+        after: { memberId: chosenId, verificationStatus: nextStatus },
+        reason: transaction.draftMemberSelectionSource === "MANUAL" ? "Statement Upload donor selection" : "Statement Upload unique exact-name match",
+        actionById: input.userId, actionAt: now });
+    }
     return { statementId: statement.id, approvalId, memberDiscovery };
   });
 }

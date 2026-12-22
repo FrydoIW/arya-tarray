@@ -11,8 +11,12 @@ export type CarryTransferRecord = {
   memberId: string;
   sourceSubscriptionId: string | null;
   sourceCampaignId?: string | null;
+  sourceItemSaleFundId?: string | null;
   destinationSubscriptionId: string | null;
   destinationCampaignId?: string | null;
+  destinationItemSaleFundId?: string | null;
+  sourceFlexibleWalletId?: string | null;
+  destinationFlexibleWalletId?: string | null;
   sourceStandardEventId?: string | null;
   destinationStandardEventId?: string | null;
   amount: { toString(): string };
@@ -104,10 +108,13 @@ export function validateCarryTransferIntegrity(input: {
       violations.push({ code: "non_positive_transfer_amount", transferId: transfer.id, detail: "Transfer amount must be positive." });
     const source = transfer.sourceSubscriptionId ? subscriptionById.get(transfer.sourceSubscriptionId) : null;
     const destination = transfer.destinationSubscriptionId ? subscriptionById.get(transfer.destinationSubscriptionId) : null;
-    const sourceOwned = transfer.sourceStandardEventId || transfer.sourceCampaignId ? true : Boolean(source && source.memberId === transfer.memberId);
-    const destinationOwned = transfer.destinationStandardEventId || transfer.destinationCampaignId ? true : Boolean(destination && destination.memberId === transfer.memberId);
+    const sourceOwned = transfer.sourceStandardEventId || transfer.sourceCampaignId || transfer.sourceItemSaleFundId || transfer.sourceFlexibleWalletId
+      ? true : Boolean(source && source.memberId === transfer.memberId);
+    const destinationOwned = transfer.destinationStandardEventId || transfer.destinationCampaignId || transfer.destinationItemSaleFundId || transfer.destinationFlexibleWalletId
+      ? true : Boolean(destination && destination.memberId === transfer.memberId);
     if (!sourceOwned || !destinationOwned
-      || (!transfer.sourceStandardEventId && !transfer.sourceCampaignId && !source) || (!transfer.destinationStandardEventId && !transfer.destinationCampaignId && !destination))
+      || (!transfer.sourceStandardEventId && !transfer.sourceCampaignId && !transfer.sourceItemSaleFundId && !transfer.sourceFlexibleWalletId && !source)
+      || (!transfer.destinationStandardEventId && !transfer.destinationCampaignId && !transfer.destinationItemSaleFundId && !transfer.destinationFlexibleWalletId && !destination))
       violations.push({ code: "transfer_member_subscription_mismatch", transferId: transfer.id, detail: "Transfer endpoints must belong to the transfer Member." });
     const prior = idempotency.get(transfer.idempotencyKey);
     if (prior) {
@@ -142,7 +149,11 @@ export function validateCarryTransferIntegrity(input: {
         && transfer.sourceSubscriptionId === (original!.destinationSubscriptionId ?? null)
         && (transfer.sourceCampaignId ?? null) === (original!.destinationCampaignId ?? null)
         && (transfer.sourceStandardEventId ?? null) === (original!.destinationStandardEventId ?? null)
+        && (transfer.sourceItemSaleFundId ?? null) === (original!.destinationItemSaleFundId ?? null)
+        && (transfer.sourceFlexibleWalletId ?? null) === (original!.destinationFlexibleWalletId ?? null)
         && (transfer.destinationStandardEventId ?? null) === (original!.sourceStandardEventId ?? null)
+        && (transfer.destinationItemSaleFundId ?? null) === (original!.sourceItemSaleFundId ?? null)
+        && (transfer.destinationFlexibleWalletId ?? null) === (original!.sourceFlexibleWalletId ?? null)
         && transfer.destinationSubscriptionId === (original!.sourceSubscriptionId ?? null)
         && (transfer.destinationCampaignId ?? null) === (original!.sourceCampaignId ?? null);
       if (!original || cents(original.amount) !== cents(transfer.amount) || !swapped)
@@ -287,6 +298,10 @@ export function assertNoUnresolvedDependencies(dependencies: Array<{ resolved: b
 }
 
 export type TransferReversibilityInput = {
+  destinationFlexibleWalletId?: string | null;
+  destinationWalletInbound?: { id: string } | null;
+  destinationWalletLaterDebit?: boolean;
+  destinationWalletBalanceCents?: bigint | null;
   destinationStandardEventId?: string | null;
   standardAvailableCents?: bigint | null;
   standardAllocationCents?: bigint | null;
@@ -312,6 +327,13 @@ export function resolveTransferReversibility(input: TransferReversibilityInput):
   if (input.status !== "ACTIVE") return blocked("Transfer is not active.");
   if (input.hasReversal) return blocked("This Carry Transfer already has a reversal.");
   if (input.isReversal) return blocked("A reversal transfer cannot be reversed again.");
+  if (input.destinationFlexibleWalletId) {
+    if (!input.destinationWalletInbound) return blocked("Destination wallet evidence is incomplete.");
+    if (input.destinationWalletLaterDebit) return blocked("Destination wallet has later spending. Unwind it first.");
+    if (input.destinationWalletBalanceCents == null || input.destinationWalletBalanceCents < input.amountCents)
+      return blocked("Destination wallet has insufficient unused balance.");
+    return { reversible: true, reversalBlockedReason: null };
+  }
   if (input.destinationStandardEventId) {
     if (input.standardAllocationCents !== input.amountCents) return blocked("STANDARD allocation evidence is incomplete.");
     if (input.standardAvailableCents == null || input.standardAvailableCents < input.amountCents)

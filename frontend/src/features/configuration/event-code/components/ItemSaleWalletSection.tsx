@@ -7,7 +7,7 @@ import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { Modal } from "@/components/ui/Modal";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { formatMoney } from "@/lib/format";
-import { allocateItemSaleWallet, getItemSaleWallet, reverseItemSaleWalletAllocation } from "../api/event-code.api";
+import { allocateItemSaleWallet, allocateFlexibleItemSaleWallet, getItemSaleWallet, reverseItemSaleWalletAllocation } from "../api/event-code.api";
 import type { ItemSaleWalletFund, ItemSaleWalletSummary } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -35,6 +35,7 @@ export function ItemSaleWalletSection() {
 
   const pending = wallet?.pendingPurchases ?? [];
   const funds = wallet?.funds ?? [];
+  const credits = wallet?.flexibleWallets ?? [];
   const eligibleFunds = useMemo(() => (purchaseId: string) => {
     const purchase = pending.find(row => row.purchaseId === purchaseId);
     return funds.filter(fund => fund.status !== "REVERSED" && amount(fund.unallocatedAmount) > 0
@@ -44,8 +45,9 @@ export function ItemSaleWalletSection() {
   function openAllocation(purchaseId: string) {
     const purchase = pending.find(row => row.purchaseId === purchaseId);
     const candidates = eligibleFunds(purchaseId);
+    const credit = credits.find(wallet => wallet.memberId === purchase?.buyerMember?.id && wallet.eventCodeId === purchase?.eventCodeId && amount(wallet.balance) > 0);
     setError(""); setMessage("");
-    setAllocation({ sourceFundId: candidates[0]?.id ?? "", purchaseId, amount: purchase?.shortfall ?? "", reason: "", key: requestKey() });
+    setAllocation({ sourceFundId: candidates[0]?.id ?? (credit ? `wallet:${credit.id}` : ""), purchaseId, amount: purchase?.shortfall ?? "", reason: "", key: requestKey() });
   }
 
   async function submitAllocation() {
@@ -56,7 +58,9 @@ export function ItemSaleWalletSection() {
     if (allocation.reason.trim().length < 3) { setError("A reason of at least 3 characters is required."); return; }
     setBusy(true); setError(""); setMessage("");
     try {
-      await allocateItemSaleWallet({ sourceFundId: allocation.sourceFundId, purchaseId: allocation.purchaseId, amount: allocation.amount, reason: allocation.reason.trim(), idempotencyKey: allocation.key });
+      if (allocation.sourceFundId.startsWith("wallet:")) await allocateFlexibleItemSaleWallet({ sourceWalletId: allocation.sourceFundId.slice(7),
+        purchaseId: allocation.purchaseId, amount: allocation.amount, reason: allocation.reason.trim(), idempotencyKey: allocation.key });
+      else await allocateItemSaleWallet({ sourceFundId: allocation.sourceFundId, purchaseId: allocation.purchaseId, amount: allocation.amount, reason: allocation.reason.trim(), idempotencyKey: allocation.key });
       setMessage("Wallet allocation recorded. The purchase was retried against stock and buyer validation.");
       setAllocation(null);
       await load();
@@ -106,7 +110,7 @@ export function ItemSaleWalletSection() {
             <td>{amount(row.shortfall) > 0 ? formatMoney(row.shortfall) : "—"}</td>
             <td>{row.stockOnHand ?? "—"}</td>
             <td>{row.sourceBankTransaction.referenceNo ?? row.sourceBankTransaction.id}</td>
-            <td>{amount(row.shortfall) > 0 && row.buyerVerified ? <Button type="button" size="sm" disabled={busy || !eligibleFunds(row.purchaseId).length} onClick={() => openAllocation(row.purchaseId)}>Allocate wallet</Button> : <span>—</span>}</td>
+            <td>{amount(row.shortfall) > 0 && row.buyerVerified ? <Button type="button" size="sm" disabled={busy || (!eligibleFunds(row.purchaseId).length && !credits.some(wallet => wallet.memberId === row.buyerMember?.id && wallet.eventCodeId === row.eventCodeId && amount(wallet.balance) > 0))} onClick={() => openAllocation(row.purchaseId)}>Allocate wallet</Button> : <span>—</span>}</td>
           </tr>)}
         </tbody></table></div>}
 
@@ -116,12 +120,12 @@ export function ItemSaleWalletSection() {
         </tbody></table></div>}
 
         <h4>Wallet funds / source receipts</h4>
-        {!funds.length ? <p className={styles.itemSaleEmpty}>Belum ada ITEM_SALE fund.</p> : <div className="ui-table-wrap"><table className="ui-table"><thead><tr><th>Source bank</th><th>Owner</th><th>Fund</th><th>Original</th><th>Sale</th><th>Wallet allocated</th><th>Unallocated</th><th>Purchase</th><th></th></tr></thead><tbody>
+        {!funds.length ? <p className={styles.itemSaleEmpty}>Belum ada ITEM_SALE fund.</p> : <div className="ui-table-wrap"><table className="ui-table"><thead><tr><th>Source bank</th><th>Owner</th><th>Fund</th><th>Original</th><th>Sale</th><th>Wallet allocated</th><th>Transferred</th><th>Unallocated</th><th>Purchase</th><th></th></tr></thead><tbody>
           {funds.map(fund => <tr key={fund.id}>
             <td>{fund.bankTransaction.referenceNo ?? fund.bankTransaction.id}<small>{fund.bankTransaction.statementUpload.fileName}</small></td>
             <td>{fund.ownerMember ? `${fund.ownerMember.memberCode} - ${fund.ownerMember.memberName}` : "SUSPENSE"}</td>
             <td>{fund.status} / {fund.ownershipStatus}</td>
-            <td>{formatMoney(fund.originalAmount)}</td><td>{formatMoney(fund.allocatedSaleAmount)}</td><td>{formatMoney(fund.otherAllocatedAmount)}</td><td>{formatMoney(fund.unallocatedAmount)}</td>
+            <td>{formatMoney(fund.originalAmount)}</td><td>{formatMoney(fund.allocatedSaleAmount)}</td><td>{formatMoney(fund.otherAllocatedAmount)}</td><td>{formatMoney(fund.transferredAmount)}</td><td>{formatMoney(fund.unallocatedAmount)}</td>
             <td>{fund.purchase ? `${fund.purchase.status} · ${fund.purchase.quantity} unit` : "—"}</td>
             <td><Button type="button" variant="ghost" size="sm" icon={<History size={14} />} onClick={() => setDetail(fund)}>Ledger</Button></td>
           </tr>)}
@@ -134,6 +138,9 @@ export function ItemSaleWalletSection() {
         {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}
         <label className={styles.itemSaleField}><span>Source wallet fund</span><select value={allocation.sourceFundId} disabled={busy} onChange={event => setAllocation({ ...allocation, sourceFundId: event.target.value })}>
           <option value="">Select source…</option>{eligibleFunds(allocation.purchaseId).map(fund => <option key={fund.id} value={fund.id}>{fund.bankTransaction.referenceNo ?? fund.id} · {formatMoney(fund.unallocatedAmount)} available</option>)}
+          {credits.filter(wallet => wallet.memberId === pending.find(row => row.purchaseId === allocation.purchaseId)?.buyerMember?.id
+            && wallet.eventCodeId === pending.find(row => row.purchaseId === allocation.purchaseId)?.eventCodeId && amount(wallet.balance) > 0)
+            .map(wallet => <option key={wallet.id} value={`wallet:${wallet.id}`}>{wallet.eventCode.code} · Saldo belanja {formatMoney(wallet.balance)}</option>)}
         </select></label>
         <label className={styles.itemSaleField}><span>Pending purchase</span><select value={allocation.purchaseId} disabled={busy} onChange={event => { const purchase = pending.find(row => row.purchaseId === event.target.value); setAllocation({ ...allocation, purchaseId: event.target.value, sourceFundId: eligibleFunds(event.target.value)[0]?.id ?? "", amount: purchase?.shortfall ?? "" }); }}>
           <option value="">Select purchase…</option>{pending.filter(row => amount(row.shortfall) > 0 && row.buyerVerified).map(row => <option key={row.purchaseId} value={row.purchaseId}>{row.item?.childCode ?? "ITEM"} · shortfall {formatMoney(row.shortfall)} · {row.buyerMember?.memberCode ?? "buyer"}</option>)}

@@ -73,7 +73,7 @@ function CarryDonorSummary({ summary, canAllocate, busy, onAllocate }: {
 }) {
   return <section className={styles.carrySummary} aria-labelledby="pa-carry-summary-title">
     <div><span className={styles.carrySummaryKicker}>CARRY DONATUR</span><h2 id="pa-carry-summary-title">{formatMoney(summary.total)}</h2>
-      <p>TIME BASED {formatMoney(summary.timeBased)} <span>·</span> Campaign {formatMoney(summary.campaign)}</p></div>
+      <p>TIME BASED {formatMoney(summary.timeBased)} <span>·</span> Campaign {formatMoney(summary.campaign)} <span>·</span> STANDARD {formatMoney(summary.standard)} <span>·</span> Item Sale {formatMoney(summary.itemSale)}</p></div>
     <div className={styles.carrySummaryAction}>
       <Button size="sm" icon={<ArrowLeftRight size={14} />} disabled={busy || !canAllocate} onClick={onAllocate}>Alokasikan Carry</Button>
       {!summary.sources.length ? <small>Belum ada Carry tersedia.</small> : !canAllocate ? <small>Belum ada tujuan alokasi yang valid.</small> : null}
@@ -179,6 +179,15 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
   }
 
   async function submitTransfer(source: CarrySummarySource, input: CarryTransferInput) {
+    if (source.sourceFlexibleWalletId) {
+      return performTransferCommand(() => api.createFlexibleWalletTransfer(memberId, source.sourceFlexibleWalletId!, input),
+        "Perintah alokasi carry sudah diproses. Data disegarkan.", setTransferError);
+    }
+    if (source.sourceType === "ITEM_SALE") {
+      if (!source.sourceItemSaleFundId) return false;
+      return performTransferCommand(() => api.createItemSaleWalletTransfer(memberId, source.sourceItemSaleFundId!, input),
+        "Perintah alokasi carry sudah diproses. Data disegarkan.", setTransferError);
+    }
     if (source.sourceType === "CAMPAIGN") {
       if (!source.sourceCampaignId) return false;
       const sourceCampaignId = source.sourceCampaignId;
@@ -233,7 +242,8 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
     const timeBasedDestinations = transferDestinationCandidates(data.subscriptions,
       source.sourceType === "TIME_BASED" ? source.sourceSubscriptionId ?? "" : "");
     const campaignDestinations = data.availableCampaigns.filter(campaign => campaign.campaignId !== source.sourceCampaignId);
-    return timeBasedDestinations.length > 0 || campaignDestinations.length > 0;
+    return timeBasedDestinations.length > 0 || campaignDestinations.length > 0 || data.standardDestinations.length > 0
+      || data.itemSaleDestinations.some(event => !(source.sourceFlexibleWalletId && source.sourceType === "ITEM_SALE" && event.code === source.code));
   };
   const canAllocateCarry = canMutate && memberActive && carrySources.some(sourceHasDestination);
 
@@ -311,7 +321,7 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
 
     <TransferCarryModal open={carryModalOpen} sources={carrySources} busy={busy} error={transferError}
       destinations={data ? transferDestinationCandidates(data.subscriptions, "") : []}
-      campaigns={data?.availableCampaigns ?? []} standards={data?.standardDestinations ?? []}
+      campaigns={data?.availableCampaigns ?? []} standards={data?.standardDestinations ?? []} itemSales={data?.itemSaleDestinations ?? []}
       onClose={() => !busy && setCarryModalOpen(false)} onSourceChange={() => setTransferError("")} onSubmit={submitTransfer} />
     <ReverseTransferModal open={Boolean(reverseTarget)} transfer={reverseTarget} busy={busy} error={reverseError}
       onClose={() => !busy && setReverseTarget(null)} onSubmit={submitReverse} />

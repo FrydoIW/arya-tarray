@@ -4,10 +4,43 @@ import { paymentOnlyTimePreview } from "../../../../lib/time-based-preview";
 import type {
   DraftRowStatus,
   DraftTransaction,
+  CampaignOption,
   EventCodeChildOption,
   EventCodeOption,
   StatementLifecycleStatus
 } from "../types";
+
+export function eligibleCampaignsForOwner(campaigns: CampaignOption[], eventCodeId: string | null,
+  childId: string | null, transactionDate: string | null | undefined) {
+  if (!eventCodeId || !transactionDate) return [];
+  const day = transactionDate.slice(0, 10);
+  return campaigns.filter(campaign => campaign.eventCodeId === eventCodeId
+    && campaign.eventCodeChildId === childId && campaign.activeFlag
+    && (!campaign.startDate || day >= campaign.startDate.slice(0, 10))
+    && (!campaign.endDate || day <= campaign.endDate.slice(0, 10)));
+}
+
+function itemSaleCents(value: string) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+  return match ? BigInt(match[1]) * BigInt(100) + BigInt((match[2] ?? "").padEnd(2, "0")) : null;
+}
+
+export function suggestedItemSaleQuantity(paymentAmount: string, unitPrice: string, stockOnHand: number | null | undefined) {
+  const payment = itemSaleCents(paymentAmount);
+  const price = itemSaleCents(unitPrice);
+  if (payment === null || price === null || price <= BigInt(0) || payment < price) return null;
+  const quantity = payment / price;
+  if (quantity > BigInt(1_000_000_000) || stockOnHand == null || !Number.isSafeInteger(stockOnHand)
+    || stockOnHand < 0 || quantity > BigInt(stockOnHand)) return null;
+  return Number(quantity);
+}
+
+export function itemSaleTotal(unitPrice: string, quantity: number) {
+  const price = itemSaleCents(unitPrice);
+  if (price === null || !Number.isSafeInteger(quantity) || quantity <= 0) return null;
+  const total = price * BigInt(quantity);
+  return `${total / BigInt(100)}.${String(total % BigInt(100)).padStart(2, "0")}`;
+}
 
 export function formatStatementMoney(value: string) {
   const [whole, fraction = ""] = value.split(".");

@@ -91,8 +91,8 @@ test("isolated financial completion: recovery, versioning, exclusions and ledger
   assert.equal((await recoverPendingApproval(recovery, admin.id)).id, recovered.id);
   assert.equal(await prisma.reconciliationApprovalApprover.count({ where: { approvalId: approval.id } }), 2);
   assert.equal(await prisma.bankTransaction.count(), 1);
-  const { approveSignApproval } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
-  await assert.rejects(approveSignApproval(approval.id, {}, maker.id), /maker/);
+  const { approveSignApproval, getSignApprovalDetail } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
+  assert.equal((await getSignApprovalDetail(approval.id, maker.id)).approval.canDecide, true);
   await approveSignApproval(approval.id, {}, checker.id);
   assert.equal((await prisma.bankTransaction.findUniqueOrThrow({ where: { id: row.id } })).status, "FINALIZED");
 

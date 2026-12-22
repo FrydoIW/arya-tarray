@@ -44,7 +44,7 @@ export function retryItemSalePurchase(transactionId: string) {
   return apiFetch(`/reconciliation/edit-income/transactions/${encodeURIComponent(transactionId)}/item-sale/retry`, { method: "POST" });
 }
 
-export function generateTransactionInquiryReport(
+export async function generateTransactionInquiryReport(
   query: Omit<TransactionInquiryQuery, "page" | "pageSize">,
   options: TransactionReportOptions
 ) {
@@ -52,13 +52,14 @@ export function generateTransactionInquiryReport(
   params.set("includeFinancialSummary", String(options.includeFinancialSummary));
   params.set("includeClassificationSummary", String(options.includeClassificationSummary));
   params.set("includeTransactionDetail", String(options.includeTransactionDetail));
-  return apiFetchBlob(`/reconciliation/transaction-inquiry/report?${params.toString()}`);
+  const result = await apiFetchBlob(`/reconciliation/transaction-inquiry/report?${params.toString()}`);
+  return { ...result, fileName: `Arya-Tarray-Transaction-Activity-${query.periodMode === "DAY" ? query.date : query.month}.pdf` };
 }
 
 export type FinancialIntegrityPreview = {
   eventProfit: EventProfitReport;
   businessMovement: { bankNetMovement: string | null; classifiedEventMovement: string | null;
-    timeWalletMovement: string | null; campaignWalletMovement: string | null; itemWalletMovement: string | null;
+    timeWalletMovement: string | null; campaignWalletMovement: string | null; standardWalletMovement: string | null; itemWalletMovement: string | null;
     netWalletMovement: string | null; otherEvidencedBankMovement: string | null; difference: string | null;
     status: "RECONCILED" | "UNRESOLVED"; reason: string };
   structuredBaseline: { status: "VERIFIED" | "UNVERIFIED"; reasonCode: string; baseline: FinancialBaselineRecord | null };
@@ -69,6 +70,8 @@ export type FinancialIntegrityPreview = {
     currencyCode: string; configuredOpening: string | null; openingDate: string | null; periodOpening: string | null;
     credit: string; debit: string; calculatedClosing: string | null; actualClosing: string | null;
     difference: string | null; status: "MATCHED" | "UNMATCHED" | "INCOMPLETE" | "UNAVAILABLE";
+    latestStatement: { from: string | null; to: string | null; calculatedClosing: string | null;
+      statementClosing: string; difference: string | null } | null;
     observedNet: string; pendingNet: string; excludedNet: string; manualNet: string;
     evidenceCount: number; coverageReason: string | null }>;
   event: Array<{ eventCodeId: string; code: string; eventName: string; eventType: string; active: boolean;
@@ -81,7 +84,7 @@ export type FinancialIntegrityPreview = {
     allocatedFundClosing: string | null; allocationStatus: "VERIFIED" | "UNVERIFIED"; allocationReason: string }>;
   openingDiscrepancy: { amount: string | null; status: "VERIFIED" | "UNVERIFIED"; scope: string; verifiedUnallocatedOpening: string | null; reason: string };
   wallet: { status: "PARTIAL"; timeBasis: "RESTATED_EFFECTIVE_DATE";
-    timeBasedEvidence: string | null; campaignEvidence: string | null;
+    timeBasedEvidence: string | null; campaignEvidence: string | null; standardEvidence: string | null;
     itemSale: { basis: "POSTING_TIME"; cutoff: string; amount: string | null;
       historicalOwnershipStatus: string; economicDateStatus: string; sourceTimingGapCount: number; pendingPurchaseCountCurrent: number; processingLimitExceeded: boolean;
       status: "LEDGER_CONSISTENT" | "UNVERIFIED" }; reason: string };
@@ -109,12 +112,13 @@ export function getFinancialIntegrityPreview(query: { periodMode: "MONTH" | "DAY
   return apiFetch<FinancialIntegrityPreview>(`/reconciliation/transaction-inquiry/financial-integrity?${params}`, { signal });
 }
 
-export function downloadFinancialIntegrityReport(query: { periodMode: "MONTH" | "DAY"; month: string; date: string;
+export async function downloadFinancialIntegrityReport(query: { periodMode: "MONTH" | "DAY"; month: string; date: string;
   bankAccountId: string }) {
   const params = new URLSearchParams({ periodMode: query.periodMode });
   params.set(query.periodMode === "MONTH" ? "month" : "date", query.periodMode === "MONTH" ? query.month : query.date);
   if (query.bankAccountId !== "ALL") params.set("bankAccountId", query.bankAccountId);
-  return apiFetchBlob(`/reconciliation/transaction-inquiry/financial-integrity/report?${params}`);
+  const result = await apiFetchBlob(`/reconciliation/transaction-inquiry/financial-integrity/report?${params}`);
+  return { ...result, fileName: `Arya-Tarray-Financial-Integrity-${query.periodMode === "DAY" ? query.date : query.month}.pdf` };
 }
 
 export type EventProfitQuery = { periodMode: "MONTH" | "YEAR" | "CUSTOM" | "ALL_TIME";
@@ -148,5 +152,8 @@ export function getEventProfitReport(query: EventProfitQuery, signal?: AbortSign
 }
 
 export function downloadEventProfitReport(query: EventProfitQuery) {
-  return apiFetchBlob(`/reconciliation/transaction-inquiry/event-profit/report?${eventProfitParams(query)}`);
+  const period = query.periodMode === "MONTH" ? query.month : query.periodMode === "YEAR" ? query.year
+    : query.periodMode === "CUSTOM" ? `${query.from}-${query.to}` : "all-time";
+  return apiFetchBlob(`/reconciliation/transaction-inquiry/event-profit/report?${eventProfitParams(query)}`, {},
+    `Arya-Tarray-Event-Profit-${period ?? "selected-period"}.pdf`);
 }

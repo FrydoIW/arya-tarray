@@ -66,12 +66,14 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
     throw new HttpError(409, "ITEM_SALE fund no longer matches its immutable bank receipt");
   }
 
-  if (!targetSale && fund.otherAllocatedAmount.greaterThan(0)) {
+  if (!targetSale && (fund.otherAllocatedAmount.greaterThan(0) || fund.transferredAmount.greaterThan(0))) {
     throw new HttpError(409, "Reverse active wallet allocations before excluding this ITEM_SALE source receipt.");
   }
 
   const ownershipChanged = fund.ownerMemberId !== ownerMemberId || fund.ownershipStatus !== ownershipStatus;
   if (ownershipChanged) {
+    if (fund.transferredAmount.greaterThan(0))
+      throw new HttpError(409, "Reverse Item Sale carry transfers before changing the wallet owner.");
     const conflict = await tx.itemSaleFundAllocation.findFirst({ where: {
       sourceFundId: fund.id, status: "ACTIVE",
       ...(ownerMemberId ? { purchase: { is: { OR: [{ buyerMemberId: null }, { buyerMemberId: { not: ownerMemberId } }] } } } : {})
@@ -91,7 +93,7 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
 
   const allocationDelta = desiredAllocation.minus(fund.allocatedSaleAmount);
   const unallocatedAmount = targetSale
-    ? row.originalAmount.minus(desiredAllocation).minus(fund.otherAllocatedAmount)
+    ? row.originalAmount.minus(desiredAllocation).minus(fund.otherAllocatedAmount).minus(fund.transferredAmount)
     : new Prisma.Decimal(0);
   if (unallocatedAmount.lessThan(0)) {
     throw new HttpError(409, "ITEM_SALE wallet allocation exceeds the remaining customer liability");
@@ -108,7 +110,7 @@ export async function synchronizeItemSaleFund(tx: Tx, transactionId: string, use
       entryType,
       amountDelta: balanceDelta,
       balanceAfter: unallocatedAmount,
-      idempotencyKey: `ITEM_SALE_FUND:${row.itemSalePurchase?.id ?? row.id}:${row.itemSalePurchase?.version ?? 0}:${targetSale}:${desiredAllocation.toString()}:${fund.otherAllocatedAmount.toString()}`,
+      idempotencyKey: `ITEM_SALE_FUND:${row.itemSalePurchase?.id ?? row.id}:${row.itemSalePurchase?.version ?? 0}:${targetSale}:${desiredAllocation.toString()}:${fund.otherAllocatedAmount.toString()}:${fund.transferredAmount.toString()}`,
       reason, createdById: userId
     } });
   }
@@ -176,6 +178,28 @@ async function releasePurchaseWalletAllocations(tx: Tx, purchaseId: string, user
       before: { amount: allocation.amount.toString(), allocationId: allocation.id }, after: { amount: nextAmount.toString() }, reason, userId });
     released = released.plus(take);
     remaining = remaining.minus(take);
+  }
+  if (remaining.greaterThan(0) && !exactAllocationId) {
+    const entries = await tx.memberFlexibleWalletEntry.findMany({ where: { purchaseId,
+      entryType: { in: ["PURCHASE_USE", "PURCHASE_RELEASE"] } }, select: { walletId: true, amountDelta: true } });
+    const spentByWallet = new Map<string, Prisma.Decimal>();
+    for (const entry of entries) spentByWallet.set(entry.walletId,
+      (spentByWallet.get(entry.walletId) ?? new Prisma.Decimal(0)).minus(entry.amountDelta));
+    for (const [walletId, spent] of spentByWallet) {
+      if (!remaining.greaterThan(0) || !spent.greaterThan(0)) continue;
+      await tx.$queryRaw`SELECT member_flexible_wallet_id FROM arya_member_flexible_wallet WHERE member_flexible_wallet_id = ${walletId} FOR UPDATE`;
+      const wallet = await tx.memberFlexibleWallet.findUniqueOrThrow({ where: { id: walletId } });
+      if (wallet.memberId !== purchase.buyerMemberId || wallet.walletType !== "ITEM_SALE")
+        throw new HttpError(409, "Purchase wallet ownership evidence is inconsistent.");
+      const take = Prisma.Decimal.min(remaining, spent);
+      const balance = wallet.balance.plus(take);
+      await tx.memberFlexibleWalletEntry.create({ data: { walletId, purchaseId,
+        entryType: "PURCHASE_RELEASE", amountDelta: take, balanceAfter: balance,
+        idempotencyKey: `ITEM_SALE_FLEX_RELEASE:${randomUUID()}`, effectiveDate: new Date(), reason, createdById: userId } });
+      await tx.memberFlexibleWallet.update({ where: { id: walletId }, data: { balance } });
+      released = released.plus(take);
+      remaining = remaining.minus(take);
+    }
   }
   if (!remaining.equals(0)) throw new HttpError(409, "Active wallet allocation evidence could not cover the requested release.");
   const walletApplied = purchase.walletAppliedAmount.minus(released);
@@ -289,6 +313,46 @@ export function allocateItemSaleWallet(input: ItemSaleWalletAllocationInput) {
   });
 }
 
+export function allocateFlexibleItemSaleWallet(input: { sourceWalletId: string; purchaseId: string;
+  amount: string; reason: string; idempotencyKey: string; userId: string }) {
+  return memberTransaction(async tx => {
+    const amount = new Prisma.Decimal(input.amount);
+    const reason = input.reason.trim();
+    const key = input.idempotencyKey.trim();
+    await tx.$queryRaw`SELECT item_sale_purchase_id FROM arya_item_sale_purchase WHERE item_sale_purchase_id = ${input.purchaseId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT member_flexible_wallet_id FROM arya_member_flexible_wallet WHERE member_flexible_wallet_id = ${input.sourceWalletId} FOR UPDATE`;
+    const existing = await tx.memberFlexibleWalletEntry.findUnique({ where: { idempotencyKey: key } });
+    if (existing) {
+      if (existing.entryType !== "PURCHASE_USE" || existing.walletId !== input.sourceWalletId
+        || existing.purchaseId !== input.purchaseId || !existing.amountDelta.equals(amount.negated()) || existing.reason !== reason)
+        throw new HttpError(409, "Idempotency key was already used for another purchase allocation.");
+      return existing;
+    }
+    const [wallet, purchase] = await Promise.all([
+      tx.memberFlexibleWallet.findUnique({ where: { id: input.sourceWalletId } }),
+      tx.itemSalePurchase.findUnique({ where: { id: input.purchaseId },
+        include: { bankTransaction: { select: { originalAmount: true } } } })
+    ]);
+    if (!wallet || !purchase || wallet.walletType !== "ITEM_SALE" || wallet.eventCodeId !== purchase.eventCodeId
+      || !purchase.buyerMemberId || wallet.memberId !== purchase.buyerMemberId)
+      throw new HttpError(409, "Item Sale wallet and pending purchase must belong to the same verified buyer and Event Code.");
+    if (!pendingStatuses.includes(purchase.status)) throw new HttpError(409, "Only a pending purchase can use shopping credit.");
+    if (amount.lessThanOrEqualTo(0) || amount.greaterThan(wallet.balance)) throw new HttpError(409, "Shopping credit is insufficient.");
+    const shortfall = purchase.totalAmount.minus(purchase.bankTransaction.originalAmount).minus(purchase.walletAppliedAmount);
+    if (amount.greaterThan(shortfall)) throw new HttpError(409, "Allocation exceeds the purchase shortfall.");
+    const balance = wallet.balance.minus(amount);
+    const entry = await tx.memberFlexibleWalletEntry.create({ data: { walletId: wallet.id, purchaseId: purchase.id,
+      entryType: "PURCHASE_USE", amountDelta: amount.negated(), balanceAfter: balance,
+      idempotencyKey: key, effectiveDate: new Date(), reason, createdById: input.userId } });
+    await tx.memberFlexibleWallet.update({ where: { id: wallet.id }, data: { balance } });
+    await tx.itemSalePurchase.update({ where: { id: purchase.id }, data: {
+      walletAppliedAmount: purchase.walletAppliedAmount.plus(amount), version: { increment: 1 }, updatedById: input.userId } });
+    await synchronizeItemSaleTransaction(tx, purchase.bankTransactionId, input.userId,
+      { quantity: purchase.quantity, reason: `Shopping credit allocation: ${reason}` });
+    return entry;
+  });
+}
+
 export function reverseItemSaleWalletAllocation(input: { allocationId: string; reason: string; userId: string }) {
   return memberTransaction(async tx => {
     const allocationRows = await tx.$queryRaw<Array<{ item_sale_fund_allocation_id: string }>>`
@@ -306,7 +370,7 @@ export function reverseItemSaleWalletAllocation(input: { allocationId: string; r
 }
 
 export async function getItemSaleWalletSummary() {
-  const funds = await prisma.itemSaleFund.findMany({
+  const [funds, flexibleWallets] = await Promise.all([prisma.itemSaleFund.findMany({
     include: {
       bankTransaction: { select: { id: true, transactionDate: true, referenceNo: true, senderName: true, description: true, originalAmount: true, statementUpload: { select: { id: true, fileName: true } } } },
       purchase: { select: { id: true, quantity: true, totalAmount: true, paymentAmountSnapshot: true, walletAppliedAmount: true, status: true, eventCodeChild: { select: { id: true, childCode: true, childName: true } } } },
@@ -315,7 +379,10 @@ export async function getItemSaleWalletSummary() {
       allocations: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { purchase: { select: { id: true, status: true, quantity: true, totalAmount: true } }, createdBy: { select: { id: true, fullName: true } }, reversedBy: { select: { id: true, fullName: true } } } }
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }]
-  });
+  }), prisma.memberFlexibleWallet.findMany({ where: { walletType: "ITEM_SALE", balance: { gt: 0 } },
+    select: { id: true, balance: true, memberId: true, eventCodeId: true,
+      member: { select: { memberCode: true, memberName: true } },
+      eventCode: { select: { code: true, eventName: true } } }, orderBy: { balance: "desc" } })]);
   const pendingPurchases = await prisma.itemSalePurchase.findMany({
     where: { status: { in: pendingStatuses } },
     include: {
@@ -340,10 +407,18 @@ export async function getItemSaleWalletSummary() {
     current.walletBalance = current.walletBalance.plus(fund.unallocatedAmount);
     memberMap.set(key, current);
   }
+  for (const wallet of flexibleWallets) {
+    const current = memberMap.get(wallet.memberId) ?? {
+      memberId: wallet.memberId, memberCode: wallet.member.memberCode, memberName: wallet.member.memberName,
+      walletBalance: new Prisma.Decimal(0), suspense: false
+    };
+    current.walletBalance = current.walletBalance.plus(wallet.balance);
+    memberMap.set(wallet.memberId, current);
+  }
   const pending = pendingPurchases.map(purchase => {
     const shortfall = purchase.totalAmount.minus(purchase.bankTransaction.originalAmount).minus(purchase.walletAppliedAmount);
     return {
-      purchaseId: purchase.id, buyerMember: purchase.buyerMember, status: purchase.status,
+      purchaseId: purchase.id, eventCodeId: purchase.eventCodeId, buyerMember: purchase.buyerMember, status: purchase.status,
       quantity: purchase.quantity, unitPrice: purchase.unitPriceSnapshot.toString(),
       totalAmount: purchase.totalAmount.toString(), bankAmount: purchase.bankTransaction.originalAmount.toString(),
       walletAppliedAmount: purchase.walletAppliedAmount.toString(),
@@ -359,18 +434,20 @@ export async function getItemSaleWalletSummary() {
     summary: {
       totalOriginal: sum(funds, "originalAmount").toString(),
       totalSaleAllocated: sum(activeFunds, "allocatedSaleAmount").toString(),
-      totalUnallocated: sum(activeFunds, "unallocatedAmount").toString(),
+      totalUnallocated: sum(activeFunds, "unallocatedAmount").plus(flexibleWallets.reduce((sum, wallet) => sum.plus(wallet.balance), new Prisma.Decimal(0))).toString(),
       totalOtherAllocated: sum(activeFunds, "otherAllocatedAmount").toString(),
       suspenseUnallocated: sum(activeFunds.filter(fund => fund.ownershipStatus === "SUSPENSE"), "unallocatedAmount").toString(),
-      memberUnallocated: sum(activeFunds.filter(fund => fund.ownershipStatus === "ATTRIBUTED"), "unallocatedAmount").toString(),
+      memberUnallocated: sum(activeFunds.filter(fund => fund.ownershipStatus === "ATTRIBUTED"), "unallocatedAmount")
+        .plus(flexibleWallets.reduce((sum, wallet) => sum.plus(wallet.balance), new Prisma.Decimal(0))).toString(),
       pendingCount: pending.length,
       pendingStockCount: pendingPurchases.filter(row => row.status === "PENDING_STOCK").length,
       pendingBuyerCount: pendingPurchases.filter(row => row.status === "PENDING_BUYER").length
     },
+    flexibleWallets: flexibleWallets.map(wallet => ({ ...wallet, balance: wallet.balance.toString() })),
     funds: funds.map(fund => ({
       id: fund.id, status: fund.status, ownershipStatus: fund.ownershipStatus,
       originalAmount: fund.originalAmount.toString(), allocatedSaleAmount: fund.allocatedSaleAmount.toString(),
-      otherAllocatedAmount: fund.otherAllocatedAmount.toString(), unallocatedAmount: fund.unallocatedAmount.toString(),
+      otherAllocatedAmount: fund.otherAllocatedAmount.toString(), transferredAmount: fund.transferredAmount.toString(), unallocatedAmount: fund.unallocatedAmount.toString(),
       ownerMember: fund.ownerMember, purchase: fund.purchase ? { ...fund.purchase, totalAmount: fund.purchase.totalAmount.toString(), paymentAmountSnapshot: fund.purchase.paymentAmountSnapshot?.toString() ?? null, walletAppliedAmount: fund.purchase.walletAppliedAmount.toString() } : null,
       bankTransaction: { ...fund.bankTransaction, originalAmount: fund.bankTransaction.originalAmount.toString() },
       entries: fund.entries.map(entry => ({ id: entry.id, entryType: entry.entryType, amountDelta: entry.amountDelta.toString(), balanceAfter: entry.balanceAfter.toString(), reason: entry.reason, createdAt: entry.createdAt, createdBy: entry.createdBy })),
@@ -574,6 +651,15 @@ export async function assertIdentityHasNoActiveItemSaleFunding(tx: Tx, identityI
     ]
   }, select: { id: true } });
   if (allocation) throw new HttpError(409, "Resolve active incoming and outgoing ITEM_SALE wallet allocations before moving or unlinking this identity.");
+  const purchaseEntries = await tx.memberFlexibleWalletEntry.findMany({ where: {
+    purchase: { is: { OR: [{ memberIdentityId: identityId }, { bankTransaction: { memberIdentityId: identityId } }] } },
+    entryType: { in: ["PURCHASE_USE", "PURCHASE_RELEASE"] }
+  }, select: { purchaseId: true, amountDelta: true } });
+  const applied = new Map<string, Prisma.Decimal>();
+  for (const entry of purchaseEntries) if (entry.purchaseId) applied.set(entry.purchaseId,
+    (applied.get(entry.purchaseId) ?? new Prisma.Decimal(0)).minus(entry.amountDelta));
+  if ([...applied.values()].some(value => value.greaterThan(0)))
+    throw new HttpError(409, "Release active shopping credit before moving or unlinking this identity.");
 }
 
 export async function synchronizeItemSaleTransaction(tx: Tx, transactionId: string, userId: string, options: { quantity?: number | null; reason?: string; strict?: boolean } = {}) {
@@ -624,6 +710,10 @@ export async function synchronizeItemSaleTransaction(tx: Tx, transactionId: stri
       ] } } } : {})
     }, select: { id: true } });
     if (conflict) throw new HttpError(409, "Resolve active ITEM_SALE wallet funding before changing the purchase buyer.");
+    const creditEntries = await tx.memberFlexibleWalletEntry.findMany({ where: { purchaseId: current.id,
+      entryType: { in: ["PURCHASE_USE", "PURCHASE_RELEASE"] } }, select: { amountDelta: true } });
+    if (creditEntries.reduce((sum, entry) => sum.minus(entry.amountDelta), new Prisma.Decimal(0)).greaterThan(0))
+      throw new HttpError(409, "Release active shopping credit before changing the purchase buyer.");
   }
   const price = current?.eventCodeChildId === row.eventCodeChildId ? current.unitPriceSnapshot : row.eventCodeChild.itemSaleConfig.unitPrice;
   const total = price.mul(desiredQuantity);

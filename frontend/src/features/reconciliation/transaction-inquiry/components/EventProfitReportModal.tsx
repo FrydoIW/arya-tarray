@@ -39,7 +39,7 @@ export function EventProfitReportModal(props: { open: boolean; onClose: () => vo
   return <Modal open={props.open} onClose={props.onClose} title="Event Profit Report"
     description="Allocated income minus event expense, carried forward from each Event Code's historical profit cutoff.">
     <div className={styles.financialPreview}>
-      <div className={styles.financialActions}>
+      <div className={styles.profitFilters}>
         <label>Period <select value={query.periodMode} onChange={event => { setQuery(value => ({ ...value, periodMode: event.target.value as EventProfitQuery["periodMode"] })); setReport(null); }}>
           <option value="MONTH">Monthly</option><option value="YEAR">Yearly</option><option value="CUSTOM">Custom range</option><option value="ALL_TIME">All time</option>
         </select></label>
@@ -50,6 +50,8 @@ export function EventProfitReportModal(props: { open: boolean; onClose: () => vo
         <label>Event <select value={query.eventCodeId ?? ""} onChange={event => { setQuery(value => ({ ...value, eventCodeId: event.target.value || undefined })); setReport(null); }}>
           <option value="">All Event Codes</option>{props.events.map(event => <option key={event.id} value={event.id}>{event.code} · {event.eventName}</option>)}
         </select></label>
+      </div>
+      <div className={styles.profitFilterActions}>
         <Button type="button" disabled={loading} onClick={() => void preview()}>{loading ? "Loading…" : "Generate preview"}</Button>
       </div>
       {error ? <div className="ui-alert ui-alert-error">{error}</div> : null}

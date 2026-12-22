@@ -410,7 +410,7 @@ export async function decideSignApprovalAtomic(input: {
     if (!current) throw new HttpError(404, "Approval request not found");
     const correctionProposal = current.correctionProposals[0] ?? null;
     const requestMakerId = correctionProposal?.proposedById ?? current.submittedById;
-    if (requestMakerId === input.userId) {
+    if (correctionProposal && requestMakerId === input.userId) {
       throw new HttpError(403, "The request maker cannot approve or reject their own request.");
     }
     requireApprovalSnapshotMembership(correctionProposal?.approvers ?? current.approvers, input.userId);

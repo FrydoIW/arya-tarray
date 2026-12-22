@@ -2,6 +2,58 @@
   gap: 16px;
 }
 
+.donorCell { min-width: 0; }
+.donorSpacer { visibility: hidden; }
+.donorTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #dce4ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #263957;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.donorTrigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.donorTrigger svg { flex: 0 0 auto; color: #788aa6; }
+.donorTrigger:hover:not(:disabled) { border-color: #b9cbed; }
+.donorTrigger:focus-visible { outline: 0; border-color: #86a7f4; box-shadow: 0 0 0 3px #3668ee12; }
+.donorTrigger:disabled { background: #f5f7fb; cursor: default; }
+.donorPlaceholder { color: #8794aa; }
+.donorPicker {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid #dce4ef;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(31, 54, 95, .16);
+}
+.donorSearch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid #dce4ef;
+  border-radius: 7px;
+  color: #8794aa;
+}
+.donorSearch:focus-within { border-color: #86a7f4; box-shadow: 0 0 0 3px #3668ee12; }
+.donorSearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #263957; font: inherit; }
+.donorOptions { overflow-y: auto; min-height: 0; margin-top: 5px; }
+.donorOption { display: block; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: #fff; color: #263957; font: inherit; text-align: left; cursor: pointer; }
+.donorOption:hover, .donorOption:focus-visible { outline: 0; background: #eef4ff; }
+.donorOption[aria-selected="true"] { color: #2458cf; font-weight: 600; }
+.donorEmpty { display: block; padding: 9px 8px; color: #8794aa; }
+
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -530,14 +582,19 @@
   border-radius: 5px;
 }
 
-.eventSelect {
+.tablePanel .eventSelect:global(.ui-select) {
   width: 100%;
   min-width: 185px;
   height: 34px;
+  border: 1px solid #bdcbe0;
+  border-radius: 8px;
+  background: #fff;
 }
 
 .eventSelect select {
-  font-size: 11px;
+  background: transparent;
+  color: #344054;
+  font-size: 12px;
 }
 
 .rowStatus {
@@ -673,12 +730,11 @@
 .resultBadge { color: #b8780b; background: #fff8e9; border: 1px solid #f2dfb7; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .resultHistoryToggle { justify-self: start; padding: 0; color: #315f9f; background: transparent; border: 0; font: inherit; font-size: 11px; font-weight: 650; text-decoration: underline; cursor: pointer; }
 
-.itemSaleCell { min-width: 185px; display: grid; align-content: center; gap: 4px; }
-.itemSalePrimary { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.itemSaleCell { min-width: 0; display: grid; align-content: center; gap: 4px; }
+.itemSaleQuantityRow { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; color: #475467; font-size: 11px; }
 .itemSaleQuantityInput { width: 72px !important; min-width: 72px; height: 34px !important; padding: 0 7px !important; text-align: right; font-variant-numeric: tabular-nums; }
-.itemSalePrice { min-width: 0; display: inline-flex; align-items: baseline; gap: 3px; color: #34415d; font-size: 11px; font-weight: 700; white-space: nowrap; }
-.itemSalePrice small { color: #8a94a6; font-size: 9.5px; font-weight: 500; }
-.itemSaleMeta { min-height: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; color: #667085; font-size: 10.5px; line-height: 1.2; white-space: nowrap; }
+.itemSaleDetails { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 10px; color: #475467; font-size: 10.5px; }
+.itemSaleMeta { min-height: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; color: #667085; font-size: 10.5px; line-height: 1.2; }
 .itemSaleStatus { padding: 1px 5px; color: #b8780b; background: #fff8e9; border: 1px solid #f2dfb7; border-radius: 4px; font-size: 9.5px; font-weight: 700; }
 .itemSaleSaving { color: #7b879c; font-size: 9.5px; }
 .itemSaleError { display: flex; align-items: center; gap: 6px; color: #b42318; font-size: 10px; line-height: 1.2; }

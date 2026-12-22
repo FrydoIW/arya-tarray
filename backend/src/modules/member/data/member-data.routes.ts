@@ -31,6 +31,8 @@ memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/cancel", require
 memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/retry-allocation", requireMemberMutationAccess, asyncHandler(controller.retryAllocation));
 memberDataRouter.post("/:memberId/subscriptions/:sourceSubscriptionId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createCarryTransfer));
 memberDataRouter.post("/:memberId/campaigns/:sourceCampaignId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createCampaignWalletTransfer));
+memberDataRouter.post("/:memberId/item-sale-funds/:sourceFundId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createItemSaleWalletTransfer));
+memberDataRouter.post("/:memberId/flexible-wallets/:sourceWalletId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createFlexibleWalletTransfer));
 memberDataRouter.post("/:memberId/carry-transfers/:transferId/reverse", requireMemberMutationAccess, asyncHandler(controller.reverseCarryTransfer));
 
 memberDataRouter.use(privateErrorHandler(

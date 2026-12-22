@@ -7,7 +7,7 @@ import { resolvePeriod } from "../../../lib/period.js";
 import { loadEventFinancialBalances } from "../../configuration/event-code/event-opening-balance.js";
 import { unresolvedExcludedBankMovement, excludedBankMovement, finalizedBankMovement, manualBusinessMovement, observedBankMovement, pendingBankMovement } from "../../configuration/bank-account/bank-movement-policy.js";
 import type { FinancialIntegrityQuery } from "./transaction-inquiry.schema.js";
-import { verifyStatementCoverage, type StatementCoverageRow } from "./bank-statement-coverage.js";
+import { latestAvailableStatement, verifyStatementCoverage, type StatementCoverageRow } from "./bank-statement-coverage.js";
 import { getEventProfitReportInSnapshot } from "./event-profit-report.service.js";
 
 const zero = new Prisma.Decimal(0);
@@ -111,6 +111,9 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         currencyCode: account.currencyCode, calculatedOpening: opening,
         attempts: evidence, statements: statements.filter(row => row.bankAccountId === account.id),
         rowStats: statementRowById, boundaryRows });
+      const latestStatement = latestAvailableStatement({ from: period.start, to: endInclusive,
+        currencyCode: account.currencyCode, attempts: evidence,
+        statements: statements.filter(row => row.bankAccountId === account.id), rowStats: statementRowById });
       const actual = coverage.actualClosing;
       const complete = configured && coverage.complete
         && Number(sum?.finalizedBankCount ?? 0) === coverage.coveredRowCount
@@ -128,7 +131,8 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         difference: actual && calculated ? calculated.minus(actual).toFixed(2) : null, status,
         observedNet: money(sum?.observedNet), pendingNet: money(sum?.pendingNet), excludedNet: money(sum?.excludedNet),
         manualNet: money(sum?.manualNet), evidenceCount: evidence.length,
-        coverageReason: coverage.reason ?? (complete ? null : "Period rows differ from the covered statement set.") };
+        coverageReason: coverage.reason ?? (complete ? null : "Period rows differ from the covered statement set."),
+        latestStatement };
     });
 
     const currencies = await tx.bankAccount.findMany({ select: { currencyCode: true }, distinct: ["currencyCode"] });
@@ -172,13 +176,19 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     const transferMovements = await tx.memberEventCarryTransfer.findMany({ where: {
       effectiveDate: { gte: period.start, lt: period.end }
     }, select: { amount: true, sourceStandardEventId: true, destinationStandardEventId: true, sourceSubscription: { select: { eventCodeId: true } },
+      sourceItemSaleFund: { select: { bankTransaction: { select: { eventCodeId: true } } } },
+      sourceFlexibleWallet: { select: { eventCodeId: true } },
+      destinationItemSaleFund: { select: { bankTransaction: { select: { eventCodeId: true } } } },
+      destinationFlexibleWallet: { select: { eventCodeId: true } },
       sourceCampaign: { select: { eventCodeId: true } },
       destinationSubscription: { select: { eventCodeId: true } },
       destinationCampaign: { select: { eventCodeId: true } } } });
     const transferIn = new Map<string, Prisma.Decimal>(), transferOut = new Map<string, Prisma.Decimal>();
     for (const row of transferMovements) {
-      const sourceId = row.sourceStandardEventId ?? row.sourceSubscription?.eventCodeId ?? row.sourceCampaign?.eventCodeId;
-      const destinationId = row.destinationStandardEventId ?? row.destinationSubscription?.eventCodeId ?? row.destinationCampaign?.eventCodeId;
+      const sourceId = row.sourceStandardEventId ?? row.sourceSubscription?.eventCodeId ?? row.sourceCampaign?.eventCodeId
+        ?? row.sourceItemSaleFund?.bankTransaction.eventCodeId ?? row.sourceFlexibleWallet?.eventCodeId;
+      const destinationId = row.destinationStandardEventId ?? row.destinationSubscription?.eventCodeId ?? row.destinationCampaign?.eventCodeId
+        ?? row.destinationItemSaleFund?.bankTransaction.eventCodeId ?? row.destinationFlexibleWallet?.eventCodeId;
       if (sourceId) add(transferOut, sourceId, row.amount);
       if (destinationId) add(transferIn, destinationId, row.amount);
     }
@@ -246,9 +256,33 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         expectedItemSources.get(fund.bankTransactionId)?.equals(fund.originalAmount)
         || ((itemBalances.get(fund.id) ?? zero).equals(zero)
           && (entriesByFund.get(fund.id) ?? []).some(entry => entry.entryType === "SOURCE_REVERSAL")));
-    const itemEvidenceComplete = itemLedgerComplete && itemSourceIdsMatch && eventCurrencySupported;
+    const flexibleWalletRows = await tx.memberFlexibleWallet.findMany({ select: {
+      id: true, balance: true, createdAt: true,
+      entries: { select: { amountDelta: true, balanceAfter: true, createdAt: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }] }
+    } });
+    const flexibleEvidenceComplete = flexibleWalletRows.every(wallet => {
+      let running = zero;
+      const entries = wallet.entries.filter(entry => entry.createdAt < postingCutoff);
+      for (let index = 0; index < entries.length;) {
+        const timestamp = entries[index].createdAt.getTime();
+        const sameTime = [] as typeof entries;
+        while (index < entries.length && entries[index].createdAt.getTime() === timestamp) sameTime.push(entries[index++]);
+        running = sameTime.reduce((sum, entry) => sum.plus(entry.amountDelta), running);
+        if (running.lessThan(0) || !sameTime.some(entry => running.equals(entry.balanceAfter))) return false;
+      }
+      return wallet.entries.some(entry => entry.createdAt >= postingCutoff)
+        || running.equals(wallet.balance) || wallet.createdAt >= postingCutoff;
+    });
+    const itemEvidenceComplete = itemLedgerComplete && itemSourceIdsMatch && flexibleEvidenceComplete && eventCurrencySupported;
+    const flexibleEntries = await tx.memberFlexibleWalletEntry.findMany({ where: { createdAt: { lt: postingCutoff } },
+      select: { amountDelta: true, createdAt: true, wallet: { select: { walletType: true } } } });
+    const flexibleItemEntries = flexibleEntries.filter(row => row.wallet.walletType === "ITEM_SALE");
+    const flexibleStandardEntries = flexibleEntries.filter(row => row.wallet.walletType === "STANDARD");
+    const flexibleItemBalance = flexibleItemEntries.reduce((sum, row) => sum.plus(row.amountDelta), zero);
+    const flexibleStandardBalance = flexibleStandardEntries.reduce((sum, row) => sum.plus(row.amountDelta), zero);
     const itemWallet = itemEvidenceComplete
-      ? [...itemBalances.values()].reduce((sum, value) => sum.plus(value), zero) : null;
+      ? [...itemBalances.values()].reduce((sum, value) => sum.plus(value), flexibleItemBalance) : null;
     const structuredBaseline = await openingFinancialBaselineEvidence(tx, period.start);
     const openingAligned = !input.bankAccountId && eventCurrencySupported && accounts.length > 0 && accounts.every(row =>
       row.currencyCode === "IDR" && row.openingBalance != null && row.openingBalanceDate != null
@@ -280,9 +314,11 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     const campaignWalletMovement = campaignWalletEntries.filter(row => row.effectiveDate >= period.start)
       .reduce((sum, row) => sum.plus(row.amountDelta), zero);
     const itemPostingStart = new Date(period.start.getTime() - 7 * 3_600_000);
-    const itemWalletMovement = itemLedgerComplete ? itemEntries.filter(row => row.createdAt >= itemPostingStart)
+    const itemWalletMovement = itemLedgerComplete ? [...itemEntries, ...flexibleItemEntries].filter(row => row.createdAt >= itemPostingStart)
       .reduce((sum, row) => sum.plus(row.amountDelta), zero) : null;
-    const walletMovement = itemWalletMovement == null ? null : timeWalletMovement.plus(campaignWalletMovement).plus(itemWalletMovement);
+    const standardWalletMovement = flexibleStandardEntries.filter(row => row.createdAt >= itemPostingStart)
+      .reduce((sum, row) => sum.plus(row.amountDelta), zero);
+    const walletMovement = itemWalletMovement == null ? null : timeWalletMovement.plus(campaignWalletMovement).plus(itemWalletMovement).plus(standardWalletMovement);
     const otherMovement = unallocatedBankRows[0]?.movement ?? zero;
     const movementDifference = globalScope && walletMovement != null
       ? bankMovement.minus(eventMovement).minus(walletMovement).minus(otherMovement) : null;
@@ -294,6 +330,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
       classifiedEventMovement: globalScope ? eventMovement.toFixed(2) : null,
       timeWalletMovement: globalScope ? timeWalletMovement.toFixed(2) : null,
       campaignWalletMovement: globalScope ? campaignWalletMovement.toFixed(2) : null,
+      standardWalletMovement: globalScope ? standardWalletMovement.toFixed(2) : null,
       itemWalletMovement: globalScope ? itemWalletMovement?.toFixed(2) ?? null : null,
       netWalletMovement: globalScope ? walletMovement?.toFixed(2) ?? null : null,
       otherEvidencedBankMovement: globalScope ? otherMovement.toFixed(2) : null,
@@ -351,7 +388,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
       && event.every(row => row.allocationStatus === "VERIFIED") && bank.every(row => row.status === "MATCHED")
       && allocationProof.unallocatedFund != null && itemWallet != null && allocationProof.unresolvedUnassignedExpense === "0.00";
     const accounted = partitionComplete ? event.reduce((sum, row) => sum.plus(row.allocatedFundClosing!), zero)
-      .plus(timeWallet).plus(campaignWallet).plus(itemWallet!).plus(allocationProof.unallocatedFund!)
+      .plus(timeWallet).plus(campaignWallet).plus(itemWallet!).plus(flexibleStandardBalance).plus(allocationProof.unallocatedFund!)
       .plus(event.reduce((sum, row) => sum.plus(("pendingAllocation" in row ? row.pendingAllocation : null) ?? zero), zero)) : null;
     const partitionDifference = accounted ? bank.reduce((sum, row) => sum.plus(row.calculatedClosing!), zero).minus(accounted) : null;
     const financialPartition = { accountedFund: accounted?.toFixed(2) ?? null,
@@ -422,6 +459,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
       wallet: { status: "PARTIAL" as const, timeBasis: "RESTATED_EFFECTIVE_DATE" as const,
         timeBasedEvidence: eventCurrencySupported ? money(timeWallet) : null,
         campaignEvidence: eventCurrencySupported ? money(campaignWallet) : null,
+        standardEvidence: eventCurrencySupported ? money(flexibleStandardBalance) : null,
         itemSale: { basis: "POSTING_TIME" as const, cutoff: postingCutoff.toISOString(),
           amount: itemWallet?.toFixed(2) ?? null,
           historicalOwnershipStatus: itemOwnershipComplete ? "POSTING_OWNER_EVIDENCED" : "UNVERIFIED",

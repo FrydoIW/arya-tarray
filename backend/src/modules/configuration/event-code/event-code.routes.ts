@@ -45,6 +45,7 @@ eventCodeRouter.post("/:eventCodeId/item-sale/configure", asyncHandler(itemSaleC
 eventCodeRouter.get("/item-sale/wallet", asyncHandler(itemSaleController.wallet));
 eventCodeRouter.get("/item-sale/wallet/funds/:fundId", asyncHandler(itemSaleController.walletFund));
 eventCodeRouter.post("/item-sale/wallet/allocations", asyncHandler(itemSaleController.allocateWallet));
+eventCodeRouter.post("/item-sale/wallet/flexible-allocations", asyncHandler(itemSaleController.allocateFlexibleWallet));
 eventCodeRouter.post("/item-sale/wallet/allocations/:allocationId/reverse", asyncHandler(itemSaleController.reverseWalletAllocation));
 eventCodeRouter.get("/template", asyncHandler(downloadEventCodeTemplateController));
 eventCodeRouter.post("/bulk-preview", eventCodeUpload.single("file"), asyncHandler(previewEventCodeBulkUploadController));

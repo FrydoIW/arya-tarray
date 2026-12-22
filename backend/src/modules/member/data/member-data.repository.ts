@@ -279,7 +279,17 @@ export function loadMemberSponsorship(memberId: string) {
     const standardDestinations = await tx.eventCode.findMany({ where: { eventType: "STANDARD", activeFlag: true,
       openingBalance: { not: null }, openingBalanceDate: { lte: new Date() } },
       select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } });
-    return { standardDestinations, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
+    const itemSaleFunds = await tx.itemSaleFund.findMany({ where: { ownerMemberId: memberId,
+      ownershipStatus: "ATTRIBUTED", status: { not: "REVERSED" }, unallocatedAmount: { gt: 0 } },
+      select: { id: true, unallocatedAmount: true, bankTransaction: { select: { referenceNo: true,
+        eventCode: { select: { code: true, eventName: true } } } } }, orderBy: { createdAt: "asc" } });
+    const [flexibleWallets, itemSaleDestinations] = await Promise.all([
+      tx.memberFlexibleWallet.findMany({ where: { memberId, balance: { gt: 0 } },
+        select: { id: true, walletType: true, balance: true, eventCode: { select: { id: true, code: true, eventName: true, activeFlag: true } } } }),
+      tx.eventCode.findMany({ where: { eventType: "ITEM_SALE", activeFlag: true },
+        select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } })
+    ]);
+    return { standardDestinations, itemSaleFunds, flexibleWallets, itemSaleDestinations, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
       contributionCampaigns, campaignMasters: contributionCampaigns, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions,
       campaignAppliedGroups, campaignLegacyAppliedGroups, timeBasedChildren, childSlotGroups };
   });

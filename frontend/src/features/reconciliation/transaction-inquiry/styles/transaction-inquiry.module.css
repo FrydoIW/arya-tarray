@@ -9,6 +9,11 @@
 .financialExceptionGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
 .financialExceptionGrid div { display: grid; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 9px; }
 .financialActions { display: flex; justify-content: flex-end; gap: 8px; }
+.profitFilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; }
+.profitFilters label { display: grid; min-width: 0; gap: 6px; color: #536987; font-size: 12px; font-weight: 600; }
+.profitFilters select, .profitFilters input { width: 100%; min-width: 0; height: 42px; padding: 0 12px; color: #263b5e; background: #fff; border: 1px solid #d6e1f0; border-radius: 8px; font: inherit; font-weight: 400; }
+.profitFilters select:focus-visible, .profitFilters input:focus-visible { outline: 2px solid #81a5ff; outline-offset: 1px; }
+.profitFilterActions { display: flex; justify-content: flex-end; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .tablePanel { overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); }
 .tableHeader { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 16px; }

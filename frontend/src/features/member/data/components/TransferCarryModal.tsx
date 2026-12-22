@@ -17,6 +17,7 @@ type Props = {
   destinations: SponsorshipSubscription[];
   campaigns?: Array<{ campaignId: string; campaignName: string; code: string; eventName: string }>;
   standards?: Array<{ id: string; code: string; eventName: string }>;
+  itemSales?: Array<{ id: string; code: string; eventName: string }>;
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -25,10 +26,10 @@ type Props = {
 };
 
 function sourceValue(source: CarrySummarySource) {
-  return `${source.sourceType}:${source.sourceSubscriptionId ?? source.sourceCampaignId}`;
+  return `${source.sourceType}:${source.sourceSubscriptionId ?? source.sourceCampaignId ?? source.sourceItemSaleFundId ?? source.sourceFlexibleWalletId}`;
 }
 
-export function TransferCarryModal({ open, sources, destinations, campaigns = [], standards = [], busy, error, onClose, onSourceChange, onSubmit }: Props) {
+export function TransferCarryModal({ open, sources, destinations, campaigns = [], standards = [], itemSales = [], busy, error, onClose, onSourceChange, onSubmit }: Props) {
   const [sourceId, setSourceId] = useState("");
   const [destinationId, setDestinationId] = useState("");
   const [amount, setAmount] = useState("");
@@ -53,10 +54,12 @@ export function TransferCarryModal({ open, sources, destinations, campaigns = []
   const destination = availableDestinations.find(item => item.subscriptionId === destinationId) ?? null;
   const campaign = destinationId.startsWith("campaign:")
     ? availableCampaigns.find(item => `campaign:${item.campaignId}` === destinationId) ?? null : null;
-  const standard = standards.find(item => "standard:" + item.id === destinationId) ?? null;
+  const standard = standards.find(item => "standard-wallet:" + item.id === destinationId) ?? null;
+  const standardDonation = standards.find(item => "standard-donation:" + item.id === destinationId) ?? null;
+  const itemSale = itemSales.find(item => "item-sale:" + item.id === destinationId) ?? null;
   const amountError = source ? validateTransferAmount(amount, source.balance) : "Pilih sumber carry terlebih dahulu.";
   const reasonError = reason.trim().length < 3 ? "Reason wajib diisi (minimal 3 karakter)." : null;
-  const destinationError = destination || campaign || standard ? null : "Pilih tujuan alokasi terlebih dahulu.";
+  const destinationError = destination || campaign || standard || standardDonation || itemSale ? null : "Pilih tujuan alokasi terlebih dahulu.";
   const unitRequirement = destination?.timeRule
     ? destinationUnitRequirement(amount, destination.carryBalance, destination.timeRule.unitAmount) : null;
   const unitError = unitRequirement ? `Kurang ${formatMoney(unitRequirement)} untuk mencapai 1 unit di tujuan.` : null;
@@ -72,16 +75,21 @@ export function TransferCarryModal({ open, sources, destinations, campaigns = []
   }
 
   async function submit() {
-    if (busy || invalid || !source || (!destination && !campaign && !standard)) return;
+    if (busy || invalid || !source || (!destination && !campaign && !standard && !standardDonation && !itemSale)) return;
     const cents = moneyToCents(amount);
     if (cents === null) return;
     const normalized = centsToMoney(cents);
     const payload = JSON.stringify({ sourceType: source.sourceType, sourceSubscriptionId: source.sourceSubscriptionId,
-      sourceCampaignId: source.sourceCampaignId, destinationSubscriptionId: destination?.subscriptionId,
-      destinationCampaignId: campaign?.campaignId, destinationStandardEventId: standard?.id, amount: normalized, reason: reason.trim() });
+      sourceCampaignId: source.sourceCampaignId, sourceItemSaleFundId: source.sourceItemSaleFundId, sourceFlexibleWalletId: source.sourceFlexibleWalletId,
+      destinationSubscriptionId: destination?.subscriptionId, destinationCampaignId: campaign?.campaignId,
+      destinationStandardWalletEventId: standard?.id, destinationStandardEventId: standardDonation?.id,
+      destinationItemSaleEventId: itemSale?.id, amount: normalized, reason: reason.trim() });
     if (!commandRef.current || commandRef.current.payload !== payload)
       commandRef.current = { key: createIdempotencyKey(), payload };
-    await onSubmit(source, { ...(destination ? { destinationSubscriptionId: destination.subscriptionId } : standard ? { destinationStandardEventId: standard.id } : { destinationCampaignId: campaign!.campaignId }),
+    await onSubmit(source, { ...(destination ? { destinationSubscriptionId: destination.subscriptionId }
+      : standard ? { destinationStandardWalletEventId: standard.id }
+        : standardDonation ? { destinationStandardEventId: standardDonation.id }
+        : itemSale ? { destinationItemSaleEventId: itemSale.id } : { destinationCampaignId: campaign!.campaignId }),
       amount: normalized, reason: reason.trim(), idempotencyKey: commandRef.current.key });
   }
 
@@ -92,26 +100,32 @@ export function TransferCarryModal({ open, sources, destinations, campaigns = []
         <Select value={sourceId} disabled={busy || sources.length === 1} onChange={event => changeSource(event.target.value)} aria-label="Carry source">
           <option value="">{sources.length ? "Pilih sumber carry…" : "Belum ada carry tersedia"}</option>
           {sources.map(item => <option key={sourceValue(item)} value={sourceValue(item)}>
-            {item.sourceType === "TIME_BASED" ? "TIME BASED" : "CAMPAIGN"} · {item.code} · {item.name} — {formatMoney(item.balance)}
+            {item.sourceType.replace("_", " ")} · {item.code} · {item.name} — {formatMoney(item.balance)}
           </option>)}
         </Select>
         {sources.length > 1 ? <small className={styles.helper}>Pilih sumber secara eksplisit agar provenance transfer tetap jelas.</small> : null}
       </label>
       {source ? <div className={styles.sourceBox}>
-        <span>{source.sourceType === "TIME_BASED" ? "TIME BASED" : "CAMPAIGN"}{source.activeFlag ? "" : " · sumber historis"}</span>
+        <span>{source.sourceType.replace("_", " ")}{source.activeFlag ? "" : " · sumber historis"}</span>
         <strong>{source.code} · {source.name}</strong><small>{source.detail ?? "Tanpa referensi"}</small>
         <b>Saldo tersedia <span className={styles.money}>{formatMoney(source.balance)}</span></b>
       </div> : null}
       {error ? <div className="ui-alert ui-alert-error" role="alert">{error}{hint ? <small className={styles.hint}>{hint}</small> : null}</div> : null}
       <label className={styles.field}>Tujuan Alokasi
-        <Select value={destinationId} disabled={busy || !source || (!availableDestinations.length && !availableCampaigns.length && !standards.length)} onChange={event => setDestinationId(event.target.value)} aria-label="Destination program">
+        <Select value={destinationId} disabled={busy || !source || (!availableDestinations.length && !availableCampaigns.length && !standards.length && !itemSales.length)} onChange={event => setDestinationId(event.target.value)} aria-label="Destination program">
           <option value="">Pilih tujuan…</option>
           {availableDestinations.map(item => <option key={item.subscriptionId} value={item.subscriptionId}>{item.event.code} · {item.event.eventName} — {subscriptionLabel(item)}</option>)}
-          {standards.map(item => <option key={item.id} value={"standard:" + item.id}>STANDARD · {item.code} · {item.eventName}</option>)}
+          {standards.filter(item => !(source?.sourceType === "STANDARD" && source.sourceFlexibleWalletId && item.code === source.code))
+            .map(item => <option key={item.id} value={"standard-wallet:" + item.id}>STANDARD wallet · {item.code} · {item.eventName}</option>)}
+          {source?.sourceType === "STANDARD" && source.sourceFlexibleWalletId
+            ? standards.filter(item => item.code === source.code).map(item => <option key={`donation:${item.id}`} value={`standard-donation:${item.id}`}>
+              Donasikan saldo · {item.code} · {item.eventName}</option>) : null}
+          {itemSales.filter(item => !(source?.sourceType === "ITEM_SALE" && source.sourceFlexibleWalletId && item.code === source.code))
+            .map(item => <option key={item.id} value={"item-sale:" + item.id}>ITEM SALE · {item.code} · {item.eventName}</option>)}
           {availableCampaigns.map(item => <option key={item.campaignId} value={`campaign:${item.campaignId}`}>{item.code} · {item.eventName} — {item.campaignName}</option>)}
         </Select>
         {source && destinationError ? <small className={styles.fieldError}>{destinationError}</small> : null}
-        {source && !availableDestinations.length && !availableCampaigns.length && !standards.length ? <small className={styles.fieldError}>Belum ada tujuan alokasi yang valid untuk sumber ini.</small> : null}
+        {source && !availableDestinations.length && !availableCampaigns.length && !standards.length && !itemSales.length ? <small className={styles.fieldError}>Belum ada tujuan alokasi yang valid untuk sumber ini.</small> : null}
       </label>
       <label className={styles.field}>Jumlah Transfer
         <MoneyInput value={amount} disabled={busy || !source} onValueChange={setAmount} aria-label="Transfer amount" />
@@ -129,9 +143,11 @@ export function TransferCarryModal({ open, sources, destinations, campaigns = []
         <div className={styles.previewRow}><span>Amount applied</span><b className={styles.money}>{formatMoney(estimate.amountApplied)}</b></div>
         <div className={styles.previewRow}><span>Remaining destination carry</span><b className={styles.money}>{formatMoney(estimate.remainingCarry)}</b></div>
       </div> : null}
-      {standard && source ? <div className={styles.ruleBox}><strong>STANDARD · {standard.code} · {standard.eventName}</strong>
+      {standard && source ? <div className={styles.ruleBox}><strong>Saldo STANDARD · {standard.code} · {standard.eventName}</strong>
         <small>Remaining source wallet {formatMoney(centsToMoney((moneyToCents(source.balance) ?? BigInt(0)) - (moneyToCents(amount) ?? BigInt(0))))}</small>
-        <p>Confirm donor consent by recording its reference in the required remark.</p></div> : null}
+        <p>Disimpan sebagai saldo yang bisa dipindah lagi. Belum dihitung sebagai donasi.</p></div> : null}
+      {standardDonation ? <div className={styles.ruleBox}><strong>Donasi STANDARD · {standardDonation.code} · {standardDonation.eventName}</strong>
+        <p>Saldo yang dialokasikan menjadi donasi dan tidak bisa ditransfer lagi.</p></div> : null}
       <label className={styles.field}>Consent reference / reason
         <textarea required minLength={3} maxLength={1000} rows={3} value={reason} disabled={busy || !source} onChange={event => setReason(event.target.value)} placeholder="Alasan transfer carry…" />
         {source && reasonError ? <small className={styles.fieldError}>{reasonError}</small> : null}

@@ -112,7 +112,9 @@ export async function getEditIncomeDetail(statementId: string) {
     })),
     eventCodeChildren: records.eventCodeChildren.map((item) => ({
       id: item.id, eventCodeId: item.eventCodeId, childCode: item.childCode, childName: item.childName,
-      displayOrder: item.displayOrder, activeFlag: item.activeFlag
+      displayOrder: item.displayOrder, activeFlag: item.activeFlag,
+      unitAmount: item.unitAmount?.toString() ?? null,
+      durationMonths: item.durationMonths
       ,itemSaleUnitPrice: item.itemSaleConfig?.unitPrice.toString() ?? null
       ,itemSaleStockOnHand: item.itemSaleConfig?.stockOnHand ?? null
       ,itemSaleVersion: item.itemSaleConfig?.version ?? null

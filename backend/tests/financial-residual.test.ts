@@ -2,7 +2,7 @@ import { effectiveSenderName } from "../src/modules/reconciliation/sender-name.j
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Prisma } from "@prisma/client";
-import { verifyStatementCoverage, emptyStatementRowStats } from "../src/modules/reconciliation/transaction-inquiry/bank-statement-coverage.js";
+import { verifyStatementCoverage, emptyStatementRowStats, latestAvailableStatement } from "../src/modules/reconciliation/transaction-inquiry/bank-statement-coverage.js";
 import { formatCurrency, formatMoney } from "../../frontend/src/lib/format.js";
 
 test("money preserves decimals, large amounts, currency and sign", () => {
@@ -36,6 +36,28 @@ test("independent closing survives opening mismatch and incomplete coverage", ()
   assert.equal(verifyStatementCoverage({ ...input, currencyCode: "USD" }).actualClosing, null);
   assert.equal(verifyStatementCoverage({ ...input, attempts: [] }).actualClosing, null);
   assert.equal(verifyStatementCoverage({ ...input, attempts: [evidence, evidence] }).actualClosing, null);
+});
+
+test("latest statement comparison stays dated and separate from full-period verification", () => {
+  const d = (value: string) => new Prisma.Decimal(value);
+  const from = new Date("2026-12-01"), to = new Date("2026-12-31");
+  const statementFrom = new Date("2026-12-17"), statementTo = new Date("2026-12-20");
+  const statement = { id: "current", periodFrom: statementFrom, periodTo: statementTo,
+    status: "FINALIZED", correctionProposals: [] };
+  const evidence = { statementUploadId: "current", sourcePeriodFrom: statementFrom, sourcePeriodTo: statementTo,
+    sourceOpeningBalance: d("1000000"), sourceClosingBalance: d("2265039"), sourceTotalTransaction: 12,
+    sourceTotalCredit: d("1300039"), sourceTotalDebit: d("35000"), importedTransactionCount: 12,
+    duplicateTransactionCount: 0, sourceCurrencyCode: "IDR" };
+  const rows = { ...emptyStatementRowStats("current"), bankRows: 12n, finalizedRows: 12n,
+    credit: d("1300039"), debit: d("35000") };
+  const input = { from, to, currencyCode: "IDR", attempts: [evidence], statements: [statement],
+    rowStats: new Map([["current", rows]]) };
+  assert.deepEqual(latestAvailableStatement(input), { from: "2026-12-17", to: "2026-12-20",
+    calculatedClosing: "2265039.00", statementClosing: "2265039.00", difference: "0.00" });
+  assert.equal(verifyStatementCoverage({ ...input, calculatedOpening: null }).complete, false);
+  assert.equal(latestAvailableStatement({ ...input, rowStats: new Map() })?.difference, null);
+  assert.equal(latestAvailableStatement({ ...input, attempts: [{ ...evidence, sourceClosingBalance: d("1") }] }), null);
+  assert.equal(latestAvailableStatement({ ...input, statements: [{ ...statement, status: "WITHDRAWN" }] }), null);
 });
 
 test("effective sender uses valid operator evidence and preserves original fallback", () => {

@@ -8,6 +8,21 @@ import { parseBcaStatementCsv } from "../src/modules/reconciliation/statement-up
 import { canonicalDatabaseFingerprint, matchDuplicateTransactions, statementsHaveIdenticalContent } from "../src/modules/reconciliation/statement-upload/statement-upload.duplicate.js";
 import { parseBcaStatementWorkbook } from "../src/modules/reconciliation/statement-upload/statement-upload.parser.js";
 import { statementCsv } from "./statement-csv-fixture.js";
+import { matchStatementDonors, uniqueDonor } from "../src/modules/reconciliation/statement-upload/statement-donor.js";
+
+test("matches only one active donor for an exact normalized sender name", async () => {
+  const alice = { id: "member-a", memberCode: "A", memberName: "Budi Mawar" };
+  const bob = { id: "member-b", memberCode: "B", memberName: "Budi Mawar" };
+  const client = {
+    member: { findMany: async () => [alice, bob] },
+    memberIdentity: { findMany: async () => [] }
+  } as unknown as Parameters<typeof matchStatementDonors>[0];
+  const matches = await matchStatementDonors(client, ["  budi  mawar "]);
+  assert.equal(uniqueDonor(matches, "Budi Mawar"), null, "Ambiguous names need operator selection.");
+  const one = new Map([["BUDI MAWAR", [alice]]]);
+  assert.equal(uniqueDonor(one, " budi   mawar ")?.id, alice.id);
+  assert.equal(uniqueDonor(one, "QRIS"), null);
+});
 
 test("reads decimal CR/DB, physical lines, multiline quotes, BOM and cross-year dates", () => {
   const input = "\uFEFF" + statementCsv().toString().replace("THANKS, SAMPLE NAME", 'THANKS, ""SAMPLE""\r\nNAME');

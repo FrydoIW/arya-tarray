@@ -154,6 +154,7 @@ export type ItemSaleWalletFund = {
   originalAmount: string;
   allocatedSaleAmount: string;
   otherAllocatedAmount: string;
+  transferredAmount: string;
   unallocatedAmount: string;
   ownerMember: { id: string; memberCode: string; memberName: string } | null;
   purchase: { id: string; quantity: number; totalAmount: string; paymentAmountSnapshot: string | null; walletAppliedAmount: string; status: string; eventCodeChild: { id: string; childCode: string; childName: string } | null } | null;
@@ -163,6 +164,8 @@ export type ItemSaleWalletFund = {
 };
 
 export type ItemSaleWalletSummary = {
+  flexibleWallets: Array<{ id: string; balance: string; memberId: string; eventCodeId: string;
+    member: { memberCode: string; memberName: string }; eventCode: { code: string; eventName: string } }>;
   summary: {
     totalOriginal: string; totalSaleAllocated: string; totalUnallocated: string; totalOtherAllocated: string;
     suspenseUnallocated: string; memberUnallocated: string; pendingCount: number; pendingStockCount: number; pendingBuyerCount: number;
@@ -170,7 +173,7 @@ export type ItemSaleWalletSummary = {
   funds: ItemSaleWalletFund[];
   members: Array<{ memberId: string; memberCode: string; memberName: string; walletBalance: string; suspense: boolean }>;
   pendingPurchases: Array<{
-    purchaseId: string; buyerMember: { id: string; memberCode: string; memberName: string } | null;
+    purchaseId: string; eventCodeId: string; buyerMember: { id: string; memberCode: string; memberName: string } | null;
     status: string; quantity: number; unitPrice: string; totalAmount: string; bankAmount: string; walletAppliedAmount: string;
     shortfall: string; reason: string | null;
     sourceBankTransaction: { id: string; referenceNo: string | null; date: string | null };
