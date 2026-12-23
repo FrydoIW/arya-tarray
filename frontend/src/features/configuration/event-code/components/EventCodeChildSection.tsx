@@ -9,7 +9,7 @@ import { formatMoney } from "@/lib/format";
 import { invalidateWorkspaceCache } from "@/lib/workspace-cache";
 import { invalidateMonitoringWorkspaces } from "@/lib/monitoring-cache";
 import { executeChildChanges, getEventCodeChildren, saveChildInitialProfit } from "../api/event-code.api";
-import { EventOpeningBalanceModal } from "./EventOpeningBalanceModal";
+import { InitialProfitModal } from "./InitialProfitModal";
 import type { ChildInput, EventCode, EventCodeChild } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -265,7 +265,7 @@ export function EventCodeChildSection({ eventCodes, masterDirty, onSaved, refres
     })}</div>}
     </div>
     <ConfirmDialog open={confirmOpen} title="Confirm Child Execute" message="Save the staged Child changes? Children are transaction classification details; they never replace Campaigns." confirmLabel="Execute Children" loading={busy} onCancel={() => setConfirmOpen(false)} onConfirm={execute} />
-    <EventOpeningBalanceModal child open={profitChild != null} editable={mode === "EDIT" && !masterDirty && !dirty}
+    <InitialProfitModal child open={profitChild != null} editable={mode === "EDIT" && !masterDirty && !dirty}
       eventCode={profitChild ? { ...profitChild, code: profitChild.childCode, eventName: profitChild.childName } : null}
       onClose={() => setProfitChild(null)}
       onStage={async values => {

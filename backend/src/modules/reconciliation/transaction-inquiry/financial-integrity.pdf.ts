@@ -87,10 +87,10 @@ export function buildFinancialIntegrityPdf(report: Report) {
     ["Other evidenced movement", reportMoney(report.businessMovement.otherEvidencedBankMovement), ""],
     ["Difference", reportMoney(report.businessMovement.difference), report.businessMovement.reason]
   ]);
-  section("Event fund and wallet", "Global IDR evidence and allocation status.");
-  table([120, 90, 90, 90, 90, 290], ["Event", "Opening", "Bank credit", "Bank expense", "Allocated closing", "Evidence / status"], report.event.map(row => [
-    `${row.code} ${row.eventName} (${row.eventType})`, reportMoney(row.openingBalance), reportMoney(row.grossBankCredit), reportMoney(row.grossBankDebit), reportMoney(row.allocatedFundClosing),
-    `${row.allocationStatus}: ${row.allocationReason}. Gross attributed ${reportMoney(row.grossAttributedClosing)}; allocation evidence ${reportMoney(row.allocatedActivityEvidence)}. ${"allocatedIncome" in row ? `Allocated income ${row.allocatedIncome}; expense ${row.expense}; wallet ${row.wallet}; pending ${row.pendingAllocation}. ` : ""}Period movement ${reportMoney(row.periodAllocatedMovement)} (${row.periodMovementStatus}). Transfer in ${reportMoney(row.internalTransferIn)}; out ${reportMoney(row.internalTransferOut)}.`
+  section("Event movement and wallet", "Global IDR activity evidence; separate from bank cash.");
+  table([135, 95, 95, 95, 100, 270], ["Event", "Bank credit", "Bank expense", "Allocated income", "Period movement", "Evidence / status"], report.event.map(row => [
+    `${row.code} ${row.eventName} (${row.eventType})`, reportMoney(row.grossBankCredit), reportMoney(row.grossBankDebit), reportMoney(row.allocatedIncome), reportMoney(row.periodAllocatedMovement),
+    `${row.periodMovementStatus}: ${row.allocationReason}. Expense ${reportMoney(row.expense)}; wallet ${reportMoney(row.wallet)}; pending ${reportMoney(row.pendingAllocation)}. Transfer in ${reportMoney(row.internalTransferIn)}; out ${reportMoney(row.internalTransferOut)}.`
   ]));
   section("Wallet evidence", "Ledger balances are evidence; they are not additional bank receipts.");
   table([145, 115, 155, 355], ["Wallet", "Amount (IDR)", "Date basis", "Evidence / status"], [
@@ -100,21 +100,6 @@ export function buildFinancialIntegrityPdf(report: Report) {
     ["ITEM_SALE", reportMoney(report.wallet.itemSale.amount), "Posting time",
       `${report.wallet.itemSale.status}. Snapshot ${localTime(report.wallet.itemSale.cutoff)}.${report.wallet.itemSale.processingLimitExceeded ? " Processing limit exceeded; verification unavailable." : ""}`]
   ]);
-  if (report.structuredBaseline.baseline) {
-    section("Legacy opening composition", "Optional historical evidence.");
-    line("Structured baseline " + report.structuredBaseline.status + " | " + report.structuredBaseline.reasonCode);
-    line("Effective date " + report.structuredBaseline.baseline.effectiveDate.toISOString().slice(0, 10)
-      + " | currency " + report.structuredBaseline.baseline.currencyCode);
-    line("Evidence " + report.structuredBaseline.baseline.evidenceReference);
-    for (const entry of report.structuredBaseline.baseline.lines)
-      line(entry.kind + " | " + (entry.bankAccountId ?? entry.eventCodeId ?? "GLOBAL IDR") + " | " + entry.amount.toFixed(2));
-  }
-  if (report.structuredBaseline.baseline) {
-    line(`Legacy opening discrepancy ${report.openingDiscrepancy.amount ?? "UNAVAILABLE"} (${report.openingDiscrepancy.status})`);
-    line(report.openingDiscrepancy.reason);
-    line("Legacy fund partition " + report.financialPartition.status + " | bank minus accounted "
-      + (report.financialPartition.difference ?? "UNAVAILABLE"));
-  }
   if (top + 58 + Math.min(report.exceptions.length * 6, 6) * 26 > 540) newPage();
   section("Unresolved and unallocated evidence", "Amounts that need separate classification or supporting evidence.");
   const exceptionLabels = [
@@ -134,14 +119,14 @@ export function buildFinancialIntegrityPdf(report: Report) {
     [row.currencyCode, exceptionLabels[5][0], bankAmount(row.manualMovement, row.currencyCode), exceptionLabels[5][1]]
   ]));
   const noteExplanations = new Map([
-    ["Gross attributed closing includes finalized manual adjustments and is not allocated event fund.",
-      ["Gross event attribution", "Includes finalized manual adjustments. It is not allocated event fund."]],
+    ["Event movement and wallet evidence are separate from bank cash.",
+      ["Event and bank scope", "Event allocations and wallets are shown separately from cash held in the bank."]],
     ["TIME_BASED and CAMPAIGN wallet figures are restated effective-date ledger evidence; ITEM_SALE is posting-time evidence. Do not add these to gross bank receipts.",
       ["Wallet date basis", "TIME_BASED and CAMPAIGN use effective dates; ITEM_SALE uses posting time. Do not add these balances to gross bank receipts."]],
     ["Bank reconciliation excludes manual adjustments; excluded source rows remain visible as evidence.",
       ["Bank reconciliation", "Manual adjustments are excluded. Excluded source rows remain visible as evidence."]],
-    ["Global event amounts are unavailable when any bank account has a non-IDR currency, because Event Opening Balance has no currency dimension.",
-      ["Currency scope", "Global event amounts are unavailable if any bank account is non-IDR; Event Opening Balance has no currency dimension."]],
+    ["Global IDR event amounts are unavailable when the bank scope mixes currencies.",
+      ["Currency scope", "Global IDR event amounts are unavailable when bank accounts use different currencies."]],
     ["A regenerated historical report reflects currently approved corrections, not an archived prior PDF.",
       ["Regenerated reports", "A new report reflects currently approved corrections and can differ from an earlier PDF."]]
   ]);

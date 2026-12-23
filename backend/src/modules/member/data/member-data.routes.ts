@@ -34,6 +34,8 @@ memberDataRouter.post("/:memberId/campaigns/:sourceCampaignId/carry-transfers", 
 memberDataRouter.post("/:memberId/item-sale-funds/:sourceFundId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createItemSaleWalletTransfer));
 memberDataRouter.post("/:memberId/flexible-wallets/:sourceWalletId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createFlexibleWalletTransfer));
 memberDataRouter.post("/:memberId/carry-transfers/:transferId/reverse", requireMemberMutationAccess, asyncHandler(controller.reverseCarryTransfer));
+memberDataRouter.post("/:memberId/item-sale-wallet-purchases", requireMemberMutationAccess, asyncHandler(controller.buyItemWithWallet));
+memberDataRouter.post("/:memberId/item-sale-wallet-purchases/:purchaseId/reverse", requireMemberMutationAccess, asyncHandler(controller.reverseWalletPurchase));
 
 memberDataRouter.use(privateErrorHandler(
   "member-data",

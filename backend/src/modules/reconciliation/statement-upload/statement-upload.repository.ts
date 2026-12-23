@@ -1242,8 +1242,7 @@ export async function withdrawStatementAtomic(input: { statementId: string; reas
         let openingBalanceUnlocked = false;
         if (remainingStatementCount === 0) {
           const unlocked = await tx.bankAccount.updateMany({
-            where: { id: statement.bankAccountId, openingBalanceLockedAt: { not: null },
-              financialBaselineLines: { none: { baseline: { status: "APPROVED" } } } },
+            where: { id: statement.bankAccountId, openingBalanceLockedAt: { not: null } },
             data: { openingBalanceLockedAt: null }
           });
           openingBalanceUnlocked = unlocked.count === 1;

@@ -4,6 +4,7 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, Link2, Pencil, RefreshCw, Unlink, UserRoundPlus } from "lucide-react";
 import { ScreenLoader } from "@/components/layout/ScreenLoader";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { DataTable } from "@/components/ui/DataTable";
 import type { DataTableColumn } from "@/components/ui/DataTable/types";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -11,7 +12,8 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAuthSession } from "@/features/auth/context/AuthSessionContext";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { useMemberDetail } from "../hooks/useMemberDetail";
-import type { Identity } from "../types";
+import type { Identity, MemberDetail } from "../types";
+import * as memberApi from "../api/member-data.api";
 import { AddIdentityModal, DetachIdentityModal, EditIdentityModal, MoveIdentityModal } from "./IdentityModals";
 import { MemberIdentityHistory } from "./MemberIdentityHistory";
 import { MemberProfileModal } from "./MemberProfileModal";
@@ -31,6 +33,11 @@ export function MemberDetailScreen({ memberId, editProfileInitially = false }: {
   const state = useMemberDetail(memberId);
   const [tab, setTab] = useState<DetailTab>("profile");
   const [action, setAction] = useState<Action>(() => editProfileInitially ? { kind: "edit-profile" } : null);
+  const [reversePurchase, setReversePurchase] = useState<MemberDetail["itemSalePurchases"][number] | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
+  const [reverseBusy, setReverseBusy] = useState(false);
+  const [reverseError, setReverseError] = useState("");
+  const [purchaseMessage, setPurchaseMessage] = useState("");
   const tabs: DetailTab[] = ["profile", "identities", "ownership-history", "donations", "purchases", "sponsorship"];
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -63,11 +70,23 @@ export function MemberDetailScreen({ memberId, editProfileInitially = false }: {
   if (state.loading && !state.detail) return <ScreenLoader />;
   if (!state.detail) return <div className="page-stack"><div className="ui-alert ui-alert-error" role="alert">{state.error || "Donatur tidak ditemukan."}</div><Link className={styles.backLink} href="/member/data"><ArrowLeft size={15} /> Kembali ke Data Donatur</Link></div>;
   const member = state.detail; const close = () => setAction(null);
+  async function confirmReversePurchase() {
+    if (!reversePurchase || reverseReason.trim().length < 3 || reverseBusy) return;
+    setReverseBusy(true); setReverseError("");
+    try {
+      await memberApi.reverseWalletPurchase(memberId, reversePurchase.purchaseId, reverseReason.trim());
+      setReversePurchase(null); setReverseReason("");
+      setPurchaseMessage("Pembelian dibatalkan. Saldo belanja dan stok telah dikembalikan.");
+      await state.refresh();
+    } catch (error) { setReverseError(error instanceof Error ? error.message : "Pembatalan gagal."); }
+    finally { setReverseBusy(false); }
+  }
   return <div className="page-stack">
     <PageHeader breadcrumb={["Donatur", "Data Donatur", member.memberCode]} title={member.memberName}
       description={`${member.memberCode} · ${member.registrationSource === "STATEMENT" ? "Berasal dari statement" : "Registrasi manual"}`}
       actions={<><Link className="ui-button ui-button-outline ui-button-md" href="/member/data"><span className="ui-button-icon" aria-hidden="true"><ArrowLeft size={15} /></span><span>Kembali</span></Link><Button variant="outline" icon={<RefreshCw size={15} />} onClick={state.refresh}>Muat ulang</Button></>} />
     {state.message ? <div className="ui-alert ui-alert-success" role="status">{state.message}</div> : null}
+    {purchaseMessage ? <div className="ui-alert ui-alert-success" role="status">{purchaseMessage}</div> : null}
     {state.error && !action ? <div className="ui-alert ui-alert-error" role="alert">{state.error}</div> : null}
     {!canMutate ? <div className="ui-alert" role="status">Mode read-only. Akses Registrasi Donatur diperlukan untuk mengubah profil atau kepemilikan identitas.</div> : null}
     <section className={styles.hero}>
@@ -105,10 +124,19 @@ export function MemberDetailScreen({ memberId, editProfileInitially = false }: {
         { key: "quantity", header: "Qty", align: "center" },
         { key: "unitPrice", header: "Harga", align: "right", render: row => formatMoney(row.unitPrice) },
         { key: "totalAmount", header: "Total", align: "right", render: row => formatMoney(row.totalAmount) },
-        { key: "referenceNo", header: "Referensi", render: row => row.referenceNo ?? "—" },
-        { key: "status", header: "Status / inventory history", minWidth: "260px", render: row => <div className={styles.name}><strong>{row.status}</strong><small>{row.resolutionReason ?? (row.inventoryMovements.length ? row.inventoryMovements.map(movement => `${movement.movementType} ${movement.quantityDelta > 0 ? "+" : ""}${movement.quantityDelta}`).join(" · ") : "No stock movement")}</small></div> }
+        { key: "referenceNo", header: "Sumber", render: row => row.walletPurchase ? "Saldo belanja" : row.referenceNo ?? "Statement bank" },
+        { key: "status", header: "Status / inventory history", minWidth: "260px", render: row => <div className={styles.name}><strong>{row.status}</strong><small>{row.resolutionReason ?? (row.inventoryMovements.length ? row.inventoryMovements.map(movement => `${movement.movementType} ${movement.quantityDelta > 0 ? "+" : ""}${movement.quantityDelta}`).join(" · ") : "No stock movement")}</small></div> },
+        ...(canMutate ? [{ key: "action", header: "Aksi", render: (row: MemberDetail["itemSalePurchases"][number]) => row.walletPurchase && row.status === "CONFIRMED" ? <Button size="sm" variant="outline" onClick={() => { setReversePurchase(row); setReverseReason(""); setReverseError(""); }}>Batalkan pembelian</Button> : "—" }] : [])
       ]} emptyState={{ title: "Belum ada pembelian item", description: "Pembelian ITEM_SALE yang terhubung ke member akan tampil di sini." }} /></section>
-      : <div id="member-panel-sponsorship" role="tabpanel" aria-labelledby="member-tab-sponsorship" tabIndex={0}><ProgramAllocation memberId={memberId} memberActive={member.activeFlag} canMutate={canMutate} /></div>}
+      : <div id="member-panel-sponsorship" role="tabpanel" aria-labelledby="member-tab-sponsorship" tabIndex={0}><ProgramAllocation memberId={memberId} memberActive={member.activeFlag} canMutate={canMutate} onPurchaseCompleted={() => void state.refresh()} /></div>}
+    <Modal open={Boolean(reversePurchase)} title="Batalkan pembelian dari saldo" description="Saldo belanja dan stok barang akan dikembalikan. Pembatalan dicatat dalam riwayat." onClose={() => { if (!reverseBusy) setReversePurchase(null); }}>
+      <form className={styles.modalBody} onSubmit={event => { event.preventDefault(); void confirmReversePurchase(); }}>
+        {reverseError ? <div className="ui-alert ui-alert-error" role="alert">{reverseError}</div> : null}
+        <p>{reversePurchase?.item.childName} · {formatMoney(reversePurchase?.totalAmount ?? "0.00")}</p>
+        <label className={styles.field}>Alasan pembatalan<textarea required minLength={3} maxLength={1000} rows={2} value={reverseReason} disabled={reverseBusy} onChange={event => setReverseReason(event.target.value)} /></label>
+        <div className={styles.rowActions}><Button type="button" variant="outline" disabled={reverseBusy} onClick={() => setReversePurchase(null)}>Kembali</Button><Button type="submit" disabled={reverseBusy || reverseReason.trim().length < 3}>{reverseBusy ? "Memproses…" : "Batalkan pembelian"}</Button></div>
+      </form>
+    </Modal>
     {canMutate && action?.kind === "edit-profile" ? <MemberProfileModal member={member} busy={state.busy} error={state.error} onClose={close} onSubmit={state.updateProfile} /> : null}
     {canMutate && action?.kind === "add" ? <AddIdentityModal memberId={memberId} busy={state.busy} error={state.error} onClose={close} onSubmit={state.attach} /> : null}
     {canMutate && action?.kind === "edit-identity" ? <EditIdentityModal identity={action.identity} busy={state.busy} error={state.error} onClose={close} onSubmit={input => state.updateIdentity(action.identity.memberIdentityId, input)} /> : null}

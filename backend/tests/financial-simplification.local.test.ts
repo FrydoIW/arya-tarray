@@ -43,7 +43,6 @@ test("authorized local database: historical event profit, bank cash, and PDF", {
     ], updates: [], deletes: [] }, admin.id);
     for (const suffix of [1, 2, 3]) eventIds.push(created.items.find(row => row.code === code(suffix))!.id);
     const event = await prisma.eventCode.findUniqueOrThrow({ where: { id: eventIds[0] } });
-    assert.equal(event.openingBalance, null, "Historical profit must not populate legacy opening fund");
     assert.equal(await prisma.eventInitialProfitHistory.count({ where: { eventCodeId: event.id } }), 1);
     assert.deepEqual((await getBankAccountWorkspace()).accounts.map(row => [row.id, row.balance.reconciledBalance]), priorCash,
       "Configuring historical profit must not change bank cash");

@@ -98,6 +98,7 @@ export const itemSaleWalletTransferParamsSchema = z.object({ memberId: z.string(
 export const flexibleWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceWalletId: z.string().uuid() });
 export const carryTransferCreateSchema = z.object({
   destinationStandardEventId: z.string().uuid().optional(),
+  destinationStandardChildId: z.string().uuid().optional(),
   destinationStandardWalletEventId: z.string().uuid().optional(),
   destinationItemSaleEventId: z.string().uuid().optional(),
   destinationSubscriptionId: z.string().uuid().optional(),
@@ -118,6 +119,17 @@ export const carryTransferHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25)
 });
+export const walletPurchaseSchema = z.object({
+  itemId: z.string().uuid(), quantity: z.number().int().min(1).max(100000),
+  sourceSubscriptionId: z.string().uuid().optional(),
+  sourceCampaignId: z.string().uuid().optional(),
+  sourceItemSaleFundId: z.string().uuid().optional(),
+  sourceFlexibleWalletId: z.string().uuid().optional(),
+  reason: correctionReason, idempotencyKey: carryTransferIdempotencyKey
+}).strict().refine(value => [value.sourceSubscriptionId, value.sourceCampaignId, value.sourceItemSaleFundId,
+  value.sourceFlexibleWalletId].filter(Boolean).length <= 1, { message: "Choose at most one carry source" });
+export const walletPurchaseReverseParamsSchema = z.object({ memberId: z.string().uuid(), purchaseId: z.string().uuid() });
+export const walletPurchaseReverseSchema = z.object({ reason: correctionReason }).strict();
 
 export type CarryTransferCreateInput = z.infer<typeof carryTransferCreateSchema>;
 export type CarryTransferReverseInput = z.infer<typeof carryTransferReverseSchema>;

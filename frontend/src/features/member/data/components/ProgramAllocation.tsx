@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, CalendarPlus, CircleAlert, Gift } from "lucide-react";
+import { ArrowLeftRight, CalendarPlus, CircleAlert, Gift, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { formatDate, formatMoney } from "@/lib/format";
 import { invalidateWorkspaceCache } from "@/lib/workspace-cache";
 import { invalidateMonitoringWorkspaces } from "@/lib/monitoring-cache";
 import * as api from "../api/member-data.api";
-import { moneyToCents, transferDestinationCandidates } from "../program-allocation.utils";
+import { centsToMoney, moneyToCents, transferDestinationCandidates } from "../program-allocation.utils";
 import type { CarrySummarySource, CarryTransferHistory, CarryTransferInput, CarryTransferRecord, CarryTransferReverseInput, OpeningCoverageInput, SponsorshipSubscription, SponsorshipWorkspace, SubscriptionInput } from "../types";
 import { ContributionOverview } from "./ContributionOverview";
 import { ReverseTransferModal } from "./ReverseTransferModal";
@@ -35,10 +35,12 @@ function campaignStatusLabel(status: string) {
   return status;
 }
 
-function CampaignSection({ campaigns, canMutate, onAddCampaign }: {
+function CampaignSection({ campaigns, canMutate, busy, onAddCampaign, onAllocate }: {
   campaigns: SponsorshipWorkspace["campaigns"];
   canMutate: boolean;
+  busy: boolean;
   onAddCampaign: () => void;
+  onAllocate: (campaignId: string) => void;
 }) {
   return <section className={styles.section} aria-labelledby="pa-campaign-title">
     <div className={styles.sectionHead}>
@@ -59,6 +61,10 @@ function CampaignSection({ campaigns, canMutate, onAddCampaign }: {
               <span>Saldo Carry Campaign <b className={styles.money}>{formatMoney(row.carryBalance)}</b></span>
               {row.targetAmount ? <span>Target <b className={styles.money}>{formatMoney(row.targetApplied)} / {formatMoney(row.targetAmount)}</b></span> : null}
             </div>
+            {canMutate && (moneyToCents(row.carryBalance) ?? BigInt(0)) > BigInt(0) ? <div className={styles.itemSaleActions}>
+              <Button size="sm" variant="secondary" icon={<ArrowLeftRight size={14} />} disabled={busy}
+                onClick={() => onAllocate(row.campaignId)}>Alokasikan carry</Button>
+            </div> : null}
           </div>
         </article>)}
     </div> : <div className={styles.compactEmpty}><span aria-hidden="true"><Gift size={18} /></span><div><strong>Belum ada Campaign</strong><p>Tambahkan Campaign jika donatur ingin berpartisipasi.</p></div>{canMutate ? <Button size="sm" onClick={onAddCampaign}>Tambah Campaign</Button> : null}</div>}
@@ -81,13 +87,23 @@ function CarryDonorSummary({ summary, canAllocate, busy, onAllocate }: {
   </section>;
 }
 
-function StandardContributionSection({ contributions }: { contributions: SponsorshipWorkspace["contributions"] }) {
+function StandardContributionSection({ contributions, sources, canMutate, busy, onDonate }: {
+  contributions: SponsorshipWorkspace["contributions"]; sources: CarrySummarySource[];
+  canMutate: boolean; busy: boolean; onDonate: (source: CarrySummarySource) => void;
+}) {
   const standardRows = contributions.filter(row => row.eventType === "STANDARD");
+  const wallets = sources.filter(source => source.sourceType === "STANDARD" && source.sourceFlexibleWalletId);
 
   return <section className={styles.section} aria-labelledby="pa-standard-title">
     <div className={styles.sectionHead}>
-      <div><h2 id="pa-standard-title">STANDARD</h2><p>Ringkasan kontribusi langsung donor berdasarkan Final Event.</p></div>
+      <div><h2 id="pa-standard-title">STANDARD</h2><p>Saldo yang belum dialokasikan dan kontribusi langsung donatur.</p></div>
     </div>
+    {wallets.length ? <div className={styles.itemSaleBody}><div className={styles.itemSaleGrid}>{wallets.map(wallet =>
+      <article className={styles.itemSaleCard} key={wallet.sourceFlexibleWalletId}><strong>{wallet.code} · {wallet.name}</strong>
+        <span>Saldo belum dialokasikan <b>{formatMoney(wallet.balance)}</b></span>
+        {canMutate ? <Button size="sm" variant="secondary" disabled={busy || (moneyToCents(wallet.balance) ?? BigInt(0)) <= BigInt(0)}
+          onClick={() => onDonate(wallet)}>Donasikan saldo</Button> : null}</article>)}</div>
+      <p>Saldo ini masih bisa dipindahkan dan belum dihitung sebagai donasi.</p></div> : null}
     {standardRows.length ? <div className={styles.standardTableWrap}>
       <table className={styles.standardTable}>
         <thead><tr><th scope="col">Final Event</th><th scope="col">Category</th><th scope="col">Transactions</th><th scope="col">Total Contribution</th></tr></thead>
@@ -98,11 +114,11 @@ function StandardContributionSection({ contributions }: { contributions: Sponsor
           <td data-label="Total Contribution" className={styles.standardNumeric}><strong className={styles.money}>{formatMoney(row.totalAmount)}</strong></td>
         </tr>)}</tbody>
       </table>
-    </div> : <p className={styles.empty}>Belum ada kontribusi STANDARD</p>}
+    </div> : <p className={styles.empty}>Belum ada donasi STANDARD yang tercatat.</p>}
   </section>;
 }
 
-export function ProgramAllocation({ memberId, memberActive, canMutate }: { memberId: string; memberActive: boolean; canMutate: boolean }) {
+export function ProgramAllocation({ memberId, memberActive, canMutate, onPurchaseCompleted }: { memberId: string; memberActive: boolean; canMutate: boolean; onPurchaseCompleted?: () => void }) {
   const [data, setData] = useState<SponsorshipWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -121,6 +137,13 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
   const [campaignId, setCampaignId] = useState("");
   const [campaignRemark, setCampaignRemark] = useState("");
   const [campaignError, setCampaignError] = useState("");
+  const [purchaseItemId, setPurchaseItemId] = useState("");
+  const [purchaseSource, setPurchaseSource] = useState<CarrySummarySource | null>(null);
+  const [carryPrefill, setCarryPrefill] = useState<{ source: CarrySummarySource; destinationId?: string; bucket?: "STANDARD" | "CAMPAIGN" | "ITEM_SALE" | "TIME_BASED" } | null>(null);
+  const [purchaseQuantity, setPurchaseQuantity] = useState(1);
+  const [purchaseReason, setPurchaseReason] = useState("");
+  const [purchaseKey, setPurchaseKey] = useState("");
+  const [purchaseError, setPurchaseError] = useState("");
   const [mode, setMode] = useState<FormMode>(null);
   const [subscriptionId, setSubscriptionId] = useState("");
   const [coverageId, setCoverageId] = useState("");
@@ -147,6 +170,18 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
   useEffect(() => { void loadHistory(); }, [loadHistory]);
 
   function clearFeedback() { setError(""); setMessage(""); }
+
+  function openCarryWith(source: CarrySummarySource, destinationId?: string, bucket?: "STANDARD" | "CAMPAIGN" | "ITEM_SALE" | "TIME_BASED") {
+    setCarryPrefill({ source, destinationId, bucket }); setTransferError(""); setCarryModalOpen(true);
+  }
+
+  async function submitCarryPurchase(source: CarrySummarySource, input: { itemId: string; quantity: number; reason: string; idempotencyKey: string }) {
+    return performTransferCommand(() => api.buyItemWithWallet(memberId, { itemId: input.itemId, quantity: input.quantity,
+      sourceSubscriptionId: source.sourceSubscriptionId ?? undefined, sourceCampaignId: source.sourceCampaignId ?? undefined,
+      sourceItemSaleFundId: source.sourceItemSaleFundId ?? undefined, sourceFlexibleWalletId: source.sourceFlexibleWalletId ?? undefined,
+      reason: input.reason, idempotencyKey: input.idempotencyKey }),
+      "Pembelian dari carry tercatat; stok dan saldo diperbarui.", setTransferError);
+  }
 
   async function performSponsorship(action: () => Promise<SponsorshipWorkspace>, success: string, onError: (value: string) => void) {
     if (lock.current) return false;
@@ -237,6 +272,37 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
   }
 
   const carrySources = data?.carrySummary.sources ?? [];
+  const selectedProduct = data?.itemSaleProducts.find(item => item.id === purchaseItemId);
+  const shoppingBalance = selectedProduct ? carrySources.find(source => source.sourceFlexibleWalletId
+    && source.sourceType === "ITEM_SALE" && source.code === selectedProduct.eventCode)?.balance ?? "0.00" : "0.00";
+  const validPurchaseQuantity = Number.isSafeInteger(purchaseQuantity) && purchaseQuantity >= 1 && purchaseQuantity <= 100000;
+  const purchaseTotalCents = selectedProduct && validPurchaseQuantity
+    ? (moneyToCents(selectedProduct.unitPrice) ?? BigInt(0)) * BigInt(purchaseQuantity) : BigInt(0);
+  const purchaseSourceKey = (source: CarrySummarySource) => `${source.sourceType}:${source.sourceSubscriptionId ?? source.sourceCampaignId ?? source.sourceItemSaleFundId ?? source.sourceFlexibleWalletId}`;
+  const purchaseSourceOptions = carrySources.filter(source => !(selectedProduct && source.sourceType === "ITEM_SALE"
+    && source.sourceFlexibleWalletId && source.code === selectedProduct.eventCode));
+  const purchaseFundingBalance = purchaseSource ? purchaseSource.balance : shoppingBalance;
+  const purchaseReady = Boolean(selectedProduct && validPurchaseQuantity && purchaseQuantity <= selectedProduct.stockOnHand
+    && purchaseReason.trim().length >= 3 && purchaseTotalCents > BigInt(0)
+    && purchaseTotalCents <= (moneyToCents(purchaseFundingBalance) ?? BigInt(0)));
+  async function submitWalletPurchase() {
+    if (!purchaseReady || !selectedProduct || lock.current) return;
+    lock.current = true; setBusy(true); setPurchaseError(""); clearFeedback();
+    try {
+      await api.buyItemWithWallet(memberId, { itemId: selectedProduct.id, quantity: purchaseQuantity,
+        sourceSubscriptionId: purchaseSource?.sourceSubscriptionId ?? undefined,
+        sourceCampaignId: purchaseSource?.sourceCampaignId ?? undefined,
+        sourceItemSaleFundId: purchaseSource?.sourceItemSaleFundId ?? undefined,
+        sourceFlexibleWalletId: purchaseSource?.sourceFlexibleWalletId ?? undefined,
+        reason: purchaseReason.trim(), idempotencyKey: purchaseKey });
+      setPurchaseItemId(""); setPurchaseSource(null);
+      invalidateWorkspaceCache("member/data/workspace");
+      await load(true);
+      onPurchaseCompleted?.();
+      setMessage("Pembelian dari saldo Item Sale tercatat; stok dan saldo belanja diperbarui.");
+    } catch (caught) { setPurchaseError(caught instanceof Error ? caught.message : "Pembelian gagal."); }
+    finally { lock.current = false; setBusy(false); }
+  }
   const sourceHasDestination = (source: CarrySummarySource) => {
     if (!data) return false;
     const timeBasedDestinations = transferDestinationCandidates(data.subscriptions,
@@ -256,9 +322,15 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
     {data ? <>
       <ContributionOverview totals={data.contributionTotals} />
       <CarryDonorSummary summary={data.carrySummary} canAllocate={canAllocateCarry} busy={busy}
-        onAllocate={() => { setTransferError(""); setCarryModalOpen(true); }} />
+        onAllocate={() => { setCarryPrefill(null); setTransferError(""); setCarryModalOpen(true); }} />
 
-      <StandardContributionSection contributions={data.contributions} />
+      <StandardContributionSection contributions={data.contributions} sources={data.carrySummary.sources}
+        canMutate={canMutate && memberActive} busy={busy}
+        onDonate={source => { const event = data.standardDestinations.find(item => item.code === source.code);
+          if (!event) return;
+          const children = data.childOptions.filter(child => child.eventCodeId === event.id && child.activeFlag);
+          if (children.length) openCarryWith(source, undefined, "STANDARD");
+          else openCarryWith(source, `standard-donation:${event.id}`, "STANDARD"); }} />
 
       <section className={styles.section} aria-labelledby="pa-programs-title">
         <div className={styles.sectionHead}>
@@ -269,6 +341,8 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
           : canMutate && !loading && data.eventOptions.length === 0 ? <p className={styles.notice}>Siapkan Event Code TIME BASED aktif beserta Time Rule terlebih dahulu.</p> : null}
         {data.subscriptions.length ? <div className={styles.programGrid}>
           {data.subscriptions.map(sub => <TimeBasedProgramCard key={sub.subscriptionId} subscription={sub} canMutate={canMutate} busy={busy}
+            onAllocateCarry={subSource => { const source = carrySources.find(item => item.sourceSubscriptionId === subSource.subscriptionId);
+              if (source) openCarryWith(source, undefined, "TIME_BASED"); }}
             onEdit={editSubscription}
             onOpeningCoverage={subSource => { setSubscriptionId(subSource.subscriptionId); setOpening({ coverageFrom: "", coverageTo: "", remark: "" }); setFormError(""); setMode("opening"); }}
             onReviseOpening={(subSource, coverage) => { setSubscriptionId(subSource.subscriptionId); setCoverageId(coverage.coverageId); setOpening({ coverageFrom: coverage.coverageFrom, coverageTo: coverage.coverageTo, remark: coverage.remark ?? "Revise opening coverage" }); setFormError(""); setMode("revise-opening"); }}
@@ -311,7 +385,31 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
         </div>
       </section> : null}
 
-      <CampaignSection campaigns={data.campaigns} canMutate={canMutate && memberActive} onAddCampaign={openCampaignParticipation} />
+      <CampaignSection campaigns={data.campaigns} canMutate={canMutate && memberActive} busy={busy}
+        onAddCampaign={openCampaignParticipation}
+        onAllocate={campaignId => { const source = carrySources.find(item => item.sourceCampaignId === campaignId);
+          if (source) openCarryWith(source, undefined, "CAMPAIGN"); }} />
+
+      <section className={styles.section} aria-labelledby="pa-item-sale-title">
+        <div className={styles.sectionHead}><div><h2 id="pa-item-sale-title">ITEM SALE</h2>
+          <p>Saldo belanja dari carry donatur dan barang yang tersedia.</p></div></div>
+        <div className={styles.itemSaleBody}>
+          <p>Total carry Item Sale {formatMoney(data.carrySummary.itemSale)}. Pindahkan carry ke Item Sale melalui <strong>Alokasikan Carry</strong>, lalu gunakan saldo belanja untuk membeli barang.</p>
+          {data.itemSaleProducts.length ? <div className={styles.itemSaleGrid}>{data.itemSaleProducts.map(item => {
+            const wallet = carrySources.find(source => source.sourceFlexibleWalletId && source.sourceType === "ITEM_SALE" && source.code === item.eventCode);
+            return <article key={item.id} className={styles.itemSaleCard}>
+              <strong>{item.childName}</strong><small>{item.eventCode} · {item.eventName} · {item.childCode}</small>
+              <span>Harga <b>{formatMoney(item.unitPrice)}</b></span><span>Stok <b>{item.stockOnHand}</b></span>
+              <span>Saldo belanja <b>{formatMoney(wallet?.balance ?? "0.00")}</b></span>
+              {canMutate ? <Button size="sm" variant="secondary" icon={<ShoppingBag size={14} />}
+                disabled={!memberActive || busy || item.stockOnHand < 1}
+                onClick={() => { setPurchaseItemId(item.id); setPurchaseSource(null); setPurchaseQuantity(1); setPurchaseReason(""); setPurchaseKey(crypto.randomUUID()); setPurchaseError(""); }}>Beli dari saldo</Button> : null}
+              {canMutate && wallet && (moneyToCents(wallet.balance) ?? BigInt(0)) > BigInt(0) ? <Button size="sm" variant="outline" icon={<ArrowLeftRight size={14} />}
+                disabled={!memberActive || busy} onClick={() => openCarryWith(wallet, undefined, "ITEM_SALE")}>Pindahkan saldo</Button> : null}
+            </article>;
+          })}</div> : <p>Belum ada barang Item Sale yang aktif dan dikonfigurasi.</p>}
+        </div>
+      </section>
 
       <TransferHistoryPanel history={history} loading={historyLoading} error={historyError} canMutate={canMutate} busy={busy}
         onReverse={row => { setReverseError(""); setReverseTarget(row); }}
@@ -322,9 +420,40 @@ export function ProgramAllocation({ memberId, memberActive, canMutate }: { membe
     <TransferCarryModal open={carryModalOpen} sources={carrySources} busy={busy} error={transferError}
       destinations={data ? transferDestinationCandidates(data.subscriptions, "") : []}
       campaigns={data?.availableCampaigns ?? []} standards={data?.standardDestinations ?? []} itemSales={data?.itemSaleDestinations ?? []}
-      onClose={() => !busy && setCarryModalOpen(false)} onSourceChange={() => setTransferError("")} onSubmit={submitTransfer} />
+      childOptions={data?.childOptions ?? []} products={data?.itemSaleProducts ?? []} prefill={carryPrefill}
+      onClose={() => { if (!busy) { setCarryModalOpen(false); setCarryPrefill(null); } }} onSourceChange={() => setTransferError("")}
+      onSubmit={submitTransfer} onBuy={submitCarryPurchase} />
     <ReverseTransferModal open={Boolean(reverseTarget)} transfer={reverseTarget} busy={busy} error={reverseError}
       onClose={() => !busy && setReverseTarget(null)} onSubmit={submitReverse} />
+    <Modal open={Boolean(purchaseItemId)} title="Beli dari saldo Item Sale"
+      description="Pembelian ini memakai saldo belanja donatur, mengurangi stok, dan tidak membuat transaksi bank baru."
+      onClose={() => !busy && setPurchaseItemId("")}>
+      <form className={styles.modalBody} onSubmit={event => { event.preventDefault(); void submitWalletPurchase(); }}>
+        {purchaseError ? <div className="ui-alert ui-alert-error" role="alert">{purchaseError}</div> : null}
+        <strong>{selectedProduct?.childName} · {formatMoney(selectedProduct?.unitPrice ?? "0.00")} / unit</strong>
+        <p>Saldo belanja {formatMoney(shoppingBalance)} · Stok {selectedProduct?.stockOnHand ?? 0}</p>
+        <label className={styles.field}>Sumber dana
+          <select value={purchaseSource ? purchaseSourceKey(purchaseSource) : ""} disabled={busy}
+            onChange={event => setPurchaseSource(purchaseSourceOptions.find(item => purchaseSourceKey(item) === event.target.value) ?? null)}>
+            <option value="">Saldo belanja Item Sale (parkir)</option>
+            {purchaseSourceOptions.map(item => <option key={purchaseSourceKey(item)} value={purchaseSourceKey(item)}>
+              {item.sourceType.replace("_", " ")} · {item.code} · {item.name} — {formatMoney(item.balance)}</option>)}
+          </select>
+          <small className={styles.helper}>Pilih sumber carry untuk membeli langsung satu langkah; kosong = pakai saldo belanja yang sudah parkir.</small>
+        </label>
+        <label className={styles.field}>Quantity
+          <input type="number" min={1} max={selectedProduct?.stockOnHand ?? 1} value={purchaseQuantity}
+            disabled={busy} onChange={event => setPurchaseQuantity(Number(event.target.value))} />
+        </label>
+        <p>Total pembelian {formatMoney(centsToMoney(purchaseTotalCents))}</p>
+        <label className={styles.field}>Catatan pembelian
+          <textarea required minLength={3} maxLength={1000} rows={2} value={purchaseReason} disabled={busy}
+            onChange={event => setPurchaseReason(event.target.value)} />
+        </label>
+        <div className={styles.footer}><Button type="button" variant="secondary" disabled={busy} onClick={() => setPurchaseItemId("")}>Batal</Button>
+          <Button type="submit" disabled={busy || !purchaseReady}>{busy ? "Memproses…" : "Konfirmasi pembelian"}</Button></div>
+      </form>
+    </Modal>
 
     <Modal open={campaignModalOpen} title="Tambah Campaign"
       description="Tambahkan partisipasi donatur. Ini tidak membuat transaksi bank atau alokasi dana."

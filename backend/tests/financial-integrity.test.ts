@@ -35,9 +35,7 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   const eventCodes = ["017", "018", "019", "020"] as const;
   const eventTypes = ["TIME_BASED", "ITEM_SALE", "CAMPAIGN", "STANDARD"] as const;
   const events = await Promise.all(eventCodes.map((code, index) => prisma.eventCode.create({ data: {
-    code, eventName: `Synthetic ${eventTypes[index]}`, eventType: eventTypes[index],
-    openingBalance: index === 0 ? "500000.00" : "0.00", openingBalanceDate: new Date("2026-01-01T00:00:00Z"),
-    openingBalanceRemark: "Synthetic test baseline" } })));
+    code, eventName: `Synthetic ${eventTypes[index]}`, eventType: eventTypes[index] } })));
   const statement = await prisma.bankStatementUpload.create({ data: { bankAccountId: bank.id,
     fileName: "financial-integrity-nine-rows.csv", periodFrom: parsed.periodFrom, periodTo: parsed.periodTo,
     totalTransaction: 9, totalCredit: "700108.00", totalDebit: "30000.00", status: "FINALIZED", uploadedById: user.id } });
@@ -79,17 +77,15 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   assert.equal(senderDetail.transaction.senderName, "Synthetic QRIS Donor");
   assert.equal(senderDetail.transaction.originalSenderName, null);
   const rupang = report.event.find(row => row.code === "017")!;
-  assert.deepEqual([rupang.openingBalance, rupang.grossBankCredit, rupang.grossBankDebit,
-    rupang.grossAttributedClosing, rupang.allocatedFundClosing], ["500000.00", "300051.00", "20000.00", "780051.00", null]);
+  assert.deepEqual([rupang.grossBankCredit, rupang.grossBankDebit], ["300051.00", "20000.00"]);
   assert.deepEqual([report.exceptions[0].currencyCode, report.exceptions[0].unassignedIncome,
     report.exceptions[0].unassignedExpense], ["IDR", "50000.00", "10000.00"]);
   assert.equal(report.wallet.status, "PARTIAL");
   assert.equal(report.wallet.itemSale.status, "UNVERIFIED");
   assert.equal(report.wallet.itemSale.sourceTimingGapCount, 1);
-  assert.equal(report.openingDiscrepancy.amount, "500000.00");
   assert.equal(rupang.allocatedActivityEvidence, "0.00");
   const standard = report.event.find(row => row.code === "020")!;
-  assert.deepEqual([standard.allocatedFundClosing, standard.allocationStatus], ["100020.00", "VERIFIED"]);
+  assert.equal(standard.grossBankCredit, "100020.00");
   assert.equal(report.detail.total, 9);
   assert.deepEqual(await prisma.bankTransaction.findMany({ select: { id: true, originalAmount: true, status: true, eventCodeId: true }, orderBy: { id: "asc" } }), before);
   assert.equal(await prisma.memberEventBalanceLedger.count(), 0);
@@ -125,7 +121,7 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   const february = await getFinancialIntegrityPreview({ ...query, periodMode: "MONTH", month: "2026-02" });
   assert.deepEqual([february.bank[0].periodOpening, february.bank[0].calculatedClosing, february.bank[0].status],
     ["1670108.00", "1670108.00", "UNAVAILABLE"]);
-  assert.equal(february.event.find(row => row.code === "017")?.grossAttributedClosing, "780051.00");
+  assert.equal(february.event.find(row => row.code === "017")?.grossBankCredit, "0.00");
 
   await prisma.bankTransaction.create({ data: { statementUploadId: statement.id, transactionDate: parsed.periodFrom,
     transactionType: "CR", description: "Approved manual adjustment without bank evidence", originalAmount: "5000.00",
@@ -135,9 +131,8 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   assert.equal(manualBankWorkspace.accounts[0].balance.reconciledBalance, withManual.bank[0].calculatedClosing);
   assert.equal(manualBankWorkspace.accounts[0].balance.manualMovement, "5000.00");
   assert.deepEqual([withManual.bank[0].status, withManual.bank[0].credit, withManual.bank[0].calculatedClosing,
-    withManual.event.find(row => row.code === "017")?.manualCredit,
-    withManual.event.find(row => row.code === "017")?.grossAttributedClosing],
-    ["INCOMPLETE", "700108.00", "1670108.00", "5000.00", "785051.00"]);
+    withManual.event.find(row => row.code === "017")?.manualCredit],
+    ["INCOMPLETE", "700108.00", "1670108.00", "5000.00"]);
 
   const member = await prisma.member.create({ data: { memberCode: "SYN-CITRA", memberName: "Synthetic Citra" } });
   const subscription = await prisma.memberEventSubscription.create({ data: { memberId: member.id, eventCodeId: events[0].id,
@@ -168,7 +163,7 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   await assert.rejects(prisma.$transaction(tx => assertRebuildHasNoActiveTransferRelation(tx, subscription.id)), /active Carry Transfer dependencies/);
   const duringTransfer = await getFinancialIntegrityPreview(query);
   assert.equal(duringTransfer.bank[0].calculatedClosing, "1670108.00");
-  assert.equal(duringTransfer.event.find(row => row.code === "017")?.grossAttributedClosing, "785051.00");
+  assert.equal(duringTransfer.event.find(row => row.code === "017")?.grossBankCredit, "300051.00");
   const reversed = await reverseCarryTransfer(member.id, forward.transfer.transferId,
     { reason: "Synthetic reversal", idempotencyKey: randomUUID() }, user.id);
   assert.equal(reversed.restoringDestination.carryAfter, "50017.00");
@@ -191,14 +186,14 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   // approved, the Event attribution moves without changing bank cash.
   await prisma.bankStatementUpload.update({ where: { id: statement.id }, data: { status: "CHECK" } });
   const pendingCorrection = await getFinancialIntegrityPreview(query);
-  assert.equal(pendingCorrection.event.find(row => row.code === "017")?.grossAttributedClosing, "785051.00");
+  assert.equal(pendingCorrection.event.find(row => row.code === "017")?.grossBankDebit, "20000.00");
   await prisma.bankStatementUpload.update({ where: { id: statement.id }, data: { status: "FINALIZED" } });
   const classifiedExpense = await prisma.bankTransaction.findFirstOrThrow({ where: { statementUploadId: statement.id, rowNo: 8 } });
   await prisma.bankTransaction.update({ where: { id: classifiedExpense.id }, data: { eventCodeId: events[3].id } });
   const corrected = await getFinancialIntegrityPreview(query);
   assert.equal(corrected.bank[0].calculatedClosing, "1670108.00");
-  assert.equal(corrected.event.find(row => row.code === "017")?.grossAttributedClosing, "805051.00");
-  assert.equal(corrected.event.find(row => row.code === "020")?.grossAttributedClosing, "80020.00");
+  assert.equal(corrected.event.find(row => row.code === "017")?.grossBankDebit, "0.00");
+  assert.equal(corrected.event.find(row => row.code === "020")?.grossBankDebit, "20000.00");
 
   const unallocatedExpense = await prisma.bankTransaction.findFirstOrThrow({ where: { statementUploadId: statement.id, rowNo: 9 } });
   await prisma.bankTransaction.update({ where: { id: unallocatedExpense.id },
@@ -227,9 +222,7 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   const mixedCurrency = await getFinancialIntegrityPreview(query);
   assert.equal(mixedCurrency.bank.length, 2);
   assert.equal(mixedCurrency.bank[1].currencyCode, "USD");
-  assert.equal(mixedCurrency.event[0].openingStatus, "UNVERIFIED_CURRENCY");
   assert.equal(mixedCurrency.event[0].grossBankCredit, null);
-  assert.equal(mixedCurrency.event[0].grossAttributedClosing, null);
   const { generateTransactionInquiryReport, formatReportMoney } = await import("../src/modules/reconciliation/transaction-inquiry/transaction-inquiry.service.js");
   const { transactionInquiryReportQuerySchema } = await import("../src/modules/reconciliation/transaction-inquiry/transaction-inquiry.schema.js");
   assert.equal(formatReportMoney("100.50", "USD"), "USD 100,50");

@@ -34,12 +34,9 @@ test("isolated MySQL: approval, transfer, correction rollback, reversal and race
   await prisma.userRole.createMany({ data: [{ userId: maker.id, roleId: makerRole.id }, { userId: checker.id, roleId: checkerRole.id }] });
   await prisma.roleMenu.createMany({ data: [{ roleId: makerRole.id, menuId: uploadMenu.id }, { roleId: checkerRole.id, menuId: signMenu.id }] });
   await prisma.approvalConfig.create({ data: { menuId: uploadMenu.id, approvers: { create: { approverUserId: checker.id } } } });
-  const timeEvent = await prisma.eventCode.create({ data: { code: "017", eventName: "Synthetic Time", eventType: "TIME_BASED",
-    openingBalance: "500000.00", openingBalanceDate: new Date("2026-01-01T00:00:00Z"), openingBalanceRemark: "Synthetic allocated opening" } });
-  const campaignEvent = await prisma.eventCode.create({ data: { code: "019", eventName: "Synthetic Campaign", eventType: "CAMPAIGN",
-    openingBalance: "0.00", openingBalanceDate: new Date("2026-01-01T00:00:00Z"), openingBalanceRemark: "Synthetic opening" } });
-  const standard = await prisma.eventCode.create({ data: { code: "020", eventName: "Synthetic Standard", eventType: "STANDARD",
-    openingBalance: "0.00", openingBalanceDate: new Date("2026-01-01T00:00:00Z"), openingBalanceRemark: "Synthetic opening" } });
+  const timeEvent = await prisma.eventCode.create({ data: { code: "017", eventName: "Synthetic Time", eventType: "TIME_BASED" } });
+  const campaignEvent = await prisma.eventCode.create({ data: { code: "019", eventName: "Synthetic Campaign", eventType: "CAMPAIGN" } });
+  const standard = await prisma.eventCode.create({ data: { code: "020", eventName: "Synthetic Standard", eventType: "STANDARD" } });
   const child = await prisma.eventCodeChild.create({ data: { eventCodeId: timeEvent.id, childCode: "UNIT", childName: "Synthetic Unit",
     capacity: 5, unitAmount: "100000.00", durationMonths: 1 } });
   const campaign = await prisma.eventCampaign.create({ data: { eventCodeId: campaignEvent.id,
@@ -77,7 +74,7 @@ test("isolated MySQL: approval, transfer, correction rollback, reversal and race
   const query = { periodMode: "DAY" as const, date: "2026-01-01", month: "2026-01", page: 1, pageSize: 25 };
   const initialReport = await getFinancialIntegrityPreview(query);
   assert.equal(initialReport.bank[0].calculatedClosing, "1670108.00");
-  assert.equal(initialReport.event.find(row => row.code === "017")?.grossAttributedClosing, "650017.00");
+  assert.equal(initialReport.event.find(row => row.code === "017")?.grossBankCredit, "150017.00");
   const bankCount = await prisma.bankTransaction.count();
   const { createCarryTransfer, reverseCarryTransfer } = await import("../src/modules/member/time-based/member-carry-transfer.service.js");
   // Distinct operators compete for the same 50,017. Only one 50,000 transfer can commit.
@@ -92,14 +89,6 @@ test("isolated MySQL: approval, transfer, correction rollback, reversal and race
   assert.equal(await prisma.bankTransaction.count(), bankCount);
   assert.equal((await prisma.memberEventCampaignAllocation.aggregate({ where: { eventCampaignId: campaign.id,
     allocationStatus: "ACTIVE" }, _sum: { amountDelta: true } }))._sum.amountDelta?.toFixed(2), "50000.00");
-  assert.ok((await prisma.eventCode.findUniqueOrThrow({ where: { id: campaignEvent.id } })).openingBalanceLockedAt,
-    "A Campaign with only internal allocation must lock its Event opening balance.");
-  const { eventCodeExecuteSchema } = await import("../src/modules/configuration/event-code/event-code.schema.js");
-  const { executeEventCodeChanges } = await import("../src/modules/configuration/event-code/event-code.service.js");
-  await assert.rejects(executeEventCodeChanges(eventCodeExecuteSchema.parse({ updates: [{ id: campaignEvent.id,
-    input: { code: "019", eventName: "Synthetic Campaign", category: null, eventType: "CAMPAIGN",
-      description: null, activeFlag: true, openingBalance: "1.00", openingBalanceDate: "2026-01-01",
-      openingBalanceRemark: "Forbidden after internal transfer" } }] }), maker.id), /locked/);
   const duplicate = await createCarryTransfer(member.id, subscription.id,
     { destinationCampaignId: campaign.id, amount: "50000.00", reason: "Donor consent",
       idempotencyKey: requests[winningIndex].key }, maker.id);

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HttpError } from "../../../lib/http.js";
 import { isValidPeriodDate } from "../../../lib/period.js";
 import { prisma } from "../../../lib/prisma.js";
-import { lockEventCodeRows } from "./event-opening-balance.js";
+import { lockEventCodeRows } from "./event-code-lock.js";
 
 export const childInitialProfitSchema = z.object({
   initialAccumulatedProfit: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/).nullable(),

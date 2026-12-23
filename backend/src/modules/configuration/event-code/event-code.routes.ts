@@ -1,4 +1,3 @@
-import { financialBaselineRouter } from "../financial-baseline/financial-baseline.routes.js";
 import { Router } from "express";
 import { asyncHandler } from "../../../lib/http.js";
 import { createMemoryUpload } from "../../../middleware/upload.js";
@@ -13,7 +12,6 @@ import {
   listChildrenController,
   executeChildrenController,
   previewEventCodeBulkUploadController,
-  getEventOpeningBalanceHistoryController,
   getEventInitialProfitHistoryController,
   childInitialProfitHistoryController,
   updateChildInitialProfitController,
@@ -22,11 +20,9 @@ import {
 import * as itemSaleController from "../../item-sale/item-sale.controller.js";
 
 export const eventCodeRouter = Router();
-eventCodeRouter.use("/financial-baselines", financialBaselineRouter);
 const eventCodeUpload = createMemoryUpload(5);
 
 eventCodeRouter.get("/", asyncHandler(listEventCodesController));
-eventCodeRouter.get("/:eventCodeId/opening-balance-history", asyncHandler(getEventOpeningBalanceHistoryController));
 eventCodeRouter.get("/:eventCodeId/initial-profit-history", asyncHandler(getEventInitialProfitHistoryController));
 eventCodeRouter.get("/campaigns", asyncHandler(listCampaignsController));
 eventCodeRouter.post("/campaigns/execute", asyncHandler(executeCampaignsController));

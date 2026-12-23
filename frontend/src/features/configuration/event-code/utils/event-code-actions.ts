@@ -7,9 +7,6 @@ export function normalizeInput(item: EventCode): EventCodeInput {
     category: item.category?.trim() || null,
     eventType: item.eventType,
     description: item.description?.trim() || null,
-    openingBalance: item.openingBalance?.trim() || null,
-    openingBalanceDate: item.openingBalanceDate || null,
-    openingBalanceRemark: item.openingBalanceRemark?.trim() || null,
     initialAccumulatedProfit: item.initialAccumulatedProfit?.trim() || null,
     lastProfitCalculationDate: item.lastProfitCalculationDate || null,
     initialProfitRemark: item.initialProfitRemark?.trim() || null,
@@ -23,9 +20,6 @@ export function sameInput(a: EventCodeInput, b: EventCodeInput) {
     && a.category === b.category
     && a.eventType === b.eventType
     && a.description === b.description
-    && a.openingBalance === b.openingBalance
-    && a.openingBalanceDate === b.openingBalanceDate
-    && a.openingBalanceRemark === b.openingBalanceRemark
     && a.initialAccumulatedProfit === b.initialAccumulatedProfit
     && a.lastProfitCalculationDate === b.lastProfitCalculationDate
     && a.initialProfitRemark === b.initialProfitRemark
@@ -50,14 +44,6 @@ export function validateRows(rows: EventCode[]) {
       return `Row ${index + 1}: Category maksimal 50 karakter.`;
     }
     if ((row.description?.trim().length ?? 0) > 500) return `Row ${index + 1}: Description maksimal 500 karakter.`;
-    const balance = row.openingBalance?.trim() || null;
-    const date = row.openingBalanceDate || null;
-    if ((balance == null) !== (date == null)) return `Row ${index + 1}: Opening Balance dan tanggalnya harus diisi bersama.`;
-    if (balance != null && !/^-?\d{1,17}(?:\.\d{1,2})?$/.test(balance)) return `Row ${index + 1}: Opening Balance harus maksimal 17 digit dan 2 desimal.`;
-    if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))
-      || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date)) return `Row ${index + 1}: Opening Balance Date tidak valid.`;
-    if (balance != null && !row.openingBalanceRemark?.trim()) return `Row ${index + 1}: Opening Balance Remark wajib diisi.`;
-    if ((row.openingBalanceRemark?.length ?? 0) > 1000) return `Row ${index + 1}: Opening Balance Remark maksimal 1000 karakter.`;
     const profit = row.initialAccumulatedProfit?.trim() || null;
     const profitDate = row.lastProfitCalculationDate || null;
     if ((profit == null) !== (profitDate == null)) return `Row ${index + 1}: Initial Accumulated Profit and Last Profit Calculation Date must be supplied together.`;

@@ -33,10 +33,8 @@ test("isolated Campaign overflow wallet to STANDARD transfer and reversal", { sk
     normalizedName: "SYNTHETIC CAMPAIGN DONOR", identityKey: randomUUID(), verificationStatus: "VERIFIED" } });
   const bank = await prisma.bankAccount.create({ data: { bankCode: "BCA", bankName: "Synthetic", accountNo: "0123456789",
     accountName: "Synthetic", openingBalance: "1000", openingBalanceDate: prior } });
-  const campaignEvent = await prisma.eventCode.create({ data: { code: "019", eventType: "CAMPAIGN", eventName: "Synthetic Campaign",
-    openingBalance: "0", openingBalanceDate: date, openingBalanceRemark: "Synthetic opening" } });
-  const standard = await prisma.eventCode.create({ data: { code: "020", eventType: "STANDARD", eventName: "Synthetic Standard",
-    openingBalance: "0", openingBalanceDate: date, openingBalanceRemark: "Synthetic opening" } });
+  const campaignEvent = await prisma.eventCode.create({ data: { code: "019", eventType: "CAMPAIGN", eventName: "Synthetic Campaign" } });
+  const standard = await prisma.eventCode.create({ data: { code: "020", eventType: "STANDARD", eventName: "Synthetic Standard" } });
   const campaign = await prisma.eventCampaign.create({ data: { eventCodeId: campaignEvent.id,
     campaignName: "Synthetic limited campaign", targetAmount: "60" } });
   const statement = await prisma.bankStatementUpload.create({ data: { bankAccountId: bank.id, fileName: "synthetic-campaign.csv",

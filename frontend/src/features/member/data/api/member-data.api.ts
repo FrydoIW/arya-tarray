@@ -50,6 +50,16 @@ export function createFlexibleWalletTransfer(memberId: string, sourceWalletId: s
   return apiFetch<CarryTransferResult>(`${base}/${encodeURIComponent(memberId)}/flexible-wallets/${encodeURIComponent(sourceWalletId)}/carry-transfers`,
     { method: "POST", body: JSON.stringify(input) });
 }
+export function buyItemWithWallet(memberId: string, input: { itemId: string; quantity: number;
+  sourceSubscriptionId?: string; sourceCampaignId?: string; sourceItemSaleFundId?: string; sourceFlexibleWalletId?: string;
+  reason: string; idempotencyKey: string }) {
+  return apiFetch<unknown>(`${base}/${encodeURIComponent(memberId)}/item-sale-wallet-purchases`,
+    { method: "POST", body: JSON.stringify(input) });
+}
+export function reverseWalletPurchase(memberId: string, purchaseId: string, reason: string) {
+  return apiFetch<unknown>(`${base}/${encodeURIComponent(memberId)}/item-sale-wallet-purchases/${encodeURIComponent(purchaseId)}/reverse`,
+    { method: "POST", body: JSON.stringify({ reason }) });
+}
 export function reverseCarryTransfer(memberId: string, transferId: string, input: CarryTransferReverseInput) {
   return apiFetch<CarryTransferReversalResult>(`${base}/${encodeURIComponent(memberId)}/carry-transfers/${encodeURIComponent(transferId)}/reverse`,
     { method: "POST", body: JSON.stringify(input) });

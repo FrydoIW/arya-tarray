@@ -1,4 +1,3 @@
-import type { FinancialBaselineRecord } from "@/features/configuration/event-code/components/FinancialBaselineSection";
 import { apiFetch, apiFetchBlob } from "@/lib/api";
 import type {
   TransactionInquiryDetail,
@@ -62,8 +61,6 @@ export type FinancialIntegrityPreview = {
     timeWalletMovement: string | null; campaignWalletMovement: string | null; standardWalletMovement: string | null; itemWalletMovement: string | null;
     netWalletMovement: string | null; otherEvidencedBankMovement: string | null; difference: string | null;
     status: "RECONCILED" | "UNRESOLVED"; reason: string };
-  structuredBaseline: { status: "VERIFIED" | "UNVERIFIED"; reasonCode: string; baseline: FinancialBaselineRecord | null };
-  financialPartition: { accountedFund: string | null; unallocatedFund: string | null; difference: string | null; unresolvedUnassignedExpense: string; status: string };
   reportKind: string; completeness: "PARTIAL"; generatedAt: string; dataCutoff: string;
   period: { from: string; to: string }; bankAccountFilter: string | null;
   bank: Array<{ bankAccountId: string; bankName: string; bankCode: string; accountNo: string; accountName: string;
@@ -75,14 +72,11 @@ export type FinancialIntegrityPreview = {
     observedNet: string; pendingNet: string; excludedNet: string; manualNet: string;
     evidenceCount: number; coverageReason: string | null }>;
   event: Array<{ eventCodeId: string; code: string; eventName: string; eventType: string; active: boolean;
-    openingBalance: string | null; openingBalanceDate: string | null; openingStatus: string;
     grossBankCredit: string | null; grossBankDebit: string | null; manualCredit: string | null; manualDebit: string | null;
-    grossAttributedClosing: string | null; allocatedActivityEvidence: string | null;
+    allocatedActivityEvidence: string | null;
     internalTransferIn: string | null; internalTransferOut: string | null;
-    allocatedIncome?: string; expense?: string; wallet?: string; pendingAllocation?: string;
-    periodAllocatedMovement: string | null; periodMovementStatus: string;
-    allocatedFundClosing: string | null; allocationStatus: "VERIFIED" | "UNVERIFIED"; allocationReason: string }>;
-  openingDiscrepancy: { amount: string | null; status: "VERIFIED" | "UNVERIFIED"; scope: string; verifiedUnallocatedOpening: string | null; reason: string };
+    allocatedIncome: string | null; expense: string | null; wallet: string | null; pendingAllocation: string | null;
+    periodAllocatedMovement: string | null; periodMovementStatus: string; allocationReason: string }>;
   wallet: { status: "PARTIAL"; timeBasis: "RESTATED_EFFECTIVE_DATE";
     timeBasedEvidence: string | null; campaignEvidence: string | null; standardEvidence: string | null;
     itemSale: { basis: "POSTING_TIME"; cutoff: string; amount: string | null;

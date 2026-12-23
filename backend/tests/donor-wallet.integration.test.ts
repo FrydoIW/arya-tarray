@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { prisma } from "../src/lib/prisma.js";
 import { createCarryTransfer, createFlexibleWalletTransfer, createItemSaleWalletTransfer, reverseCarryTransfer } from "../src/modules/member/time-based/member-carry-transfer.service.js";
+import { buyItemWithWallet, reverseWalletPurchase } from "../src/modules/item-sale/member-wallet-purchase.service.js";
+import { getDetail, getSponsorship } from "../src/modules/member/data/member-data.service.js";
 
 const testUrl = process.env.ARYA_DONOR_WALLET_TEST_URL;
 if (!testUrl || process.env.DATABASE_URL !== testUrl || !/^mysql:\/\/[^@]+@127\.0\.0\.1:33426\//.test(testUrl)) {
@@ -15,13 +17,13 @@ test("unused carry moves between wallet categories and becomes STANDARD donation
   const member = await prisma.member.create({ data: { memberCode: `TEST-${randomUUID().slice(0, 20)}`, memberName: "Wallet Test Donor" } });
   const openingDate = new Date("2026-01-01T00:00:00Z");
   const timeEvent = await prisma.eventCode.create({ data: {
-    code: "901", eventName: "Test Time", eventType: "TIME_BASED", openingBalance: "0.00", openingBalanceDate: openingDate, openingBalanceRemark: "Isolated wallet test"
+    code: "901", eventName: "Test Time", eventType: "TIME_BASED"
   } });
   const standardEvent = await prisma.eventCode.create({ data: {
-    code: "902", eventName: "Test Standard", eventType: "STANDARD", openingBalance: "0.00", openingBalanceDate: openingDate, openingBalanceRemark: "Isolated wallet test"
+    code: "902", eventName: "Test Standard", eventType: "STANDARD"
   } });
   const itemEvent = await prisma.eventCode.create({ data: {
-    code: "903", eventName: "Test Item", eventType: "ITEM_SALE", openingBalance: "0.00", openingBalanceDate: openingDate, openingBalanceRemark: "Isolated wallet test"
+    code: "903", eventName: "Test Item", eventType: "ITEM_SALE"
   } });
   const subscription = await prisma.memberEventSubscription.create({ data: { memberId: member.id, eventCodeId: timeEvent.id } });
   await prisma.memberEventBalanceLedger.create({ data: {
@@ -57,6 +59,33 @@ test("unused carry moves between wallet categories and becomes STANDARD donation
   const allocation = await prisma.standardFundAllocation.findUniqueOrThrow({ where: { carryTransferId: donated.transfer.transferId } });
   assert.equal(allocation.amountDelta.toFixed(2), "100.00");
 
+  await createFlexibleWalletTransfer(member.id, standard.id, {
+    destinationItemSaleEventId: itemEvent.id, amount: "80.00", reason: "Buy product later", idempotencyKey: randomUUID()
+  }, user.id);
+  const product = await prisma.eventCodeChild.create({ data: {
+    eventCodeId: itemEvent.id, childCode: "TEST-PRODUCT", childName: "Test Product", createdById: user.id
+  } });
+  await prisma.itemSaleConfig.create({ data: { eventCodeChildId: product.id,
+    unitPrice: "50.00", stockOnHand: 10, createdById: user.id, updatedById: user.id } });
+  const purchaseKey = randomUUID();
+  const purchase = await buyItemWithWallet({ memberId: member.id, itemId: product.id,
+    quantity: 1, reason: "Donor buys one product", idempotencyKey: purchaseKey, userId: user.id });
+  assert.equal(purchase.bankTransactionId, null);
+  assert.equal(purchase.totalAmount.toFixed(2), "50.00");
+  assert.equal((await buyItemWithWallet({ memberId: member.id, itemId: product.id,
+    quantity: 1, reason: "Donor buys one product", idempotencyKey: purchaseKey, userId: user.id })).id, purchase.id);
+  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: item.id } })).balance.toFixed(2), "30.00");
+  assert.equal((await prisma.itemSaleConfig.findUniqueOrThrow({ where: { eventCodeChildId: product.id } })).stockOnHand, 9);
+  assert.equal((await getDetail(member.id)).itemSalePurchases.find(row => row.purchaseId === purchase.id)?.walletPurchase, true);
+  assert.equal((await getSponsorship(member.id)).itemSaleProducts.find(row => row.id === product.id)?.stockOnHand, 9);
+  await reverseWalletPurchase({ memberId: member.id, purchaseId: purchase.id,
+    reason: "Donor changed purchase", userId: user.id });
+  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: item.id } })).balance.toFixed(2), "80.00");
+  assert.equal((await prisma.itemSaleConfig.findUniqueOrThrow({ where: { eventCodeChildId: product.id } })).stockOnHand, 10);
+  assert.equal((await prisma.itemSalePurchase.findUniqueOrThrow({ where: { id: purchase.id } })).status, "REVERSED");
+  assert.equal((await buyItemWithWallet({ memberId: member.id, itemId: product.id,
+    quantity: 1, reason: "Donor buys one product", idempotencyKey: purchaseKey, userId: user.id })).id, purchase.id);
+
   assert.equal(toStandard.transfer.sourceType, "TIME_BASED");
   assert.equal(toStandard.transfer.destinationType, "STANDARD");
   const carry = await prisma.memberEventBalanceLedger.aggregate({ where: { subscriptionId: subscription.id, entryStatus: "ACTIVE" }, _sum: { amountDelta: true } });
@@ -84,11 +113,11 @@ test("unused carry moves between wallet categories and becomes STANDARD donation
     destinationStandardWalletEventId: standardEvent.id, amount: "7.00", reason: "Move receipt excess", idempotencyKey: randomUUID()
   }, user.id);
   assert.equal((await prisma.itemSaleFund.findUniqueOrThrow({ where: { id: fund.id } })).transferredAmount.toFixed(2), "7.00");
-  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: standard.id } })).balance.toFixed(2), "107.00");
+  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: standard.id } })).balance.toFixed(2), "27.00");
   await reverseCarryTransfer(member.id, excess.transfer.transferId, {
     reason: "Restore unused receipt excess", idempotencyKey: randomUUID()
   }, user.id);
   assert.equal((await prisma.itemSaleFund.findUniqueOrThrow({ where: { id: fund.id } })).unallocatedAmount.toFixed(2), "7.00");
-  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: standard.id } })).balance.toFixed(2), "100.00");
+  assert.equal((await prisma.memberFlexibleWallet.findUniqueOrThrow({ where: { id: standard.id } })).balance.toFixed(2), "20.00");
   await prisma.$disconnect();
 });

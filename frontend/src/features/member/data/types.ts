@@ -33,7 +33,7 @@ export type IdentityMetadataInput = {
 export type MemberDetail = Omit<MemberRow, "identityCount" | "lifetimeDonation" | "lifetimeTransactions"> & {
   address: string | null; remark: string | null; createdAt: string; updatedAt: string;
   registeredBy: Actor | null; createdBy: Actor | null; updatedBy: Actor | null; identities: Identity[];
-  itemSalePurchases: Array<{ purchaseId: string; transactionId: string; transactionDate: string | null; referenceNo: string | null; description: string | null; event: { eventCodeId: string; code: string; eventName: string }; item: { eventCodeChildId: string; childCode: string; childName: string }; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string | null; status: string; resolutionReason: string | null; confirmedAt: string | null; reversedAt: string | null; inventoryMovements: Array<{ id: string; movementType: string; quantityDelta: number; stockBefore: number; stockAfter: number; reason: string; createdAt: string }> }>;
+  itemSalePurchases: Array<{ purchaseId: string; transactionId: string | null; transactionDate: string | null; referenceNo: string | null; description: string | null; walletPurchase: boolean; event: { eventCodeId: string; code: string; eventName: string }; item: { eventCodeChildId: string; childCode: string; childName: string }; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string | null; status: string; resolutionReason: string | null; confirmedAt: string | null; reversedAt: string | null; inventoryMovements: Array<{ id: string; movementType: string; quantityDelta: number; stockBefore: number; stockAfter: number; reason: string; createdAt: string }> }>;
 };
 export type Actor = { id: string; fullName: string };
 export type IdentityOption = Omit<Identity, "normalizedName" | "verificationStatus" | "verifiedAt" | "remark">;
@@ -110,7 +110,8 @@ export type SponsorshipWorkspace = {
   }> };
   standardDestinations: Array<{ id: string; code: string; eventName: string }>;
   itemSaleDestinations: Array<{ id: string; code: string; eventName: string }>;
-  availableCampaigns: Array<{ campaignId: string; campaignName: string; eventCodeId: string; code: string; eventName: string }>;
+  itemSaleProducts: Array<{ id: string; childCode: string; childName: string; eventCodeId: string; eventCode: string; eventName: string; unitPrice: string; stockOnHand: number; standaloneItem: boolean }>;
+  availableCampaigns: Array<{ campaignId: string; campaignName: string; eventCodeId: string; code: string; eventName: string; childCode: string | null; childName: string | null }>;
   campaignParticipationOptions: Array<{ campaignId: string; campaignName: string; eventCodeId: string; code: string; eventName: string; startDate: string | null; endDate: string | null }>;
   contributionTotals: Record<string, { amount: string; transactionCount: number }>;
   pendingPayments: Array<{ transactionId: string; transactionDate: string | null; referenceNo: string | null; amount: string; principalAmount: string; eventCodeChildId: string | null; event: { eventCodeId: string; code: string; eventName: string } | null; unitAmount: string | null; grantedUnits: number | null; durationMonths: number | null; reason: string }>;
@@ -165,7 +166,7 @@ export type CarryTransferReversalResult = {
   restoringDestination: CarryTransferWalletBalance | CarryTransferCampaignWalletBalance | CarryTransferItemSaleWalletBalance; reversingSource: StandardAllocation | CarryTransferWalletBalance | CarryTransferCampaignWalletBalance | CarryTransferCampaignAllocation;
 };
 export type CarrySummarySource = SponsorshipWorkspace["carrySummary"]["sources"][number];
-export type CarryTransferInput = { destinationStandardEventId?: string; destinationStandardWalletEventId?: string; destinationItemSaleEventId?: string; destinationSubscriptionId?: string; destinationCampaignId?: string; amount: string; reason: string; idempotencyKey: string };
+export type CarryTransferInput = { destinationStandardEventId?: string; destinationStandardChildId?: string; destinationStandardWalletEventId?: string; destinationItemSaleEventId?: string; destinationSubscriptionId?: string; destinationCampaignId?: string; amount: string; reason: string; idempotencyKey: string };
 export type CarryTransferReverseInput = { reason: string; idempotencyKey: string };
 export type SubscriptionInput = { eventCodeId: string; eventCodeChildId?: string; referenceNo: string | null; displayName: string | null; remark: string | null };
 export type SubscriptionMetadataInput = { referenceNo: string | null; displayName: string | null; remark: string | null };

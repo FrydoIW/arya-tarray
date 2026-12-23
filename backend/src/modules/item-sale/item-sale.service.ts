@@ -263,7 +263,7 @@ export function allocateItemSaleWallet(input: ItemSaleWalletAllocationInput) {
     ]);
     if (fund.status === "REVERSED") throw new HttpError(409, "A reversed wallet source cannot be allocated");
     if (!fund.ownerMemberId || fund.ownershipStatus !== "ATTRIBUTED") throw new HttpError(409, "Verify the source wallet owner before allocating funds");
-    if (!purchase.buyerMemberId || purchase.status === "CONFIRMED" || purchase.status === "REVERSED" || purchase.status === "VOIDED") {
+    if (!purchase.bankTransaction || !purchase.buyerMemberId || purchase.status === "CONFIRMED" || purchase.status === "REVERSED" || purchase.status === "VOIDED") {
       throw new HttpError(409, "Wallet can only fund a pending purchase of a verified buyer");
     }
     if (purchase.buyerMemberId !== fund.ownerMemberId) throw new HttpError(409, "Wallet source and purchase must belong to the same verified buyer");
@@ -303,7 +303,7 @@ export function allocateItemSaleWallet(input: ItemSaleWalletAllocationInput) {
     // Let the normal purchase workflow confirm only when buyer, stock, and all
     // funding sources are now valid. It remains pending otherwise.
     if (updatedPurchase.status === "REVIEW_REQUIRED" || updatedPurchase.status === "PENDING_BUYER" || updatedPurchase.status === "PENDING_STOCK") {
-      await synchronizeItemSaleTransaction(tx, updatedPurchase.bankTransactionId, input.userId, {
+      await synchronizeItemSaleTransaction(tx, updatedPurchase.bankTransactionId!, input.userId, {
         quantity: updatedPurchase.quantity, reason: `Wallet allocation: ${input.reason.trim()}`
       });
     }
@@ -333,7 +333,7 @@ export function allocateFlexibleItemSaleWallet(input: { sourceWalletId: string; 
       tx.itemSalePurchase.findUnique({ where: { id: input.purchaseId },
         include: { bankTransaction: { select: { originalAmount: true } } } })
     ]);
-    if (!wallet || !purchase || wallet.walletType !== "ITEM_SALE" || wallet.eventCodeId !== purchase.eventCodeId
+    if (!wallet || !purchase || !purchase.bankTransaction || wallet.walletType !== "ITEM_SALE" || wallet.eventCodeId !== purchase.eventCodeId
       || !purchase.buyerMemberId || wallet.memberId !== purchase.buyerMemberId)
       throw new HttpError(409, "Item Sale wallet and pending purchase must belong to the same verified buyer and Event Code.");
     if (!pendingStatuses.includes(purchase.status)) throw new HttpError(409, "Only a pending purchase can use shopping credit.");
@@ -347,7 +347,7 @@ export function allocateFlexibleItemSaleWallet(input: { sourceWalletId: string; 
     await tx.memberFlexibleWallet.update({ where: { id: wallet.id }, data: { balance } });
     await tx.itemSalePurchase.update({ where: { id: purchase.id }, data: {
       walletAppliedAmount: purchase.walletAppliedAmount.plus(amount), version: { increment: 1 }, updatedById: input.userId } });
-    await synchronizeItemSaleTransaction(tx, purchase.bankTransactionId, input.userId,
+    await synchronizeItemSaleTransaction(tx, purchase.bankTransactionId!, input.userId,
       { quantity: purchase.quantity, reason: `Shopping credit allocation: ${reason}` });
     return entry;
   });
@@ -384,7 +384,7 @@ export async function getItemSaleWalletSummary() {
       member: { select: { memberCode: true, memberName: true } },
       eventCode: { select: { code: true, eventName: true } } }, orderBy: { balance: "desc" } })]);
   const pendingPurchases = await prisma.itemSalePurchase.findMany({
-    where: { status: { in: pendingStatuses } },
+    where: { status: { in: pendingStatuses }, bankTransactionId: { not: null } },
     include: {
       bankTransaction: { select: { id: true, referenceNo: true, originalAmount: true, transactionDate: true, memberIdentity: { select: { memberId: true, verificationStatus: true } } } },
       eventCodeChild: { select: { id: true, childCode: true, childName: true, itemSaleConfig: { select: { stockOnHand: true } } } },
@@ -416,6 +416,7 @@ export async function getItemSaleWalletSummary() {
     memberMap.set(wallet.memberId, current);
   }
   const pending = pendingPurchases.map(purchase => {
+    if (!purchase.bankTransaction) throw new HttpError(409, "Pending bank purchase is missing its transaction evidence.");
     const shortfall = purchase.totalAmount.minus(purchase.bankTransaction.originalAmount).minus(purchase.walletAppliedAmount);
     return {
       purchaseId: purchase.id, eventCodeId: purchase.eventCodeId, buyerMember: purchase.buyerMember, status: purchase.status,

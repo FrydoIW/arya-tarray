@@ -2,7 +2,6 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import { HttpError } from "../../../lib/http.js";
 import { currentBusinessDayValue, currentBusinessMonthValue } from "../../../lib/business-time.js";
-import { openingFinancialBaselineEvidence } from "../../configuration/financial-baseline/financial-baseline.service.js";
 import { allocatedEventFunds } from "./allocated-event-fund.service.js";
 import type { EventProfitQuery } from "./event-profit-report.schema.js";
 
@@ -54,7 +53,6 @@ export async function getEventProfitReportInSnapshot(tx: Prisma.TransactionClien
   if (query.eventCodeId && events.length === 0) throw new HttpError(404, "Event Code not found.");
   const currencies = await tx.bankAccount.findMany({ select: { currencyCode: true } });
   const idrOnly = currencies.every(account => account.currencyCode === "IDR");
-  const baseline = await openingFinancialBaselineEvidence(tx, period.start);
   const proofByCutoff = new Map<string, ReturnType<typeof allocatedEventFunds>>();
   const rows: ProfitRow[] = [];
 
@@ -63,7 +61,7 @@ export async function getEventProfitReportInSnapshot(tx: Prisma.TransactionClien
     const cached = proofByCutoff.get(key);
     if (cached) return cached;
     const movementFrom = nextDay(cutoff);
-    const proof = allocatedEventFunds(tx, { baseline, movementFrom,
+    const proof = allocatedEventFunds(tx, { movementFrom,
       start: new Date(Math.max(period.start.getTime(), movementFrom.getTime())), end: period.end,
       postingCutoff: new Date(Math.min(snapshotAt.getTime() + 1, period.end.getTime() - 7 * 3_600_000)),
       currencySupported: idrOnly, bankFilter: false, allBanksMatched: false,

@@ -23,8 +23,7 @@ test("isolated MySQL: financial preview scale and explicit ledger limit", { skip
     accountNo: "999-0000000", accountName: "Synthetic performance", currencyCode: "IDR",
     openingBalance: "1000.00", openingBalanceDate: new Date("2026-12-09T00:00:00Z") } });
   const standard = await prisma.eventCode.create({ data: { code: "020", eventName: "Synthetic Standard",
-    eventType: "STANDARD", openingBalance: "0.00", openingBalanceDate: date,
-    openingBalanceRemark: "Synthetic zero allocated opening" } });
+    eventType: "STANDARD" } });
   const statement = await prisma.bankStatementUpload.create({ data: { bankAccountId: bank.id,
     fileName: "synthetic-scale.csv", periodFrom: date, periodTo: date, totalTransaction: 9,
     totalCredit: "9.00", totalDebit: "0.00", status: "FINALIZED", uploadedById: user.id } });
@@ -62,7 +61,7 @@ test("isolated MySQL: financial preview scale and explicit ledger limit", { skip
       const elapsed = performance.now() - before;
       assert.equal(result.bank[0].status, "MATCHED");
       assert.equal(result.bank[0].calculatedClosing, `${1000 + count}.00`);
-      assert.equal(result.event[0].allocatedFundClosing, `${count}.00`);
+      assert.equal(result.event[0].grossBankCredit, `${count}.00`);
       assert.equal(result.detail.total, count);
       t.diagnostic(`${count} transactions: ${elapsed.toFixed(1)} ms; RSS ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MiB`);
     }

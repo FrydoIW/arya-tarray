@@ -71,10 +71,11 @@ export async function getDetail(memberId: string) {
     identities: identities.map(({ id: identityId, _count, ...identity }) => ({ ...identity, memberIdentityId: identityId, transactionCount: _count.transactions })),
     itemSalePurchases: itemSalePurchases.map(purchase => ({
       purchaseId: purchase.id,
-      transactionId: purchase.bankTransaction.id,
-      transactionDate: dateOnly(purchase.bankTransaction.transactionDate),
-      referenceNo: purchase.bankTransaction.referenceNo,
-      description: purchase.bankTransaction.description,
+      transactionId: purchase.bankTransaction?.id ?? null,
+      transactionDate: dateOnly(purchase.bankTransaction?.transactionDate ?? purchase.confirmedAt),
+      referenceNo: purchase.bankTransaction?.referenceNo ?? null,
+      description: purchase.bankTransaction?.description ?? "Pembelian dari saldo Item Sale",
+      walletPurchase: Boolean(purchase.walletPurchaseKey),
       event: { eventCodeId: purchase.eventCode.id, code: purchase.eventCode.code, eventName: purchase.eventCode.eventName },
       item: { eventCodeChildId: purchase.eventCodeChild.id, childCode: purchase.eventCodeChild.childCode, childName: purchase.eventCodeChild.childName },
       quantity: purchase.quantity,
@@ -401,8 +402,20 @@ export async function getSponsorship(memberId: string) {
         remark: coverage.remark, voidReason: coverage.voidReason }))
     };
   });
+  const mergedContributionGroups = (() => {
+    const map = new Map<string, { eventCodeId: string | null; eventCampaignId: string | null; amount: bigint; count: number }>();
+    for (const group of [...result.contributionGroups, ...result.carryContributionGroups]) {
+      const key = `${group.eventCodeId ?? ""}:${group.eventCampaignId ?? ""}`;
+      const current = map.get(key) ?? { eventCodeId: group.eventCodeId, eventCampaignId: group.eventCampaignId, amount: 0n, count: 0 };
+      current.amount += decimalStringToCents(group._sum.originalAmount?.toString() ?? "0");
+      current.count += group._count._all;
+      map.set(key, current);
+    }
+    return [...map.values()].map(row => ({ eventCodeId: row.eventCodeId, eventCampaignId: row.eventCampaignId,
+      _sum: { originalAmount: centsToDecimal(row.amount) }, _count: { _all: row.count } }));
+  })();
   const contributions = summarizeContributions({
-    groups: result.contributionGroups, events: result.contributionEvents, campaigns: result.contributionCampaigns
+    groups: mergedContributionGroups, events: result.contributionEvents, campaigns: result.contributionCampaigns
   });
   const capacityMasterById = new Map([...result.campaignMasters, ...result.campaignOptions].map(campaign => [campaign.id, campaign]));
   const appliedByCampaign = new Map(result.campaignAppliedGroups.map(row => [row.eventCampaignId, decimalStringToCents(row._sum.amountDelta?.toString() ?? "0")]));
@@ -438,7 +451,7 @@ export async function getSponsorship(memberId: string) {
   const childOccupancyById = new Map(result.childSlotGroups.flatMap((row) =>
     row.eventCodeChildId ? [[row.eventCodeChildId, row._count._all] as const] : []
   ));
-  const childOptions = result.timeBasedChildren.map((child) => {
+  const childOptions = [...result.timeBasedChildren, ...result.standardChildren].map((child) => {
     const occupied = childOccupancyById.get(child.id) ?? 0;
     const configurationComplete = child.capacity !== null && child.capacity > 0 && child.durationMonths !== null && child.durationMonths > 0 && child.unitAmount !== null;
     return {
@@ -456,12 +469,17 @@ export async function getSponsorship(memberId: string) {
       configurationComplete
     };
   });
-  return { standardDestinations: result.standardDestinations, itemSaleDestinations: result.itemSaleDestinations, subscriptions, contributions, campaigns,
+  return { standardDestinations: result.standardDestinations, itemSaleDestinations: result.itemSaleDestinations,
+    itemSaleProducts: result.itemSaleProducts.map(item => ({ id: item.id, childCode: item.childCode,
+      childName: item.childName, eventCodeId: item.eventCodeId, eventCode: item.eventCode.code,
+      eventName: item.eventCode.eventName, unitPrice: item.itemSaleConfig!.unitPrice.toFixed(2),
+      stockOnHand: item.itemSaleConfig!.stockOnHand, standaloneItem: item.standaloneItem })), subscriptions, contributions, campaigns,
     carrySummary, childOptions,
     availableCampaigns: result.campaignOptions.filter(campaign => {
       const state = targetState.get(campaign.id);
       return !state?.target || state.applied < state.target;
-    }).map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName, eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName })),
+    }).map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName, eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName,
+      childCode: campaign.eventCodeChild?.childCode ?? null, childName: campaign.eventCodeChild?.childName ?? null })),
     campaignParticipationOptions: campaignParticipationOptions.map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName,
       eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName,
       startDate: dateOnly(campaign.startDate), endDate: dateOnly(campaign.endDate) })), contributionTotals,

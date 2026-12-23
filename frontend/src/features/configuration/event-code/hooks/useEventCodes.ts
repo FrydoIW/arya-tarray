@@ -103,9 +103,6 @@ export function useEventCodes() {
       if (field === "category") return { ...item, category: String(value).slice(0, 50) };
       if (field === "eventType" && EVENT_TYPES.some((type) => type === value)) return { ...item, eventType: value as EventCode["eventType"] };
       if (field === "description") return { ...item, description: String(value) };
-      if (field === "openingBalance") return { ...item, openingBalance: value ? String(value) : null };
-      if (field === "openingBalanceDate") return { ...item, openingBalanceDate: value ? String(value) : null };
-      if (field === "openingBalanceRemark") return { ...item, openingBalanceRemark: value ? String(value) : null };
       if (field === "initialAccumulatedProfit") return { ...item, initialAccumulatedProfit: value ? String(value) : null };
       if (field === "lastProfitCalculationDate") return { ...item, lastProfitCalculationDate: value ? String(value) : null };
       if (field === "initialProfitRemark") return { ...item, initialProfitRemark: value ? String(value) : null };
@@ -127,13 +124,6 @@ export function useEventCodes() {
         category: "",
         eventType: "STANDARD",
         description: "",
-        openingBalance: null,
-        openingBalanceDate: null,
-        openingBalanceRemark: null,
-        openingBalanceLockedAt: null,
-        openingBalanceEditable: true,
-        openingBalanceUpdatedAt: null,
-        openingBalanceUpdatedBy: null,
         initialAccumulatedProfit: null,
         lastProfitCalculationDate: null,
         initialProfitRemark: null,
@@ -163,13 +153,6 @@ export function useEventCodes() {
       id: `draft-${crypto.randomUUID()}`,
       ...input,
       eventType: input.eventType ?? "STANDARD",
-      openingBalance: input.openingBalance ?? null,
-      openingBalanceDate: input.openingBalanceDate ?? null,
-      openingBalanceRemark: input.openingBalanceRemark ?? null,
-      openingBalanceLockedAt: null,
-      openingBalanceEditable: true,
-      openingBalanceUpdatedAt: null,
-      openingBalanceUpdatedBy: null,
       initialAccumulatedProfit: input.initialAccumulatedProfit ?? null,
       lastProfitCalculationDate: input.lastProfitCalculationDate ?? null,
       initialProfitRemark: input.initialProfitRemark ?? null,

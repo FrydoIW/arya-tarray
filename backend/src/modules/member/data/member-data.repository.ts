@@ -159,9 +159,10 @@ export function findMemberDetail(memberId: string) {
 export function loadMemberItemSalePurchases(memberId: string) {
   return prisma.itemSalePurchase.findMany({
     where: { buyerMemberId: memberId },
-    orderBy: [{ bankTransaction: { transactionDate: "desc" } }, { createdAt: "desc" }],
+    orderBy: [{ createdAt: "desc" }],
     select: {
       id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true,
+      walletPurchaseKey: true,
       status: true, resolutionReason: true, confirmedAt: true, reversedAt: true,
       eventCode: { select: { id: true, code: true, eventName: true } },
       eventCodeChild: { select: { id: true, childCode: true, childName: true } },
@@ -180,7 +181,7 @@ export function pendingTimeBasedPaymentsWhere(memberId: string): Prisma.BankTran
 
 export function loadMemberSponsorship(memberId: string) {
   return prisma.$transaction(async tx => {
-    const [member, subscriptions, pending, eventOptions, contributionGroups, legacyCampaignContributionGroups, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions, timeBasedChildren, childSlotGroups] = await Promise.all([
+    const [member, subscriptions, pending, eventOptions, contributionGroups, legacyCampaignContributionGroups, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions, timeBasedChildren, standardChildren, childSlotGroups, standardAllocationGroups, carryCampaignAllocationGroups, carryCoverageGroups] = await Promise.all([
       tx.member.findUnique({ where: { id: memberId }, select: { id: true } }),
       tx.memberEventSubscription.findMany({ where: { memberId }, include: {
         eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } },
@@ -223,7 +224,9 @@ export function loadMemberSponsorship(memberId: string) {
         where: { activeFlag: true, eventCode: { eventType: "CAMPAIGN", activeFlag: true }, OR: [
           { startDate: null }, { startDate: { lte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }
         ], AND: [{ OR: [{ endDate: null }, { endDate: { gte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }] }] },
-        select: { id: true, campaignName: true, eventCodeId: true, targetAmount: true, activeFlag: true, startDate: true, endDate: true, eventCode: { select: { code: true, eventName: true, activeFlag: true } } },
+        select: { id: true, campaignName: true, eventCodeId: true, targetAmount: true, activeFlag: true, startDate: true, endDate: true,
+          eventCode: { select: { code: true, eventName: true, activeFlag: true } },
+          eventCodeChild: { select: { childCode: true, childName: true } } },
         orderBy: [{ campaignName: "asc" }, { id: "asc" }]
       }),
       tx.eventCodeChild.findMany({
@@ -231,10 +234,29 @@ export function loadMemberSponsorship(memberId: string) {
         select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true },
         orderBy: [{ eventCodeId: "asc" }, { displayOrder: "asc" }, { childCode: "asc" }]
       }),
+      tx.eventCodeChild.findMany({
+        where: { standaloneItem: false, eventCode: { is: { eventType: "STANDARD", activeFlag: true } } },
+        select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true },
+        orderBy: [{ eventCodeId: "asc" }, { displayOrder: "asc" }, { childCode: "asc" }]
+      }),
       tx.memberEventSubscription.groupBy({
         by: ["eventCodeChildId"],
         where: { activeFlag: true, OR: [{ validUntil: null }, { validUntil: { gte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }] },
         _count: { _all: true }
+      }),
+      // Wallet/carry-sourced donations have no BankTransaction; surface them in
+      // contributions without double counting bank-backed allocations.
+      tx.standardFundAllocation.groupBy({
+        by: ["eventCodeId"], where: { memberId }, _sum: { amountDelta: true }, _count: { _all: true }
+      }),
+      tx.memberEventCampaignAllocation.groupBy({
+        by: ["eventCampaignId"], where: { memberId, allocationStatus: "ACTIVE", bankTransactionId: null },
+        _sum: { amountDelta: true }, _count: { _all: true }
+      }),
+      tx.memberEventBalanceLedger.groupBy({
+        by: ["subscriptionId"], where: { entryType: "COVERAGE_USE", entryStatus: "ACTIVE",
+          carryTransferId: { not: null }, subscription: { is: { memberId } } },
+        _sum: { amountDelta: true }, _count: { _all: true }
       })
     ]);
     const balances = subscriptions.length ? await tx.memberEventBalanceLedger.groupBy({
@@ -256,8 +278,19 @@ export function loadMemberSponsorship(memberId: string) {
       ] },
       select: { subscriptionId: true, effectiveDate: true }
     }) : [];
-    const contributionEventIds = [...new Set(contributionGroups.flatMap(row => row.eventCodeId ? [row.eventCodeId] : []))];
-    const contributionCampaignIds = [...new Set(contributionGroups.flatMap(row => row.eventCampaignId ? [row.eventCampaignId] : []))];
+    const campaignEventById = new Map(campaignAllocations.map(row => [row.eventCampaignId, row.eventCampaign.eventCodeId]));
+    const subscriptionEventById = new Map(subscriptions.map(row => [row.id, row.eventCode.id]));
+    const carryContributionGroups = [
+      ...standardAllocationGroups.map(row => ({ eventCodeId: row.eventCodeId as string | null, eventCampaignId: null as string | null,
+        _sum: { originalAmount: row._sum.amountDelta }, _count: { _all: row._count._all } })),
+      ...carryCampaignAllocationGroups.map(row => ({ eventCodeId: campaignEventById.get(row.eventCampaignId) ?? null,
+        eventCampaignId: row.eventCampaignId as string | null,
+        _sum: { originalAmount: row._sum.amountDelta }, _count: { _all: row._count._all } })),
+      ...carryCoverageGroups.map(row => ({ eventCodeId: subscriptionEventById.get(row.subscriptionId) ?? null, eventCampaignId: null as string | null,
+        _sum: { originalAmount: row._sum.amountDelta?.negated() ?? null }, _count: { _all: row._count._all } }))
+    ].filter(row => row.eventCodeId);
+    const contributionEventIds = [...new Set([...contributionGroups, ...carryContributionGroups].flatMap(row => row.eventCodeId ? [row.eventCodeId] : []))];
+    const contributionCampaignIds = [...new Set([...contributionGroups, ...carryContributionGroups].flatMap(row => row.eventCampaignId ? [row.eventCampaignId] : []))];
     const participatingCampaignIds = [...new Set([
       ...contributionCampaignIds,
       ...campaignAllocations.map(row => row.eventCampaignId),
@@ -276,22 +309,27 @@ export function loadMemberSponsorship(memberId: string) {
       tx.memberEventCampaignAllocation.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, allocationStatus: "ACTIVE" }, _sum: { amountDelta: true } }),
       tx.bankTransaction.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, status: "FINALIZED", reconciliationExcludedAt: null, originalAmount: { gt: 0 }, memberEventCampaignAllocations: { none: {} } }, _sum: { originalAmount: true } })
     ]) : [[], []];
-    const standardDestinations = await tx.eventCode.findMany({ where: { eventType: "STANDARD", activeFlag: true,
-      openingBalance: { not: null }, openingBalanceDate: { lte: new Date() } },
+    const standardDestinations = await tx.eventCode.findMany({ where: { eventType: "STANDARD", activeFlag: true },
       select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } });
     const itemSaleFunds = await tx.itemSaleFund.findMany({ where: { ownerMemberId: memberId,
       ownershipStatus: "ATTRIBUTED", status: { not: "REVERSED" }, unallocatedAmount: { gt: 0 } },
       select: { id: true, unallocatedAmount: true, bankTransaction: { select: { referenceNo: true,
         eventCode: { select: { code: true, eventName: true } } } } }, orderBy: { createdAt: "asc" } });
-    const [flexibleWallets, itemSaleDestinations] = await Promise.all([
+    const [flexibleWallets, itemSaleDestinations, itemSaleProducts] = await Promise.all([
       tx.memberFlexibleWallet.findMany({ where: { memberId, balance: { gt: 0 } },
         select: { id: true, walletType: true, balance: true, eventCode: { select: { id: true, code: true, eventName: true, activeFlag: true } } } }),
       tx.eventCode.findMany({ where: { eventType: "ITEM_SALE", activeFlag: true },
-        select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } })
+        select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } }),
+      tx.eventCodeChild.findMany({ where: { activeFlag: true, itemSaleConfig: { isNot: null },
+        eventCode: { eventType: "ITEM_SALE", activeFlag: true } }, select: {
+        id: true, childCode: true, childName: true, eventCodeId: true, standaloneItem: true,
+        eventCode: { select: { code: true, eventName: true } },
+        itemSaleConfig: { select: { unitPrice: true, stockOnHand: true } }
+      }, orderBy: [{ eventCode: { code: "asc" } }, { displayOrder: "asc" }] })
     ]);
-    return { standardDestinations, itemSaleFunds, flexibleWallets, itemSaleDestinations, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
+    return { standardDestinations, itemSaleFunds, flexibleWallets, itemSaleDestinations, itemSaleProducts, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
       contributionCampaigns, campaignMasters: contributionCampaigns, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions,
-      campaignAppliedGroups, campaignLegacyAppliedGroups, timeBasedChildren, childSlotGroups };
+      campaignAppliedGroups, campaignLegacyAppliedGroups, timeBasedChildren, standardChildren, childSlotGroups, carryContributionGroups };
   });
 }
 

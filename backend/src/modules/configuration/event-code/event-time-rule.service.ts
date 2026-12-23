@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import type { TimeRuleBulkExecuteInput, TimeRuleExecuteInput } from "./event-time-rule.schema.js";
-import { lockEventCodeRows } from "./event-opening-balance.js";
+import { lockEventCodeRows } from "./event-code-lock.js";
 
 const select = { eventCodeId: true, unitAmount: true, durationMonths: true, activeFlag: true, remark: true, updatedAt: true, eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } } } as const;
 

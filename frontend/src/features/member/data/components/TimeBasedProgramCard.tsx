@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, BookOpenText, CalendarDays, CalendarPlus, Landmark, Pencil, Trash2, WalletCards } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookOpenText, CalendarDays, CalendarPlus, Landmark, Pencil, Trash2, WalletCards } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatDate, formatMoney } from "@/lib/format";
 import { coverageSourceLabel, ledgerEntryKind, ledgerEntryLabel } from "../program-allocation.utils";
@@ -17,6 +17,7 @@ type CardProps = {
   onVoidOpening: (subscription: SponsorshipSubscription, coverageId: string) => void;
   onReviseOpening: (subscription: SponsorshipSubscription, coverage: SponsorshipSubscription["coverage"][number]) => void;
   onCancel: (subscription: SponsorshipSubscription) => void;
+  onAllocateCarry: (subscription: SponsorshipSubscription) => void;
 };
 
 function signedMoney(value: string) {
@@ -25,7 +26,7 @@ function signedMoney(value: string) {
   return `${negative ? "−" : "+"} ${formatMoney(absolute)}`;
 }
 
-export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdit, onOpeningCoverage, onVoidOpening, onReviseOpening, onCancel }: CardProps) {
+export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdit, onOpeningCoverage, onVoidOpening, onReviseOpening, onCancel, onAllocateCarry }: CardProps) {
   const [ledgerOpen, setLedgerOpen] = useState(false);
 
   return <article className={styles.programCard}>
@@ -43,6 +44,8 @@ export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdi
         onClick={() => setLedgerOpen(open => !open)}>{ledgerOpen ? "Hide Ledger" : "View Ledger"}</Button>
       <Button size="sm" variant="ghost" icon={<Pencil size={14} />} disabled={busy} onClick={() => onEdit(sub)}>Edit</Button>
       <Button size="sm" variant="ghost" icon={<CalendarPlus size={14} />} disabled={busy} onClick={() => onOpeningCoverage(sub)}>Opening coverage</Button>
+      {Number(sub.carryBalance) > 0 ? <Button size="sm" variant="ghost" icon={<ArrowLeftRight size={14} />} disabled={busy}
+        onClick={() => onAllocateCarry(sub)}>Alokasikan carry</Button> : null}
       {sub.activeFlag && sub.coverage.length === 0 && sub.balanceHistory.length === 0 && sub.transferIn === "0.00" && sub.transferOut === "0.00"
         ? <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={busy} onClick={() => onCancel(sub)}>Cancel pending</Button> : null}
     </div> : null}

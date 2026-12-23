@@ -66,15 +66,14 @@ try {
       accountName: "SYNTHETIC FINANCIAL TEST", currencyCode: "IDR", openingBalance: "1000000.00",
       openingBalanceDate: new Date(openingDate.getTime() - 86_400_000), createdById: maker.id, updatedById: maker.id } });
     const specs = [
-      ["017", "Synthetic Rupang", "TIME_BASED", "500000.00"],
-      ["018", "Synthetic Item Sale", "ITEM_SALE", "0.00"],
-      ["019", "Synthetic Campaign", "CAMPAIGN", "0.00"],
-      ["020", "Synthetic Standard", "STANDARD", "0.00"]
+      ["017", "Synthetic Rupang", "TIME_BASED"],
+      ["018", "Synthetic Item Sale", "ITEM_SALE"],
+      ["019", "Synthetic Campaign", "CAMPAIGN"],
+      ["020", "Synthetic Standard", "STANDARD"]
     ] as const;
     const events = new Map<string, string>();
-    for (const [code, eventName, eventType, openingBalance] of specs) {
-      const event = await tx.eventCode.create({ data: { code, eventName, eventType, openingBalance,
-        openingBalanceDate: openingDate, openingBalanceRemark: "Synthetic allocated opening; wallet baseline assumed zero",
+    for (const [code, eventName, eventType] of specs) {
+      const event = await tx.eventCode.create({ data: { code, eventName, eventType,
         createdById: maker.id, updatedById: maker.id } });
       events.set(code, event.id);
     }

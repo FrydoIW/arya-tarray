@@ -13,7 +13,7 @@ export type InitialProfitValues = Pick<EventCode, "initialAccumulatedProfit" | "
 type ProfitTarget = InitialProfitValues & Pick<EventCode, "id" | "code" | "eventName" | "isDraft"> &
   Partial<Pick<EventCode, "initialProfitUpdatedAt" | "initialProfitUpdatedBy">>;
 
-export function EventOpeningBalanceModal({ eventCode, open, editable, onClose, onStage, child = false, legacy = false }: {
+export function InitialProfitModal({ eventCode, open, editable, onClose, onStage, child = false, legacy = false }: {
   eventCode: ProfitTarget | null;
   open: boolean;
   editable: boolean;

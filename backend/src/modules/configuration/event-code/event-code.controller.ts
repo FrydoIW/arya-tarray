@@ -16,7 +16,6 @@ import {
 import {
   downloadEventCodeTemplate,
   executeEventCodeChanges,
-  getEventOpeningBalanceHistory,
   getEventInitialProfitHistory,
   listEventCodes,
   previewEventCodeBulkUpload
@@ -62,15 +61,6 @@ export async function childInitialProfitHistoryController(req: Request, res: Res
 export async function executeEventCodeChangesController(req: Request, res: Response) {
   const input = eventCodeExecuteSchema.parse(req.body);
   res.json(await executeEventCodeChanges(input, req.auth!.userId));
-}
-
-export async function getEventOpeningBalanceHistoryController(req: Request, res: Response) {
-  const eventCodeId = String(req.params.eventCodeId ?? "");
-  const page = Number(req.query.page ?? 1);
-  if (!/^[0-9a-f-]{36}$/i.test(eventCodeId) || !Number.isSafeInteger(page) || page < 1) {
-    throw new HttpError(400, "Invalid Event Code or history page");
-  }
-  res.json(await getEventOpeningBalanceHistory(eventCodeId, page));
 }
 
 export async function getEventInitialProfitHistoryController(req: Request, res: Response) {

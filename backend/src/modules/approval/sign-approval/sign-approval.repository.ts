@@ -3,7 +3,7 @@ import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
 import { Prisma } from "@prisma/client";
 import { requireApprovalSnapshotMembership } from "./approval-snapshot.domain.js";
-import { lockEventCodeRows, lockUsedEventOpeningBalances } from "../../configuration/event-code/event-opening-balance.js";
+import { lockEventCodeRows } from "../../configuration/event-code/event-code-lock.js";
 import { assertCorrectionApprovalCampaignValid, assertCorrectionChildCapacityValid, correctionItemRequiresClassification } from "../../reconciliation/correction-approval-campaign.js";
 import { synchronizeTimeBasedTransaction } from "../../member/time-based/member-time-based.service.js";
 import { synchronizeCampaignContribution } from "../../member/campaign/member-campaign-wallet.service.js";
@@ -629,7 +629,6 @@ export async function decideSignApprovalAtomic(input: {
     }
 
     if (input.decision === "APPROVED") {
-      await lockUsedEventOpeningBalances(tx, eventIds);
       const changedTimeBasedTransactionIds = new Set(
         correctionProposal?.items
           .filter((item) => item.bankTransactionId && (item.action === "EXCLUDED" || (item.action === "MODIFIED" && (item.beforeEventCodeId !== item.proposedEventCodeId || item.beforeEventCodeChildId !== item.proposedEventCodeChildId))))

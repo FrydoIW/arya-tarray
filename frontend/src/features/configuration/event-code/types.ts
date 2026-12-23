@@ -12,13 +12,6 @@ export type EventCode = {
   category: string | null;
   eventType: EventType;
   description: string | null;
-  openingBalance: string | null;
-  openingBalanceDate: string | null;
-  openingBalanceRemark: string | null;
-  openingBalanceLockedAt: string | null;
-  openingBalanceEditable: boolean;
-  openingBalanceUpdatedAt: string | null;
-  openingBalanceUpdatedBy: EventCodeUser | null;
   initialAccumulatedProfit: string | null;
   lastProfitCalculationDate: string | null;
   initialProfitRemark: string | null;
@@ -38,25 +31,10 @@ export type EventCodeInput = {
   category: string | null;
   eventType?: EventType;
   description: string | null;
-  openingBalance?: string | null;
-  openingBalanceDate?: string | null;
-  openingBalanceRemark?: string | null;
   initialAccumulatedProfit?: string | null;
   lastProfitCalculationDate?: string | null;
   initialProfitRemark?: string | null;
   activeFlag: boolean;
-};
-
-export type EventOpeningBalanceHistory = {
-  id: string;
-  beforeBalance: string | null;
-  afterBalance: string | null;
-  beforeDate: string | null;
-  afterDate: string | null;
-  beforeRemark: string | null;
-  afterRemark: string | null;
-  changedAt: string;
-  changedBy: EventCodeUser;
 };
 
 export type EventInitialProfitHistory = {

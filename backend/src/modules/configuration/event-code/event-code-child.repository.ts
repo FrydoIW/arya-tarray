@@ -3,7 +3,7 @@ import { prisma } from "../../../lib/prisma.js";
 import { HttpError } from "../../../lib/http.js";
 import { countOccupiedChildSlots, businessDayUtcStart } from "../../member/time-based/time-based-child-domain.js";
 import type { ChildExecuteInput, ChildValueInput } from "./event-code-child.schema.js";
-import { lockEventCodeRows } from "./event-opening-balance.js";
+import { lockEventCodeRows } from "./event-code-lock.js";
 
 const childSelect = {
   id: true,

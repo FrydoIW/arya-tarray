@@ -1,18 +1,14 @@
 import { Prisma } from "@prisma/client";
-import type { openingFinancialBaselineEvidence } from "../../configuration/financial-baseline/financial-baseline.service.js";
-
-type Baseline = Awaited<ReturnType<typeof openingFinancialBaselineEvidence>>;
 const zero = new Prisma.Decimal(0);
 const add = (map: Map<string, Prisma.Decimal>, key: string, amount: Prisma.Decimal) => map.set(key, (map.get(key) ?? zero).plus(amount));
 
 /** Evidence reconciliation only. Caller supplies the report's repeatable-read transaction. */
 export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
-  baseline: Baseline; start: Date; end: Date; postingCutoff: Date; currencySupported: boolean;
+  start: Date; end: Date; postingCutoff: Date; currencySupported: boolean;
   movementFrom?: Date;
   bankFilter: boolean; allBanksMatched: boolean; matchedBankIds: Set<string>; itemEvidenceComplete: boolean;
 }) {
-  const opening = input.baseline.baseline;
-  const from = input.movementFrom ?? opening?.effectiveDate ?? input.start;
+  const from = input.movementFrom ?? input.start;
   const [events, receipts, time, campaign, overflow, transfers, itemEntries, purchases, standardAllocations, flexibleEntries] = await Promise.all([
     tx.eventCode.findMany({ select: { id: true, eventType: true } }),
     tx.bankTransaction.findMany({ where: { status: "FINALIZED", OR: [{ reconciliationExcludedAt: null }, { exclusionCategory: "VALID_BANK_ALLOCATION_EXCLUDED" }],
@@ -64,7 +60,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
   for (const row of receipts) {
     if (row.statementUpload.bankAccount.currencyCode !== "IDR") continue;
     if (row.reconciliationExcludedAt || !row.eventCodeId) { if (row.sourceType === "BANK") {
-      if (row.originalAmount.gte(0) || opening?.unassignedExpensePolicy === "UNALLOCATED") unassigned = unassigned.plus(row.originalAmount);
+      if (row.originalAmount.gte(0)) unassigned = unassigned.plus(row.originalAmount);
       else unresolvedExpense = unresolvedExpense.minus(row.originalAmount);
     } continue; }
     const id = row.eventCodeId;
@@ -133,6 +129,10 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
       issue.set(row.eventCodeId, "STANDARD_TRANSFER_LEDGER_MISMATCH");
     add(income, row.eventCodeId, row.amountDelta);
     if (row.effectiveDate >= input.start) add(periodIncome, row.eventCodeId, row.amountDelta);
+    if (row.eventCodeChildId) {
+      add(childIncome, row.eventCodeChildId, row.amountDelta);
+      if (row.effectiveDate >= input.start) add(childPeriodIncome, row.eventCodeChildId, row.amountDelta);
+    }
   }
   const itemTypes = new Set(["SOURCE_RECEIPT", "SOURCE_REVERSAL", "SOURCE_REINSTATEMENT", "OWNERSHIP_UPDATE",
     "SALE_ALLOCATION", "SALE_RELEASE", "WALLET_ALLOCATION", "WALLET_RELEASE", "CARRY_TRANSFER_OUT", "CARRY_TRANSFER_IN"]);
@@ -180,7 +180,7 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
     } else if (!["TRANSFER_IN", "TRANSFER_OUT"].includes(row.entryType)) issue.set(id, "UNKNOWN_FLEXIBLE_WALLET_TYPE");
   }
   for (const row of purchases) {
-    if (!receiptsById.has(row.bankTransactionId) && !purchaseApplied.has(row.id)) continue;
+    if ((!row.bankTransactionId || !receiptsById.has(row.bankTransactionId)) && !purchaseApplied.has(row.id)) continue;
     const applied = purchaseApplied.get(row.id) ?? zero;
     const stock = row.inventoryMovements.filter(entry => entry.createdAt < input.postingCutoff).reduce((sum, entry) => sum + entry.quantityDelta, 0);
     const stockAtBaseline = row.inventoryMovements.filter(entry => entry.createdAt < baselinePostingStart).reduce((sum, entry) => sum + entry.quantityDelta, 0);
@@ -221,21 +221,14 @@ export async function allocatedEventFunds(tx: Prisma.TransactionClient, input: {
       issue.set(id, "EVENT_SOURCE_PARTITION_MISMATCH");
     const movementVerified = input.currencySupported && !input.bankFilter && input.allBanksMatched && !issue.has(id)
       && [...(accountIds.get(id) ?? [])].every(bankId => input.matchedBankIds.has(bankId));
-    const baselineLine = opening?.lines.find(row => row.kind === "EVENT" && row.eventCodeId === id);
-    const closingVerified = movementVerified && input.baseline.status === "VERIFIED" && baselineLine != null;
     const movement = (periodIncome.get(id) ?? zero).minus(periodExpense.get(id) ?? zero);
     return { eventCodeId: id, allocatedIncome: applied.toFixed(2), expense: (expense.get(id) ?? zero).toFixed(2),
       periodIncome: (periodIncome.get(id) ?? zero).toFixed(2), periodExpense: (periodExpense.get(id) ?? zero).toFixed(2),
       wallet: held.toFixed(2), pendingAllocation: (itemReserved.get(id) ?? zero).toFixed(2), periodAllocatedMovement: movement.toFixed(2),
       periodMovementStatus: movementVerified ? "VERIFIED" as const : "UNVERIFIED" as const,
-      allocatedFundClosing: closingVerified ? baselineLine!.amount.plus(applied).minus(expense.get(id) ?? zero).toFixed(2) : null,
-      allocationStatus: closingVerified ? "VERIFIED" as const : "UNVERIFIED" as const,
       allocationReason: issue.get(id) ?? (!input.currencySupported ? "UNSUPPORTED_CURRENCY" : input.bankFilter ? "GLOBAL_EVENT_SCOPE_REQUIRED"
-        : !movementVerified ? "INCOMPLETE_BANK_EVIDENCE" : input.baseline.status !== "VERIFIED" ? input.baseline.reasonCode
-        : !baselineLine ? "EVENT_OPENING_BASELINE_MISSING" : "ALLOCATION_AND_OPENING_PROVEN") };
+        : !movementVerified ? "INCOMPLETE_BANK_EVIDENCE" : "ALLOCATION_MOVEMENT_VERIFIED") };
   });
-  const initialUnallocated = opening?.lines.find(row => row.kind === "UNALLOCATED")?.amount;
-  const unallocated = input.baseline.status === "VERIFIED" && initialUnallocated ? initialUnallocated.plus(unassigned) : null;
   return { events: result, childIncome, childPeriodIncome, childExpense, childPeriodExpense,
-    unresolvedUnassignedExpense: unresolvedExpense.toFixed(2), unallocatedFund: unallocated?.toFixed(2) ?? null };
+    unresolvedUnassignedExpense: unresolvedExpense.toFixed(2), unallocatedFund: unassigned.toFixed(2) };
 }

@@ -9,7 +9,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
 import { formatDateTime, formatMoneyInput } from "@/lib/format";
-import { EventOpeningBalanceModal } from "./EventOpeningBalanceModal";
+import { InitialProfitModal } from "./InitialProfitModal";
 import type { EventCode, EventCodeMode, EventCodeStatusFilter } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -179,7 +179,7 @@ export function EventCodeTable({
             label={row.isDraft ? "Remove draft row" : `Delete Event Code ${row.code}`}
             icon={<Trash2 size={16} />}
             variant="danger"
-            disabled={disabled || mode !== "EDIT" || Boolean(row.openingBalanceUpdatedAt) || Boolean(row.initialProfitUpdatedAt)}
+            disabled={disabled || mode !== "EDIT" || Boolean(row.initialProfitUpdatedAt)}
             onClick={() => onDelete(row.id)}
           />
         </div>
@@ -305,7 +305,7 @@ export function EventCodeTable({
           </Button>
         )}
       />
-      <EventOpeningBalanceModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
+      <InitialProfitModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
         legacy={(openingEvent?.childProfitCount ?? 0) > 0}
         onClose={() => setOpeningEvent(null)} onStage={values => {
           if (!openingEvent) return;

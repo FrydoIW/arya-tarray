@@ -7,7 +7,7 @@ import { prisma } from "../../../lib/prisma.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
 import { memberTransaction } from "../member-identity/member-transaction.js";
 import { allocatePostingSequences, assertNoUnresolvedDependencies, laterSubscriptionDependencies, lockSubscriptionsForPosting } from "./member-carry-transfer.foundation.js";
-import { lockEventCodeRows, lockEventOpeningBalancesForInternalMovement } from "../../configuration/event-code/event-opening-balance.js";
+import { lockEventCodeRows } from "../../configuration/event-code/event-code-lock.js";
 import { loadMemberCarryTransfers } from "./member-carry-transfer.repository.js";
 import { addCalendarMonthsInclusive, refreshSubscriptionStartDate, refreshSubscriptionValidity } from "./member-time-based.service.js";
 import { childConfigurationComplete, subscriptionOccupiesSlot, businessDayUtcStart, tryResolveChildSlot } from "./time-based-child-domain.js";
@@ -46,6 +46,7 @@ const destinationEventSelect = {
 
 export type CarryTransferCreateInput = {
   destinationStandardEventId?: string;
+  destinationStandardChildId?: string;
   destinationStandardWalletEventId?: string;
   destinationItemSaleEventId?: string;
   destinationSubscriptionId?: string;
@@ -152,6 +153,7 @@ export function carryTransferRequestHash(payload: {
   reason: string;
   destinationCampaignId?: string;
   destinationStandardEventId?: string;
+  destinationStandardChildId?: string;
   destinationStandardWalletEventId?: string;
   destinationItemSaleEventId?: string;
 }) {
@@ -162,6 +164,7 @@ export function carryTransferRequestHash(payload: {
       sourceFlexibleWalletId: payload.sourceFlexibleWalletId,
       destinationSubscriptionId: payload.destinationSubscriptionId,
       destinationCampaignId: payload.destinationCampaignId, destinationStandardEventId: payload.destinationStandardEventId,
+      destinationStandardChildId: payload.destinationStandardChildId,
       destinationStandardWalletEventId: payload.destinationStandardWalletEventId,
       destinationItemSaleEventId: payload.destinationItemSaleEventId,
       amount: payload.amount, reason: payload.reason })
@@ -341,7 +344,7 @@ async function replayForwardTransfer(tx: Tx, row: TransferHeader,
   };
 }
 
-async function lockTransferEventOpeningBalances(tx: Tx, subscriptionIds: string[], campaignIds: string[], standardIds: string[] = [], itemFundIds: string[] = [], flexibleWalletIds: string[] = []) {
+async function lockTransferEventCodes(tx: Tx, subscriptionIds: string[], campaignIds: string[], standardIds: string[] = [], itemFundIds: string[] = [], flexibleWalletIds: string[] = []) {
   const [subscriptions, campaigns, itemFunds, wallets] = await Promise.all([
     tx.memberEventSubscription.findMany({ where: { id: { in: subscriptionIds } }, select: { eventCodeId: true } }),
     tx.eventCampaign.findMany({ where: { id: { in: campaignIds } }, select: { eventCodeId: true } }),
@@ -352,13 +355,13 @@ async function lockTransferEventOpeningBalances(tx: Tx, subscriptionIds: string[
     ...itemFunds.flatMap(row => row.bankTransaction.eventCodeId ? [row.bankTransaction.eventCodeId] : []),
     ...wallets.map(row => row.eventCodeId)];
   await lockEventCodeRows(tx, eventIds);
-  await lockEventOpeningBalancesForInternalMovement(tx, eventIds, businessDayDateValue());
 }
 
 /** Core forward transfer. Must run inside the caller's serializable transaction. */
 export async function forwardCarryTransferRecord(tx: Tx, input: {
   memberId: string; sourceSubscriptionId?: string; sourceCampaignId?: string; sourceItemSaleFundId?: string; sourceFlexibleWalletId?: string;
   destinationSubscriptionId?: string; destinationCampaignId?: string; destinationStandardEventId?: string;
+  destinationStandardChildId?: string;
   destinationStandardWalletEventId?: string; destinationItemSaleEventId?: string;
   amount: string; reason: string; idempotencyKey: string; userId: string;
 }): Promise<CarryTransferResult> {
@@ -381,6 +384,7 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
     sourceFlexibleWalletId: input.sourceFlexibleWalletId,
     destinationSubscriptionId: input.destinationSubscriptionId,
     destinationCampaignId: input.destinationCampaignId, destinationStandardEventId: input.destinationStandardEventId,
+    destinationStandardChildId: input.destinationStandardChildId,
     destinationStandardWalletEventId: input.destinationStandardWalletEventId,
     destinationItemSaleEventId: input.destinationItemSaleEventId,
     amount: centsToDecimal(amountCents), reason });
@@ -389,7 +393,7 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
   const existing = await tx.memberEventCarryTransfer.findUnique({ where: { idempotencyKey }, select: transferHeaderSelect });
   if (existing) return replayForwardTransfer(tx, existing, { memberId: input.memberId, requestHash });
 
-  await lockTransferEventOpeningBalances(tx,
+  await lockTransferEventCodes(tx,
     [input.sourceSubscriptionId, input.destinationSubscriptionId].filter((id): id is string => Boolean(id)),
     [input.sourceCampaignId, input.destinationCampaignId].filter((id): id is string => Boolean(id)),
     [input.destinationStandardEventId, input.destinationStandardWalletEventId, input.destinationItemSaleEventId].filter((id): id is string => Boolean(id)),
@@ -476,13 +480,24 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
 
   if (input.destinationStandardEventId) {
     await requireCarryOperator(tx, input.userId);
-    if (!sourceFlexibleWallet || sourceFlexibleWallet.walletType !== "STANDARD"
-      || sourceFlexibleWallet.eventCodeId !== input.destinationStandardEventId)
-      throw new HttpError(409, "Allocate STANDARD donation from unused balance in the same STANDARD wallet.");
-    const target = await tx.eventCode.findUnique({ where: { id: input.destinationStandardEventId } });
-    if (!target || target.eventType !== "STANDARD" || !target.activeFlag || target.openingBalance == null
-      || !target.openingBalanceDate || target.openingBalanceDate > businessDayDateValue())
-      throw new HttpError(409, "STANDARD destination must be active with a configured effective opening.");
+    const target = await tx.eventCode.findUnique({ where: { id: input.destinationStandardEventId },
+      include: { children: { where: { standaloneItem: false }, select: { id: true, activeFlag: true } } } });
+    if (!target || target.eventType !== "STANDARD" || !target.activeFlag)
+      throw new HttpError(409, "STANDARD destination must be active.");
+    // One-step donation from any carry source. When the Event Code has Children the
+    // donation must name one of them; a single active Child is auto-selected.
+    let destinationChildId: string | null = null;
+    if (target.children.length) {
+      const active = target.children.filter(child => child.activeFlag);
+      const chosen = input.destinationStandardChildId
+        ? target.children.find(child => child.id === input.destinationStandardChildId)
+        : active.length === 1 ? active[0] : undefined;
+      if (!chosen || !chosen.activeFlag)
+        throw new HttpError(400, "Choose an active Child of this STANDARD Event Code for the donation.");
+      destinationChildId = chosen.id;
+    } else if (input.destinationStandardChildId) {
+      throw new HttpError(400, "This STANDARD Event Code has no Children.");
+    }
     const created = await tx.memberEventCarryTransfer.create({ data: {
       memberId: input.memberId, sourceSubscriptionId: source?.id ?? null, sourceCampaignId: sourceCampaign?.id ?? null,
       sourceItemSaleFundId: sourceItemSaleFund?.id ?? null, sourceFlexibleWalletId: sourceFlexibleWallet?.id ?? null,
@@ -491,8 +506,8 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
       destinationDurationMonthsSnapshot: 0, createdById: input.userId
     }, select: transferHeaderSelect });
     await postSource(created.id, created.effectiveDate);
-    await tx.standardFundAllocation.create({ data: { eventCodeId: target.id, memberId: input.memberId,
-      carryTransferId: created.id, amountDelta: created.amount, effectiveDate: created.effectiveDate,
+    await tx.standardFundAllocation.create({ data: { eventCodeId: target.id, eventCodeChildId: destinationChildId,
+      memberId: input.memberId, carryTransferId: created.id, amountDelta: created.amount, effectiveDate: created.effectiveDate,
       reason, createdById: input.userId } });
     return replayForwardTransfer(tx, created, { memberId: input.memberId, requestHash });
   }
@@ -714,7 +729,7 @@ export async function reverseCarryTransferRecord(tx: Tx, input: {
 
   const found = await tx.memberEventCarryTransfer.findUnique({ where: { id: input.transferId }, select: transferHeaderSelect });
   if (!found || found.memberId !== input.memberId) throw new HttpError(404, "Carry Transfer was not found for this Member.");
-  await lockTransferEventOpeningBalances(tx,
+  await lockTransferEventCodes(tx,
     [found.sourceSubscriptionId, found.destinationSubscriptionId].filter((id): id is string => Boolean(id)),
     [found.sourceCampaignId, found.destinationCampaignId].filter((id): id is string => Boolean(id)),
     [found.sourceStandardEventId, found.destinationStandardEventId].filter((id): id is string => Boolean(id)),
@@ -807,7 +822,8 @@ export async function reverseCarryTransferRecord(tx: Tx, input: {
     else if (original.sourceFlexibleWalletId) await postFlexibleWallet(tx, { walletId: original.sourceFlexibleWalletId,
       memberId: original.memberId, transferId: reversal.id, amount: original.amount, direction: "IN",
       effectiveDate: reversal.effectiveDate, reversesTransferId: original.id, reason, userId: input.userId });
-    await tx.standardFundAllocation.create({ data: { eventCodeId: allocation.eventCodeId, memberId: original.memberId,
+    await tx.standardFundAllocation.create({ data: { eventCodeId: allocation.eventCodeId,
+      eventCodeChildId: allocation.eventCodeChildId, memberId: original.memberId,
       carryTransferId: reversal.id, amountDelta: original.amount.negated(), effectiveDate: reversal.effectiveDate, reason, createdById: input.userId } });
     await tx.memberEventCarryTransfer.update({ where: { id: original.id }, data: { status: "REVERSED", reversedAt: new Date(), reversedById: input.userId } });
     return replayReversal(tx, reversal, { memberId: input.memberId, transferId: original.id, requestHash });

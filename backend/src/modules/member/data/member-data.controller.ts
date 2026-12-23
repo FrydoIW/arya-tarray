@@ -100,3 +100,14 @@ export async function reverseCarryTransfer(req: Request, res: Response) {
   const { memberId, transferId } = schema.carryTransferReverseParamsSchema.parse(req.params);
   res.json(await executeCarryTransferReversal(memberId, transferId, schema.carryTransferReverseSchema.parse(req.body), req.auth!.userId));
 }
+export async function buyItemWithWallet(req: Request, res: Response) {
+  const { memberId } = schema.memberDataParamsSchema.parse(req.params);
+  const { buyItemWithWallet } = await import("../../item-sale/member-wallet-purchase.service.js");
+  res.json(await buyItemWithWallet({ memberId, ...schema.walletPurchaseSchema.parse(req.body), userId: req.auth!.userId }));
+}
+export async function reverseWalletPurchase(req: Request, res: Response) {
+  const { memberId, purchaseId } = schema.walletPurchaseReverseParamsSchema.parse(req.params);
+  const { reverseWalletPurchase } = await import("../../item-sale/member-wallet-purchase.service.js");
+  res.json(await reverseWalletPurchase({ memberId, purchaseId,
+    reason: schema.walletPurchaseReverseSchema.parse(req.body).reason, userId: req.auth!.userId }));
+}

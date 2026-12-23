@@ -1,10 +1,8 @@
 import { allocatedEventFunds } from "./allocated-event-fund.service.js";
-import { openingFinancialBaselineEvidence } from "../../configuration/financial-baseline/financial-baseline.service.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import { currentBusinessDayValue, currentBusinessMonthValue } from "../../../lib/business-time.js";
 import { resolvePeriod } from "../../../lib/period.js";
-import { loadEventFinancialBalances } from "../../configuration/event-code/event-opening-balance.js";
 import { unresolvedExcludedBankMovement, excludedBankMovement, finalizedBankMovement, manualBusinessMovement, observedBankMovement, pendingBankMovement } from "../../configuration/bank-account/bank-movement-policy.js";
 import type { FinancialIntegrityQuery } from "./transaction-inquiry.schema.js";
 import { latestAvailableStatement, verifyStatementCoverage, type StatementCoverageRow } from "./bank-statement-coverage.js";
@@ -138,9 +136,8 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     const currencies = await tx.bankAccount.findMany({ select: { currencyCode: true }, distinct: ["currencyCode"] });
     const eventCurrencySupported = currencies.every(row => row.currencyCode === "IDR");
     const events = await tx.eventCode.findMany({ select: { id: true, code: true, eventName: true, eventType: true,
-      activeFlag: true, openingBalance: true, openingBalanceDate: true }, orderBy: [{ code: "asc" }, { eventName: "asc" }] });
+      activeFlag: true }, orderBy: [{ code: "asc" }, { eventName: "asc" }] });
     const eventIds = events.map(row => row.id);
-    const gross = eventCurrencySupported && eventIds.length ? await loadEventFinancialBalances(tx, eventIds, period.start, endInclusive) : [];
     const eventSums = eventCurrencySupported && eventIds.length ? await tx.$queryRaw<EventSum[]>`
       SELECT bt.event_code_id AS eventCodeId,
         COALESCE(SUM(CASE WHEN bt.source_type = 'BANK' AND bt.original_amount > 0 THEN bt.original_amount ELSE 0 END),0) AS bankCredit,
@@ -152,10 +149,8 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
         AND bt.transaction_date < ${period.end} AND bt.status = 'FINALIZED'
         AND bt.reconciliation_excluded_at IS NULL AND bs.status <> 'WITHDRAWN'
       GROUP BY bt.event_code_id` : [];
-    const grossById = new Map(gross.map(row => [row.eventCodeId, row]));
     const eventSumById = new Map(eventSums.map(row => [row.eventCodeId, row]));
-    // These ledger figures are allocation evidence, not an independently verified
-    // closing fund. In particular, an Event opening balance has no wallet baseline.
+    // Ledger figures are allocation evidence, separate from bank cash.
     const timeEntries = await tx.memberEventBalanceLedger.findMany({ where: {
       entryStatus: "ACTIVE", effectiveDate: { lt: period.end }
     }, select: { entryType: true, amountDelta: true, effectiveDate: true,
@@ -283,15 +278,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     const flexibleStandardBalance = flexibleStandardEntries.reduce((sum, row) => sum.plus(row.amountDelta), zero);
     const itemWallet = itemEvidenceComplete
       ? [...itemBalances.values()].reduce((sum, value) => sum.plus(value), flexibleItemBalance) : null;
-    const structuredBaseline = await openingFinancialBaselineEvidence(tx, period.start);
-    const openingAligned = !input.bankAccountId && eventCurrencySupported && accounts.length > 0 && accounts.every(row =>
-      row.currencyCode === "IDR" && row.openingBalance != null && row.openingBalanceDate != null
-      && row.openingBalanceDate.getTime() === period.start.getTime() - 86_400_000)
-      && events.every(row => row.openingBalance != null && row.openingBalanceDate?.getTime() === period.start.getTime());
-    const openingUnresolved = openingAligned
-      ? accounts.reduce((sum, row) => sum.plus(row.openingBalance!), zero)
-        .minus(events.reduce((sum, row) => sum.plus(row.openingBalance!), zero)).toFixed(2) : null;
-    const allocationProof = await allocatedEventFunds(tx, { baseline: structuredBaseline,
+    const allocationProof = await allocatedEventFunds(tx, {
       start: period.start, end: period.end, postingCutoff, currencySupported: eventCurrencySupported,
       bankFilter: Boolean(input.bankAccountId), allBanksMatched: bank.length > 0 && bank.every(row => row.status === "MATCHED"),
       matchedBankIds: new Set(bank.filter(row => row.status === "MATCHED").map(row => row.bankAccountId)),
@@ -345,55 +332,28 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     const eventProfit = await getEventProfitReportInSnapshot(tx, { periodMode: "CUSTOM",
       from: period.start.toISOString().slice(0, 10), to: endInclusive.toISOString().slice(0, 10) }, cutoff.at);
     const event = events.map(row => {
-      const financial = grossById.get(row.id);
       const sum = eventSumById.get(row.id);
-      // STANDARD has no wallet or internal transfer posting path. A zero
-      // allocated opening and fully matched global bank evidence make this
-      // narrow subset independently calculable from finalized direct rows.
-      const standardVerified = row.eventType === "STANDARD" && !input.bankAccountId
-        && eventCurrencySupported && row.openingBalance?.equals(zero) === true
-        && row.openingBalanceDate?.getTime() === period.start.getTime()
-        && bank.length > 0 && bank.every(account => account.status === "MATCHED")
-        && (sum?.manualCredit ?? zero).equals(zero) && (sum?.manualDebit ?? zero).equals(zero)
-        && (transferIn.get(row.id) ?? zero).equals(zero) && (transferOut.get(row.id) ?? zero).equals(zero);
-      const allocationReason = standardVerified ? "Finalized direct STANDARD bank receipts and expenses; zero allocated opening, complete statement coverage, no manual or internal movement."
-        : !eventCurrencySupported ? "Event Opening Balance has no currency dimension; mixed-currency event fund cannot be verified."
-        : row.eventType !== "STANDARD" ? `${row.eventType} allocation and wallet ledger composition is not independently reconciled to the opening baseline.`
-        : input.bankAccountId ? "Event fund is global and cannot be verified from one bank-account filter."
-        : row.openingBalance == null || row.openingBalanceDate == null ? "Allocated opening baseline is not configured."
-        : "STANDARD verification requires a zero opening at period start, complete matched bank evidence, and no manual or internal movement.";
       return { eventCodeId: row.id, code: row.code, eventName: row.eventName, eventType: row.eventType,
-        active: row.activeFlag, openingBalance: row.openingBalance?.toFixed(2) ?? null,
-        openingBalanceDate: day(row.openingBalanceDate), openingStatus: eventCurrencySupported ? financial?.status ?? "UNCONFIGURED" : "UNVERIFIED_CURRENCY",
+        active: row.activeFlag,
         grossBankCredit: eventCurrencySupported ? money(sum?.bankCredit) : null,
         grossBankDebit: eventCurrencySupported ? money(sum?.bankDebit) : null,
         manualCredit: eventCurrencySupported ? money(sum?.manualCredit) : null,
         manualDebit: eventCurrencySupported ? money(sum?.manualDebit) : null,
-        grossAttributedClosing: financial?.closingBalance ?? null,
         allocatedActivityEvidence: eventCurrencySupported ? row.eventType === "TIME_BASED"
           ? money(timeCoverage.get(row.id)) : row.eventType === "CAMPAIGN"
             ? money(campaignApplied.get(row.id)) : row.eventType === "STANDARD"
               ? money(sum?.bankCredit) : null : null,
         internalTransferIn: eventCurrencySupported ? money(transferIn.get(row.id)) : null,
         internalTransferOut: eventCurrencySupported ? money(transferOut.get(row.id)) : null,
-        allocatedFundClosing: standardVerified ? (sum?.bankCredit ?? zero).minus(sum?.bankDebit ?? zero).toFixed(2) : null,
-        allocationStatus: standardVerified ? "VERIFIED" as const : "UNVERIFIED" as const,
-        allocationReason,
-        ...(structuredBaseline.baseline ? proofByEvent.get(row.id) : {}),
+        allocationReason: proofByEvent.get(row.id)?.allocationReason ?? "NO_ALLOCATION_EVIDENCE",
+        allocatedIncome: proofByEvent.get(row.id)?.allocatedIncome ?? null,
+        expense: proofByEvent.get(row.id)?.expense ?? null,
+        wallet: proofByEvent.get(row.id)?.wallet ?? null,
+        pendingAllocation: proofByEvent.get(row.id)?.pendingAllocation ?? null,
         periodAllocatedMovement: proofByEvent.get(row.id)?.periodAllocatedMovement ?? null,
         periodMovementStatus: proofByEvent.get(row.id)?.periodMovementStatus ?? "UNVERIFIED" };
     });
 
-    const partitionComplete = structuredBaseline.status === "VERIFIED" && !input.bankAccountId && eventCurrencySupported
-      && event.every(row => row.allocationStatus === "VERIFIED") && bank.every(row => row.status === "MATCHED")
-      && allocationProof.unallocatedFund != null && itemWallet != null && allocationProof.unresolvedUnassignedExpense === "0.00";
-    const accounted = partitionComplete ? event.reduce((sum, row) => sum.plus(row.allocatedFundClosing!), zero)
-      .plus(timeWallet).plus(campaignWallet).plus(itemWallet!).plus(flexibleStandardBalance).plus(allocationProof.unallocatedFund!)
-      .plus(event.reduce((sum, row) => sum.plus(("pendingAllocation" in row ? row.pendingAllocation : null) ?? zero), zero)) : null;
-    const partitionDifference = accounted ? bank.reduce((sum, row) => sum.plus(row.calculatedClosing!), zero).minus(accounted) : null;
-    const financialPartition = { accountedFund: accounted?.toFixed(2) ?? null,
-      unallocatedFund: allocationProof.unallocatedFund, unresolvedUnassignedExpense: allocationProof.unresolvedUnassignedExpense, difference: partitionDifference?.toFixed(2) ?? null,
-      status: partitionComplete && partitionDifference!.equals(zero) ? "VERIFIED" : "UNVERIFIED" };
     const exceptionRows = await tx.$queryRaw<ExceptionSum[]>`
       SELECT ba.currency_code AS currencyCode,
         COALESCE(SUM(CASE WHEN bt.source_type = 'BANK' AND bt.status = 'FINALIZED' AND bt.reconciliation_excluded_at IS NULL
@@ -446,16 +406,7 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
     return { reportKind: "FINANCIAL_INTEGRITY_PREVIEW", completeness: "PARTIAL", generatedAt: new Date().toISOString(),
       dataCutoff: cutoff.at.toISOString(), period: { from: day(period.start), to: day(endInclusive) },
       bankAccountFilter: input.bankAccountId ?? null, bank,
-      structuredBaseline, financialPartition, businessMovement, eventProfit,
-      event, openingDiscrepancy: {
-        amount: structuredBaseline.status === "VERIFIED" ? "0.00" : openingUnresolved,
-        status: structuredBaseline.status,
-        scope: "GLOBAL_IDR",
-        verifiedUnallocatedOpening: structuredBaseline.status === "VERIFIED"
-          ? structuredBaseline.baseline!.lines.find(line => line.kind === "UNALLOCATED")!.amount.toFixed(2) : null,
-        reason: structuredBaseline.status === "VERIFIED"
-          ? "Approved global IDR opening composition proves allocated funds, empty opening wallets and explicitly evidenced unallocated funds."
-          : "Bank opening minus allocated Event opening; unresolved historical wallet and other opening obligations require evidence." },
+      businessMovement, eventProfit, event,
       wallet: { status: "PARTIAL" as const, timeBasis: "RESTATED_EFFECTIVE_DATE" as const,
         timeBasedEvidence: eventCurrencySupported ? money(timeWallet) : null,
         campaignEvidence: eventCurrencySupported ? money(campaignWallet) : null,
@@ -488,10 +439,10 @@ export async function getFinancialIntegrityPreview(input: FinancialIntegrityQuer
           bank: row.statementUpload.bankAccount, statementFile: row.statementUpload.fileName,
           approvalStatus: row.statementUpload.approval?.status ?? null,
           correctionStatus: row.statementUpload.correctionProposals[0]?.status ?? null })) },
-      notes: ["Gross attributed closing includes finalized manual adjustments and is not allocated event fund.",
+      notes: ["Event movement and wallet evidence are separate from bank cash.",
         "TIME_BASED and CAMPAIGN wallet figures are restated effective-date ledger evidence; ITEM_SALE is posting-time evidence. Do not add these to gross bank receipts.",
         "Bank reconciliation excludes manual adjustments; excluded source rows remain visible as evidence.",
-        "Global event amounts are unavailable when any bank account has a non-IDR currency, because Event Opening Balance has no currency dimension.",
+        "Global IDR event amounts are unavailable when the bank scope mixes currencies.",
         "A regenerated historical report reflects currently approved corrections, not an archived prior PDF."] };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 }

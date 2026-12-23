@@ -149,9 +149,6 @@ model User {
 
   standardAllocationActions StandardFundAllocation[]
 
-  financialBaselinesCreated FinancialBaseline[] @relation("FinancialBaselineMaker")
-  financialBaselinesDecided FinancialBaseline[] @relation("FinancialBaselineChecker")
-  financialBaselineActions FinancialBaselineAudit[]
 
   registeredMembers                        Member[]                           @relation("MemberRegisteredBy")
   createdMembers                           Member[]                           @relation("MemberCreatedBy")
@@ -215,7 +212,6 @@ model User {
   updatedRoles                        Role[]                             @relation("RoleUpdatedBy")
   createdEventCodes                   EventCode[]                        @relation("EventCodeCreatedBy")
   updatedEventCodes                   EventCode[]                        @relation("EventCodeUpdatedBy")
-  eventOpeningBalanceChanges          EventOpeningBalanceHistory[]      @relation("EventOpeningBalanceChangedBy")
   eventInitialProfitChanges            EventInitialProfitHistory[]       @relation("EventInitialProfitChangedBy")
   eventChildInitialProfitChanges       EventChildInitialProfitHistory[]
   createdBankAccounts                 BankAccount[]                      @relation("BankAccountCreatedBy")
@@ -314,7 +310,6 @@ model EventCode {
   standardCarryDestinations MemberEventCarryTransfer[] @relation("CarryStandardDestination")
   standardAllocations StandardFundAllocation[]
 
-  financialBaselineLines FinancialBaselineLine[]
 
   id          String   @id @default(uuid()) @map("event_code_id") @db.Char(36)
   code        String   @db.Char(3)
@@ -322,10 +317,6 @@ model EventCode {
   category    String?  @db.VarChar(50)
   eventType   String   @default("STANDARD") @map("event_type") @db.VarChar(20)
   description String?  @db.VarChar(500)
-  openingBalance Decimal? @map("opening_balance") @db.Decimal(19, 2)
-  openingBalanceDate DateTime? @map("opening_balance_date") @db.Date
-  openingBalanceRemark String? @map("opening_balance_remark") @db.VarChar(1000)
-  openingBalanceLockedAt DateTime? @map("opening_balance_locked_at") @db.DateTime(3)
   initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
   lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
   initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
@@ -346,31 +337,10 @@ model EventCode {
   timeRule                EventTimeRule?
   memberSubscriptions     MemberEventSubscription[]
   itemSalePurchases       ItemSalePurchase[]
-  openingBalanceHistory   EventOpeningBalanceHistory[]
   initialProfitHistory    EventInitialProfitHistory[]
 
   @@index([eventType], map: "idx_event_code_type")
   @@map("arya_event_code")
-}
-
-model EventOpeningBalanceHistory {
-  id String @id @default(uuid()) @map("event_opening_balance_history_id") @db.Char(36)
-  eventCodeId String @map("event_code_id") @db.Char(36)
-  beforeBalance Decimal? @map("before_balance") @db.Decimal(19, 2)
-  afterBalance Decimal? @map("after_balance") @db.Decimal(19, 2)
-  beforeDate DateTime? @map("before_date") @db.Date
-  afterDate DateTime? @map("after_date") @db.Date
-  beforeRemark String? @map("before_remark") @db.VarChar(1000)
-  afterRemark String? @map("after_remark") @db.VarChar(1000)
-  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
-  changedById String @map("changed_by") @db.Char(36)
-
-  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_opening_history_event")
-  changedBy User @relation("EventOpeningBalanceChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_opening_history_user")
-
-  @@index([eventCodeId, changedAt], map: "idx_event_opening_history_event_time")
-  @@index([changedById], map: "idx_event_opening_history_user")
-  @@map("arya_event_opening_balance_history")
 }
 
 model EventInitialProfitHistory {
@@ -488,6 +458,7 @@ model EventCodeChild {
   itemSaleConfig             ItemSaleConfig?
   itemSalePurchases          ItemSalePurchase[]
   itemSaleInventoryMovements ItemSaleInventoryMovement[]
+  standardFundAllocations    StandardFundAllocation[]
 
   @@unique([eventCodeId, childCode], map: "uk_event_code_child_parent_code")
   @@unique([id, eventCodeId], map: "uk_event_code_child_id_parent")
@@ -561,7 +532,8 @@ model ItemSaleConfig {
 model ItemSalePurchase {
   flexibleWalletEntries MemberFlexibleWalletEntry[]
   id                    String    @id @default(uuid()) @map("item_sale_purchase_id") @db.Char(36)
-  bankTransactionId     String    @unique(map: "uk_item_sale_purchase_transaction") @map("bank_transaction_id") @db.Char(36)
+  bankTransactionId     String?   @unique(map: "uk_item_sale_purchase_transaction") @map("bank_transaction_id") @db.Char(36)
+  walletPurchaseKey     String?   @unique(map: "uq_item_sale_wallet_purchase_key") @map("wallet_purchase_key") @db.VarChar(191)
   eventCodeId           String    @map("event_code_id") @db.Char(36)
   eventCodeChildId      String    @map("event_code_child_id") @db.Char(36)
   memberIdentityId      String?   @map("member_identity_id") @db.Char(36)
@@ -583,7 +555,7 @@ model ItemSalePurchase {
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
   updatedById           String    @map("updated_by") @db.Char(36)
 
-  bankTransaction    BankTransaction             @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_transaction")
+  bankTransaction    BankTransaction?            @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_transaction")
   eventCode          EventCode                   @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_event")
   eventCodeChild     EventCodeChild              @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_child_parent")
   memberIdentity     MemberIdentity?             @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_identity")
@@ -1093,7 +1065,6 @@ model MemberEventCampaignParticipation {
 }
 
 model BankAccount {
-  financialBaselineLines FinancialBaselineLine[]
 
   id                     String    @id @default(uuid()) @map("bank_account_id") @db.Char(36)
   bankCode               String    @map("bank_code") @db.VarChar(30)
@@ -1489,71 +1460,10 @@ model ApprovalConfigApprover {
   @@map("arya_approval_config_approver")
 }
 
-model FinancialBaseline {
-  unassignedExpensePolicy String @default("UNRESOLVED") @map("unassigned_expense_policy") @db.VarChar(20)
-
-  supersedesId String? @map("supersedes_id") @db.Char(36)
-  supersedes FinancialBaseline? @relation("BaselineVersion", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  successors FinancialBaseline[] @relation("BaselineVersion")
-
-  id String @id @default(uuid()) @map("financial_baseline_id") @db.Char(36)
-  effectiveDate DateTime @map("effective_date") @db.Date
-  currencyCode String @map("currency_code") @db.Char(3)
-  status String @default("PENDING") @db.VarChar(20)
-  approvedScope String? @unique(map: "uq_financial_baseline_scope") @map("approved_scope") @db.VarChar(40)
-  idempotencyKey String @unique(map: "uq_financial_baseline_request") @map("idempotency_key") @db.VarChar(100)
-  requestHash String @map("request_hash") @db.Char(64)
-  evidenceReference String @map("evidence_reference") @db.VarChar(1000)
-  remark String @db.VarChar(1000)
-  sourceSnapshot Json @map("source_snapshot")
-  approverSnapshot Json @map("approver_snapshot")
-  createdById String @map("created_by") @db.Char(36)
-  decidedById String? @map("decided_by") @db.Char(36)
-  decidedAt DateTime? @map("decided_at") @db.DateTime(3)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdBy User @relation("FinancialBaselineMaker", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  decidedBy User? @relation("FinancialBaselineChecker", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  lines FinancialBaselineLine[]
-  audit FinancialBaselineAudit[]
-  @@index([currencyCode, effectiveDate, status], map: "idx_financial_baseline_date")
-  @@map("arya_financial_baseline")
-}
-
-model FinancialBaselineLine {
-  id String @id @default(uuid()) @map("financial_baseline_line_id") @db.Char(36)
-  baselineId String @map("financial_baseline_id") @db.Char(36)
-  kind String @db.VarChar(30)
-  amount Decimal @db.Decimal(20, 2)
-  bankAccountId String? @map("bank_account_id") @db.Char(36)
-  eventCodeId String? @map("event_code_id") @db.Char(36)
-  baseline FinancialBaseline @relation(fields: [baselineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  eventCode EventCode? @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  @@index([baselineId], map: "idx_financial_baseline_line")
-  @@index([bankAccountId], map: "idx_financial_baseline_bank")
-  @@index([eventCodeId], map: "idx_financial_baseline_event")
-  @@map("arya_financial_baseline_line")
-}
-
-model FinancialBaselineAudit {
-  id String @id @default(uuid()) @map("financial_baseline_audit_id") @db.Char(36)
-  baselineId String @map("financial_baseline_id") @db.Char(36)
-  action String @db.VarChar(20)
-  actorId String @map("actor_id") @db.Char(36)
-  reason String @db.VarChar(1000)
-  beforeStatus String? @map("before_status") @db.VarChar(20)
-  afterStatus String @map("after_status") @db.VarChar(20)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  baseline FinancialBaseline @relation(fields: [baselineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  @@index([baselineId, createdAt], map: "idx_financial_baseline_audit")
-  @@index([actorId], map: "idx_financial_baseline_actor")
-  @@map("arya_financial_baseline_audit")
-}
-
 model StandardFundAllocation {
   id String @id @default(uuid()) @map("standard_fund_allocation_id") @db.Char(36)
   eventCodeId String @map("event_code_id") @db.Char(36)
+  eventCodeChildId String? @map("event_code_child_id") @db.Char(36)
   memberId String @map("member_id") @db.Char(36)
   carryTransferId String @unique(map: "uq_standard_fund_transfer") @map("carry_transfer_id") @db.Char(36)
   amountDelta Decimal @map("amount_delta") @db.Decimal(20,2)
@@ -1562,10 +1472,12 @@ model StandardFundAllocation {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   createdById String @map("created_by") @db.Char(36)
   eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventCodeChild EventCodeChild? @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_standard_fund_allocation_child_parent")
   member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   carryTransfer MemberEventCarryTransfer @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@index([eventCodeId,effectiveDate],map: "idx_standard_fund_date")
+  @@index([eventCodeChildId,eventCodeId],map: "idx_standard_fund_child_parent")
   @@map("arya_standard_fund_allocation")
 }
 
