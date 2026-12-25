@@ -19,6 +19,8 @@ const NAV_PAGES = [
   { menuCode: "MONITORING_DASHBOARD", menuName: "Dashboard", route: "/dashboard", parent: "MONITORING", displayOrder: 10 },
   { menuCode: "MONITORING_TIME_BASED", menuName: "Time Based Monitoring", route: "/monitoring/time-based", parent: "MONITORING", displayOrder: 20 },
   { menuCode: "MONITORING_CAMPAIGN", menuName: "Campaign Monitoring", route: "/monitoring/campaign", parent: "MONITORING", displayOrder: 30 },
+  { menuCode: "MONITORING_STANDARD", menuName: "Standard Monitoring", route: "/monitoring/standard", parent: "MONITORING", displayOrder: 40 },
+  { menuCode: "MONITORING_ITEM_SALE", menuName: "Item Sale Monitoring", route: "/monitoring/item-sale", parent: "MONITORING", displayOrder: 50 },
   { menuCode: "RECON_STATEMENT_UPLOAD", menuName: "Statement Upload", route: "/reconciliation/statement-upload", parent: "RECONCILIATION", displayOrder: 10 },
   { menuCode: "RECON_EDIT_INCOME", menuName: "Edit Income", route: "/reconciliation/edit-income", parent: "RECONCILIATION", displayOrder: 20 },
   { menuCode: "RECON_TRANSACTION_INQUIRY", menuName: "Transaction Inquiry", route: "/reconciliation/transaction-inquiry", parent: "RECONCILIATION", displayOrder: 30 },

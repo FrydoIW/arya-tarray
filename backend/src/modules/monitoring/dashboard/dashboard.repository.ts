@@ -125,57 +125,73 @@ export async function loadDashboardTrendMonth(range: DashboardPeriodRange) {
   };
 }
 
+const finalizedExpenseWhere = (range: DashboardPeriodRange): Prisma.BankTransactionWhereInput => ({
+  AND: [
+    transactionPeriodWhere(range),
+    { status: "FINALIZED", originalAmount: { lt: 0 }, eventCodeId: { not: null } }
+  ]
+});
+
 export async function loadTopFinalEvents(range: DashboardPeriodRange) {
-  const groups = await prisma.bankTransaction.groupBy({
-    by: ["eventCodeId"],
-    where: {
-      AND: [
-        transactionPeriodWhere(range),
-        officialDonationTransactionWhere()
-      ]
-    },
-    _count: { _all: true },
-    _sum: { originalAmount: true },
-    orderBy: { _sum: { originalAmount: "desc" } }
-  });
+  const incomeWhere = {
+    AND: [
+      transactionPeriodWhere(range),
+      officialDonationTransactionWhere()
+    ]
+  };
+  const expenseWhere = finalizedExpenseWhere(range);
+  const [groups, childGroups, expenseGroups, childExpenseGroups] = await Promise.all([
+    prisma.bankTransaction.groupBy({
+      by: ["eventCodeId"],
+      where: incomeWhere,
+      _count: { _all: true },
+      _sum: { originalAmount: true },
+      orderBy: { _sum: { originalAmount: "desc" } }
+    }),
+    prisma.bankTransaction.groupBy({
+      by: ["eventCodeChildId"],
+      where: { AND: [incomeWhere, { eventCodeChildId: { not: null } }] },
+      _count: { _all: true },
+      _sum: { originalAmount: true },
+      orderBy: { _sum: { originalAmount: "desc" } }
+    }),
+    prisma.bankTransaction.groupBy({
+      by: ["eventCodeId"],
+      where: expenseWhere,
+      _count: { _all: true },
+      _sum: { originalAmount: true }
+    }),
+    prisma.bankTransaction.groupBy({
+      by: ["eventCodeChildId"],
+      where: { AND: [expenseWhere, { eventCodeChildId: { not: null } }] },
+      _count: { _all: true },
+      _sum: { originalAmount: true }
+    })
+  ]);
 
-  const childGroups = await prisma.bankTransaction.groupBy({
-    by: ["eventCodeChildId"],
-    where: {
-      AND: [
-        transactionPeriodWhere(range),
-        officialDonationTransactionWhere(),
-        { eventCodeChildId: { not: null } }
-      ]
-    },
-    _count: { _all: true },
-    _sum: { originalAmount: true },
-    orderBy: { _sum: { originalAmount: "desc" } }
-  });
-
-  const ids = groups
+  const ids = [...groups, ...expenseGroups]
     .map((group) => group.eventCodeId)
     .filter((value): value is string => Boolean(value));
-  const childIds = childGroups
+  const childIds = [...childGroups, ...childExpenseGroups]
     .map((group) => group.eventCodeChildId)
     .filter((value): value is string => Boolean(value));
 
   const [eventCodes, children] = await Promise.all([
     ids.length
       ? prisma.eventCode.findMany({
-          where: { id: { in: ids } },
+          where: { id: { in: [...new Set(ids)] } },
           select: { id: true, code: true, eventName: true, category: true }
         })
       : Promise.resolve([]),
     childIds.length
       ? prisma.eventCodeChild.findMany({
-          where: { id: { in: childIds } },
+          where: { id: { in: [...new Set(childIds)] } },
           select: { id: true, eventCodeId: true, childCode: true, childName: true }
         })
       : Promise.resolve([])
   ]);
 
-  return { groups, childGroups, eventCodes, children };
+  return { groups, childGroups, expenseGroups, childExpenseGroups, eventCodes, children };
 }
 
 export async function loadDashboardItemSales(range: DashboardPeriodRange) {

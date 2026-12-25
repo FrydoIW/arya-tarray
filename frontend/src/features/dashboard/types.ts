@@ -70,18 +70,21 @@ export interface DashboardSummary {
     category: string;
     transactionCount: number;
     totalAmount: string;
+    expenseAmount: string;
     events: Array<{
       eventCodeId: string;
       code: string;
       eventName: string;
       transactionCount: number;
       totalAmount: string;
+      expenseAmount: string;
       children: Array<{
         eventCodeChildId: string;
         childCode: string;
         childName: string;
         transactionCount: number;
         totalAmount: string;
+        expenseAmount: string;
       }>;
     }>;
   }>;

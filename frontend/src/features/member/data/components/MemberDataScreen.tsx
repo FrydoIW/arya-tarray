@@ -39,6 +39,7 @@ export function MemberDataScreen() {
     { key: "registrationSource", header: "Sumber", render: row => <span className={styles.source}>{row.registrationSource === "STATEMENT" ? "Statement" : "Manual"}</span> },
     { key: "identityCount", header: "Identitas", align: "center" },
     { key: "lifetimeDonation", header: "Lifetime Donation", align: "right", minWidth: "150px", render: row => <div className={`${styles.name} ${styles.amountCell}`}><strong>{formatMoney(row.lifetimeDonation)}</strong><small>{row.lifetimeTransactions} transaksi</small></div> },
+    { key: "carryTotal", header: "Carry", align: "right", minWidth: "130px", render: row => <div className={`${styles.name} ${styles.amountCell}`}><strong>{!row.carryTotal || row.carryTotal === "0.00" ? "0" : formatMoney(row.carryTotal)}</strong></div> },
     { key: "activeFlag", header: "Status", render: row => <StatusBadge active={row.activeFlag} activeLabel="Aktif" inactiveLabel="Nonaktif" /> },
     { key: "registeredAt", header: "Terdaftar", minWidth: "120px", render: row => formatDate(row.registeredAt) },
     { key: "action", header: "Aksi", minWidth: canMutate ? "220px" : "104px", render: row => <div className={styles.compactActions}>
@@ -99,7 +100,7 @@ export function MemberDataScreen() {
       <Button variant="outline" icon={<RefreshCw size={15} />} onClick={state.reload} disabled={state.loading}>Muat ulang</Button>
     </div>}>
       <DataTable rows={state.workspace.rows} columns={columns} rowKey={row => row.memberId} loading={state.loading}
-        loadingText="Memuat data donatur…" emptyState={{ title: "Belum ada donatur", description: "Sesuaikan filter atau registrasikan donatur terlebih dahulu." }} minWidth="1580px"
+        loadingText="Memuat data donatur…" emptyState={{ title: "Belum ada donatur", description: "Sesuaikan filter atau registrasikan donatur terlebih dahulu." }} minWidth="1710px"
         pagination={{ mode: "server", page: state.workspace.pagination.page, pageSize: state.workspace.pagination.pageSize,
           total: state.workspace.pagination.total, onPageChange: page => state.updateQuery({ page }), onPageSizeChange: pageSize => state.updateQuery({ pageSize }) }} />
     </CollapsibleSection>

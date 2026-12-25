@@ -11,6 +11,7 @@ import { canonicalMemberDonationWhere, officialDonationTransactionWhere } from "
 import { reconcileTimeBasedCoverageForIdentity, synchronizePendingTimeBasedForMember } from "../time-based/member-time-based.service.js";
 import { reconcileCampaignContributionsForIdentity, synchronizePendingCampaignContributionsForMember } from "../campaign/member-campaign-wallet.service.js";
 import { currentBusinessDayValue } from "../../../lib/business-time.js";
+import { decimalStringToCents } from "../../../lib/money.js";
 
 export type MemberDonationFilter = { periodStart: Date; periodEnd: Date; eventCodeId?: string; eventCodeChildId?: string; search?: string };
 
@@ -22,6 +23,54 @@ const memberListSelect = {
   phone: true, email: true, city: true, registrationSource: true, activeFlag: true,
   registeredAt: true, _count: { select: { identities: true } }
 } as const;
+
+type CarryTotalsClient = Pick<Prisma.TransactionClient,
+  "memberEventBalanceLedger" | "memberEventSubscription" | "memberEventCampaignWalletLedger" | "memberFlexibleWallet" | "itemSaleFund">;
+
+function addPositiveCarry(totals: Map<string, bigint>, memberId: string | null | undefined, amount: bigint) {
+  if (!memberId || amount <= 0n) return;
+  totals.set(memberId, (totals.get(memberId) ?? 0n) + amount);
+}
+
+/** Combined unused donor carry across TIME_BASED, CAMPAIGN, STANDARD and ITEM_SALE wallets. */
+export async function loadMemberCarryTotals(tx: CarryTotalsClient, memberIds?: string[]) {
+  if (memberIds && !memberIds.length) return new Map<string, bigint>();
+  const memberScope = memberIds ? { in: memberIds } : undefined;
+  const [timeGroups, campaignGroups, wallets, funds] = await Promise.all([
+    tx.memberEventBalanceLedger.groupBy({
+      by: ["subscriptionId"],
+      where: { entryStatus: "ACTIVE", subscription: { eventCode: { eventType: "TIME_BASED" },
+        ...(memberScope ? { memberId: memberScope } : {}) } },
+      _sum: { amountDelta: true }
+    }),
+    tx.memberEventCampaignWalletLedger.groupBy({
+      by: ["memberId", "eventCampaignId"],
+      where: { entryStatus: "ACTIVE", ...(memberScope ? { memberId: memberScope } : {}) },
+      _sum: { amountDelta: true }
+    }),
+    tx.memberFlexibleWallet.findMany({
+      where: { balance: { gt: 0 }, ...(memberScope ? { memberId: memberScope } : {}) },
+      select: { memberId: true, balance: true }
+    }),
+    tx.itemSaleFund.findMany({
+      where: { ownershipStatus: "ATTRIBUTED", status: { not: "REVERSED" }, unallocatedAmount: { gt: 0 },
+        ownerMemberId: memberScope ?? { not: null } },
+      select: { ownerMemberId: true, unallocatedAmount: true }
+    })
+  ]);
+  const totals = new Map<string, bigint>();
+  const subscriptions = timeGroups.length ? await tx.memberEventSubscription.findMany({
+    where: { id: { in: timeGroups.map(row => row.subscriptionId) } }, select: { id: true, memberId: true }
+  }) : [];
+  const memberBySubscription = new Map(subscriptions.map(row => [row.id, row.memberId]));
+  for (const row of timeGroups)
+    addPositiveCarry(totals, memberBySubscription.get(row.subscriptionId), decimalStringToCents(row._sum.amountDelta?.toString() ?? "0"));
+  for (const row of campaignGroups)
+    addPositiveCarry(totals, row.memberId, decimalStringToCents(row._sum.amountDelta?.toString() ?? "0"));
+  for (const row of wallets) addPositiveCarry(totals, row.memberId, decimalStringToCents(row.balance.toString()));
+  for (const row of funds) addPositiveCarry(totals, row.ownerMemberId, decimalStringToCents(row.unallocatedAmount.toString()));
+  return totals;
+}
 
 export function memberCarryFilter(programBalance: string, positiveSubscriptionIds: string[]): Prisma.MemberWhereInput {
   if (programBalance === "ALL") return {};

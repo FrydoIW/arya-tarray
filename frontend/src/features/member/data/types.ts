@@ -7,7 +7,7 @@ export type MemberRow = {
   memberId: string; memberCode: string; memberName: string; initialName: string | null;
   birthDate: string | null; age: number | null; phone: string | null; email: string | null;
   city: string | null; registrationSource: RegistrationSource; activeFlag: boolean;
-  identityCount: number; registeredAt: string; lifetimeDonation: string; lifetimeTransactions: number;
+  identityCount: number; registeredAt: string; lifetimeDonation: string; lifetimeTransactions: number; carryTotal: string;
 };
 export type EventOption = { id: string; code: string; eventName: string; category: string | null; activeFlag: boolean };
 export type EventChildOption = { id: string; eventCodeId: string; childCode: string; childName: string; displayOrder: number; activeFlag: boolean };
@@ -30,7 +30,7 @@ export type IdentityMetadataInput = {
   initialName?: string | null; bankName?: string | null; accountNumber?: string | null;
   accountType?: string | null; remark?: string | null;
 };
-export type MemberDetail = Omit<MemberRow, "identityCount" | "lifetimeDonation" | "lifetimeTransactions"> & {
+export type MemberDetail = Omit<MemberRow, "identityCount" | "lifetimeDonation" | "lifetimeTransactions" | "carryTotal"> & {
   address: string | null; remark: string | null; createdAt: string; updatedAt: string;
   registeredBy: Actor | null; createdBy: Actor | null; updatedBy: Actor | null; identities: Identity[];
   itemSalePurchases: Array<{ purchaseId: string; transactionId: string | null; transactionDate: string | null; referenceNo: string | null; description: string | null; walletPurchase: boolean; event: { eventCodeId: string; code: string; eventName: string }; item: { eventCodeChildId: string; childCode: string; childName: string }; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string | null; status: string; resolutionReason: string | null; confirmedAt: string | null; reversedAt: string | null; inventoryMovements: Array<{ id: string; movementType: string; quantityDelta: number; stockBefore: number; stockAfter: number; reason: string; createdAt: string }> }>;

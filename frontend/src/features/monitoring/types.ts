@@ -28,3 +28,24 @@ export type TimeBasedMonitoringWorkspace = {
   generatedAt: string;
 };
 export type CampaignMonitoringWorkspace = { summary: { activeCampaigns: number; scheduledCampaigns: number; totalTargetApplied: string; totalRemaining: string; outstandingCampaignCarry: string }; campaigns: Array<{ campaignId: string; campaignName: string; eventCode: { code: string; eventName: string }; startDate: string | null; endDate: string | null; targetAmount: string | null; directContribution: string; carryAllocation: string; targetApplied: string; remainingAmount: string | null; campaignCarry: string; progressPercent: number | null; targetReached: boolean; displayStatus: string }>; generatedAt: string };
+export type StandardMonitoringWorkspace = {
+  summary: { eventCount: number; bankDonation: string; carryDonation: string; parkedWallet: string; expense: string };
+  events: Array<{
+    eventCodeId: string; code: string; eventName: string; activeFlag: boolean;
+    bankDonation: string; carryDonation: string; expense: string; parkedWallet: string;
+    children: Array<{ eventCodeChildId: string; childCode: string; childName: string; activeFlag: boolean; bankDonation: string; carryDonation: string; expense: string }>;
+  }>;
+  generatedAt: string;
+};
+export type ItemSaleMonitoringWorkspace = {
+  summary: { productCount: number; stockOnHand: number; soldQuantity: number; salesAmount: string; shoppingCredit: string };
+  events: Array<{
+    eventCodeId: string; code: string; eventName: string; activeFlag: boolean;
+    stockOnHand: number; soldQuantity: number; salesAmount: string; shoppingCredit: string;
+    products: Array<{
+      eventCodeChildId: string; childCode: string; childName: string; activeFlag: boolean;
+      unitPrice: string; stockOnHand: number; soldQuantity: number; salesAmount: string; purchaseCount: number;
+    }>;
+  }>;
+  generatedAt: string;
+};

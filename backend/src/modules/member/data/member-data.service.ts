@@ -7,6 +7,7 @@ import { lockActiveTimeBasedProgram, manuallyAllocateTimeBasedPayment, refreshSu
 import { assertChildSlotAvailable } from "../time-based/time-based-child-domain.js";
 import { resolveTimeBasedUnits } from "../../reconciliation/time-based-classification.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
+import { prisma } from "../../../lib/prisma.js";
 import { campaignDisplayStatus } from "../../configuration/event-code/event-campaign.service.js";
 import { canonicalMemberDonationWhere } from "../member-donation.rules.js";
 import { deriveAge } from "./member-data.domain.js";
@@ -28,14 +29,19 @@ function listMember(row: Awaited<ReturnType<typeof repository.workspaceRecords>>
 
 export async function getWorkspace(query: MemberDataWorkspaceQuery) {
   const result = await repository.workspaceRecords(query);
-  const analytics = await repository.loadWorkspaceDonationAnalytics(result.rows.map(row => row.id));
+  const memberIds = result.rows.map(row => row.id);
+  const [analytics, carryTotals] = await Promise.all([
+    repository.loadWorkspaceDonationAnalytics(memberIds),
+    repository.loadMemberCarryTotals(prisma, memberIds)
+  ]);
   const identityMembers = new Map(analytics.identities.map(identity => [identity.id, identity.memberId!]));
   const lifetime = donationTotalsByMember(analytics.lifetime, identityMembers);
   return {
     summary: result.summary,
     filters: { cities: result.cities },
     rows: result.rows.map(row => ({ ...listMember(row), lifetimeDonation: lifetime.get(row.id)?.amount ?? "0.00",
-      lifetimeTransactions: lifetime.get(row.id)?.transactionCount ?? 0 })),
+      lifetimeTransactions: lifetime.get(row.id)?.transactionCount ?? 0,
+      carryTotal: centsToDecimal(carryTotals.get(row.id) ?? 0n) })),
     pagination: { page: result.page, pageSize: query.pageSize, total: result.total, totalPages: Math.max(1, Math.ceil(result.total / query.pageSize)) }
   };
 }

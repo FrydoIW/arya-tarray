@@ -227,6 +227,19 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
     });
     childGroupsByEventId.set(child.eventCodeId, rows);
   }
+  const expenseByEventId = new Map(topEventsRecords.expenseGroups.flatMap((group) => {
+    if (!group.eventCodeId) return [];
+    const cents = decimalToCents(group._sum.originalAmount);
+    return [[group.eventCodeId, { count: group._count._all, cents: cents < 0n ? -cents : cents }] as const];
+  }));
+  const childExpenseById = new Map(topEventsRecords.childExpenseGroups.flatMap((group) => {
+    if (!group.eventCodeChildId) return [];
+    const cents = decimalToCents(group._sum.originalAmount);
+    return [[group.eventCodeChildId, { count: group._count._all, cents: cents < 0n ? -cents : cents }] as const];
+  }));
+  const incomeByEventId = new Map(topEventsRecords.groups.flatMap((group) =>
+    group.eventCodeId ? [[group.eventCodeId, group] as const] : []
+  ));
   const currentIncoming = decimalToCents(current.incomingAmount);
   const previousIncoming = decimalToCents(previous.incomingAmount);
   const currentOutgoing = decimalToCents(current.outgoingAmount);
@@ -245,48 +258,62 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
     category: string;
     transactionCount: number;
     totalAmountCents: bigint;
+    expenseAmountCents: bigint;
     events: Array<{
       eventCodeId: string;
       code: string;
       eventName: string;
       transactionCount: number;
       totalAmount: string;
+      expenseAmount: string;
       amountCents: bigint;
-      children: Array<{ eventCodeChildId: string; childCode: string; childName: string; transactionCount: number; totalAmount: string }>;
+      expenseCents: bigint;
+      children: Array<{ eventCodeChildId: string; childCode: string; childName: string; transactionCount: number; totalAmount: string; expenseAmount: string }>;
     }>;
   }>();
 
-  for (const group of topEventsRecords.groups) {
-    if (!group.eventCodeId) continue;
-    const event = eventCodeById.get(group.eventCodeId);
-    if (!event) continue;
+  for (const event of topEventsRecords.eventCodes) {
+    const income = incomeByEventId.get(event.id);
+    const expense = expenseByEventId.get(event.id) ?? { count: 0, cents: 0n };
     const category = event.category?.trim() || "Uncategorized";
-    const amountCents = decimalToCents(group._sum.originalAmount);
+    const amountCents = decimalToCents(income?._sum.originalAmount);
     const currentGroup = eventGroupsByCategory.get(category) ?? {
       category,
       transactionCount: 0,
       totalAmountCents: 0n,
+      expenseAmountCents: 0n,
       events: []
     };
-    currentGroup.transactionCount += group._count._all;
+    currentGroup.transactionCount += income?._count._all ?? 0;
     currentGroup.totalAmountCents += amountCents;
-    const childRows = (childGroupsByEventId.get(event.id) ?? []).map((child) => {
-      const label = topEventsRecords.children.find((item) => item.id === child.eventCodeChildId);
+    currentGroup.expenseAmountCents += expense.cents;
+    const childIncome = new Map((childGroupsByEventId.get(event.id) ?? []).map((child) => [child.eventCodeChildId, child]));
+    const childIds = new Set([
+      ...childIncome.keys(),
+      ...topEventsRecords.children.filter((child) => child.eventCodeId === event.id && childExpenseById.has(child.id)).map((child) => child.id)
+    ]);
+    const childRows = [...childIds].map((childId) => {
+      const label = topEventsRecords.children.find((item) => item.id === childId);
+      const incomeChild = childIncome.get(childId);
+      const expenseChild = childExpenseById.get(childId);
       return {
-        eventCodeChildId: child.eventCodeChildId,
+        eventCodeChildId: childId,
         childCode: label?.childCode ?? "?",
         childName: label?.childName ?? "Unknown Child",
-        transactionCount: child.transactionCount,
-        totalAmount: centsToDecimal(child.amountCents)
+        transactionCount: incomeChild?.transactionCount ?? 0,
+        totalAmount: centsToDecimal(incomeChild?.amountCents ?? 0n),
+        expenseAmount: centsToDecimal(expenseChild?.cents ?? 0n)
       };
     }).sort((left, right) => left.childCode.localeCompare(right.childCode));
     currentGroup.events.push({
       eventCodeId: event.id,
       code: event.code,
       eventName: event.eventName,
-      transactionCount: group._count._all,
+      transactionCount: income?._count._all ?? 0,
       totalAmount: centsToDecimal(amountCents),
+      expenseAmount: centsToDecimal(expense.cents),
       amountCents,
+      expenseCents: expense.cents,
       children: childRows
     });
     eventGroupsByCategory.set(category, currentGroup);
@@ -356,11 +383,12 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
         category: group.category,
         transactionCount: group.transactionCount,
         totalAmount: centsToDecimal(group.totalAmountCents),
+        expenseAmount: centsToDecimal(group.expenseAmountCents),
         events: group.events
           .sort((left, right) => right.amountCents === left.amountCents
             ? left.code.localeCompare(right.code)
             : right.amountCents > left.amountCents ? 1 : -1)
-          .map(({ amountCents: _amountCents, ...event }) => event)
+          .map(({ amountCents: _amountCents, expenseCents: _expenseCents, ...event }) => event)
       })),
     memberSummary: {
       linkedAmount: memberAnalytics.linkedAmount,

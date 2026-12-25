@@ -7,6 +7,8 @@ import { signApprovalRouter } from "../modules/approval/sign-approval/sign-appro
 import { dashboardRouter } from "../modules/monitoring/dashboard/dashboard.routes.js";
 import { timeBasedMonitoringRouter } from "../modules/monitoring/time-based/time-based-monitoring.routes.js";
 import { campaignMonitoringRouter } from "../modules/monitoring/campaign/campaign-monitoring.routes.js";
+import { standardMonitoringRouter } from "../modules/monitoring/standard/standard-monitoring.routes.js";
+import { itemSaleMonitoringRouter } from "../modules/monitoring/item-sale/item-sale-monitoring.routes.js";
 import { statementUploadRouter } from "../modules/reconciliation/statement-upload/statement-upload.routes.js";
 import { editIncomeRouter } from "../modules/reconciliation/edit-income/edit-income.routes.js";
 import { transactionInquiryRouter } from "../modules/reconciliation/transaction-inquiry/transaction-inquiry.routes.js";
@@ -27,6 +29,8 @@ apiRouter.use(
 );
 apiRouter.use("/monitoring/time-based", requireMenuAccess("MONITORING_TIME_BASED"), timeBasedMonitoringRouter);
 apiRouter.use("/monitoring/campaign", requireMenuAccess("MONITORING_CAMPAIGN"), campaignMonitoringRouter);
+apiRouter.use("/monitoring/standard", requireMenuAccess("MONITORING_STANDARD"), standardMonitoringRouter);
+apiRouter.use("/monitoring/item-sale", requireMenuAccess("MONITORING_ITEM_SALE"), itemSaleMonitoringRouter);
 
 apiRouter.use(
   "/configuration/event-codes",
