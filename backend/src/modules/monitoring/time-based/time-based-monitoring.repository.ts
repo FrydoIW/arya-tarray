@@ -103,6 +103,8 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
     const pendingEnrollment = subs.filter((sub) => !sub.validUntil).length;
     const activeSubscriptions = subs.filter((sub) => sub.validUntil && sub.validUntil >= today).length;
     const expiredSubscriptions = subs.filter((sub) => sub.validUntil && sub.validUntil < today).length;
+    const currentlyCovered = subs.filter((sub) => sub.validUntil && sub.validUntil >= today && (!sub.startDate || sub.startDate <= today)).length;
+    const expiringSoon = subs.filter((sub) => sub.validUntil && sub.validUntil >= today && sub.validUntil <= expiringUntil && (!sub.startDate || sub.startDate <= today)).length;
     const outstandingCarry = centsToDecimal(subs.reduce((sum, sub) => sum + (balanceById.get(sub.id) ?? 0n), 0n));
     const configurationComplete = child.capacity !== null && child.capacity > 0 && child.durationMonths !== null && child.durationMonths > 0 && child.unitAmount !== null;
     return {
@@ -117,6 +119,9 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
       pendingEnrollment,
       activeSubscriptions,
       expiredSubscriptions,
+      activePrograms: subs.length,
+      currentlyCovered,
+      expiringSoon,
       outstandingCarry,
       configurationComplete,
       unitAmount: child.unitAmount?.toString() ?? null,

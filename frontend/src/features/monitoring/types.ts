@@ -3,6 +3,7 @@ export type TimeBasedMonitoringChild = {
   eventCodeId: string; eventCodeChildId: string; childCode: string; childName: string;
   activeFlag: boolean; capacity: number | null; occupiedSlots: number; availableSlots: number | null;
   pendingEnrollment: number; activeSubscriptions: number; expiredSubscriptions: number;
+  activePrograms: number; currentlyCovered: number; expiringSoon: number;
   outstandingCarry: string; configurationComplete: boolean; unitAmount: string | null; durationMonths: number | null;
 };
 export type TimeBasedMonitoringWorkspace = {
