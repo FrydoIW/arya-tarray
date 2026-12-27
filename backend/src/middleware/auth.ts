@@ -1,17 +1,19 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
+import { HttpError } from "../lib/http.js";
+import { captureRequestScope } from "./request-trace.js";
 
 interface TokenPayload extends jwt.JwtPayload {
   sub: string;
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
+export function requireAuth(req: Request, _res: Response, next: NextFunction) {
+  captureRequestScope();
   const header = req.headers.authorization;
 
   if (!header?.startsWith("Bearer ")) {
-    res.status(401).json({ message: "Authentication required" });
-    return;
+    return next(new HttpError(401, "Authentication required"));
   }
 
   try {
@@ -19,13 +21,12 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     const payload = jwt.verify(token, env.jwtSecret) as TokenPayload;
 
     if (!payload.sub) {
-      res.status(401).json({ message: "Invalid or expired token" });
-      return;
+      return next(new HttpError(401, "Invalid or expired token"));
     }
 
     req.auth = { userId: payload.sub };
     next();
   } catch {
-    res.status(401).json({ message: "Invalid or expired token" });
+    next(new HttpError(401, "Invalid or expired token"));
   }
 }

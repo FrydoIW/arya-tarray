@@ -1,5 +1,6 @@
 import { businessDayUtcRange } from "../../../lib/business-time.js";
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { prisma } from "../../../lib/prisma.js";
 import { Prisma } from "@prisma/client";
 import { requireApprovalSnapshotMembership } from "./approval-snapshot.domain.js";
@@ -340,6 +341,7 @@ export async function decideSignApprovalAtomic(input: {
   decision: SignApprovalDecision;
   remark?: string;
 }) {
+  logStep("approval.check_request", "Checking pending approval and approver snapshot");
   return prisma.$transaction(async (tx) => {
     const current = await tx.reconciliationApproval.findUnique({
       where: { id: input.approvalId },
@@ -434,6 +436,7 @@ export async function decideSignApprovalAtomic(input: {
     ] : [];
     if (eventIds.length) await lockEventCodeRows(tx, eventIds);
 
+    logStep("approval.save_decision", "Applying decision inside the transaction");
     const now = new Date();
     const updateResult = await tx.reconciliationApproval.updateMany({
       where: {
@@ -629,6 +632,7 @@ export async function decideSignApprovalAtomic(input: {
     }
 
     if (input.decision === "APPROVED") {
+      logStep("approval.synchronize_postings", "Synchronizing Time Based, Campaign and Item Sale postings");
       const changedTimeBasedTransactionIds = new Set(
         correctionProposal?.items
           .filter((item) => item.bankTransactionId && (item.action === "EXCLUDED" || (item.action === "MODIFIED" && (item.beforeEventCodeId !== item.proposedEventCodeId || item.beforeEventCodeChildId !== item.proposedEventCodeChildId))))

@@ -26,7 +26,7 @@ export function useDashboardWorkspace() {
     requestRef.current = controller;
     consumerSignal?.addEventListener("abort", () => controller.abort(), { once: true });
     const key = workspaceCacheKey("monitoring/dashboard/workspace", { periodMode, month, date });
-    const read = readWorkspace(key, (signal) => getDashboardSummary({ mode: periodMode, month, date }, signal), { force });
+    const read = readWorkspace(key, (signal) => getDashboardSummary({ mode: periodMode, month, date }, signal, silent), { force });
     controller.signal.addEventListener("abort", read.release, { once: true });
     if (read.cached) setData(read.cached);
     if (!read.promise) {

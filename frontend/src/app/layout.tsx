@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ErrorReportDialog } from "@/components/ui/ErrorReportDialog";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,6 +13,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         <a className="skip-link" href="#main-content">Skip to main content</a>
         {children}
+        <ErrorReportDialog />
       </body>
     </html>
   );

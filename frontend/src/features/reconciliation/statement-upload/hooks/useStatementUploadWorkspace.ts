@@ -34,7 +34,8 @@ const WORKSPACE_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 
 function workspaceError(error: unknown, fallback: string) {
-  if (error instanceof DOMException && error.name === "TimeoutError") {
+  const cause = error instanceof ApiRequestError ? error.cause : error;
+  if (cause instanceof DOMException && cause.name === "TimeoutError") {
     return "Statement Upload workspace did not respond. Use Reload to try again.";
   }
   return error instanceof Error ? error.message : fallback;

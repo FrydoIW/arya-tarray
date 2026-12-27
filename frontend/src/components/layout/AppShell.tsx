@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { clearSession, getToken } from "@/lib/api";
+import { ApiRequestError, clearSession, getToken } from "@/lib/api";
 import { getCurrentUser } from "@/features/auth/api/auth.api";
 import type { User } from "@/features/auth/types";
 import { AuthSessionProvider } from "@/features/auth/context/AuthSessionContext";
@@ -14,11 +14,14 @@ import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { useWorkspaceTabs } from "./useWorkspaceTabs";
+import { Button } from "../ui/Button";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [sessionCheckFailed, setSessionCheckFailed] = useState(false);
+  const [sessionAttempt, setSessionAttempt] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const prefetchedRoutes = useRef(new Set<string>());
@@ -29,16 +32,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    getCurrentUser()
+    const controller = new AbortController();
+    getCurrentUser(controller.signal)
       .then((nextUser) => {
+        if (controller.signal.aborted) return;
         setWorkspaceCacheSession(nextUser.id);
         setUser(nextUser);
       })
-      .catch(() => {
-        clearSession();
-        router.replace("/login");
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || (error instanceof ApiRequestError && error.status === 401)) return;
+        setSessionCheckFailed(true);
       });
-  }, [router]);
+    return () => controller.abort();
+  }, [router, sessionAttempt]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -90,6 +96,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   function closeWorkspaceTab(route: string) {
     const nextRoute = workspaceTabs.closeTab(route);
     if (nextRoute) router.push(nextRoute);
+  }
+
+  if (sessionCheckFailed) {
+    return (
+      <main id="main-content" className="ui-empty-state">
+        <p>Could not check your session.</p>
+        <Button type="button" onClick={() => {
+          setSessionCheckFailed(false);
+          setSessionAttempt((attempt) => attempt + 1);
+        }}>Retry</Button>
+      </main>
+    );
   }
 
   if (!user) return <ScreenLoader />;

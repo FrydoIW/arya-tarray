@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { HttpError } from "../../lib/http.js";
+import { logStep } from "../../middleware/request-trace.js";
 import { prisma } from "../../lib/prisma.js";
 import type { LoginInput } from "./auth.schema.js";
 import { findUserByEmail, findUserById } from "./auth.repository.js";
@@ -90,7 +91,9 @@ export async function login(input: LoginInput, sourceIp: string) {
   const email = input.email.trim().toLowerCase();
   const key = throttleKey(email, sourceIp);
   const now = new Date();
+  logStep("login.throttle_check", "Checking sign-in rate limit");
   await assertLoginAllowed(key, now);
+  logStep("login.credentials_check", "Checking credentials");
   const user = await findUserByEmail(email);
 
   if (
@@ -108,6 +111,7 @@ export async function login(input: LoginInput, sourceIp: string) {
     subject: user.id,
     expiresIn: env.jwtExpiresIn as jwt.SignOptions["expiresIn"]
   });
+  logStep("login.session_issued", "Sign-in succeeded");
 
   return {
     token,

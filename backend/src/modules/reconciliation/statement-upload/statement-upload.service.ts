@@ -1,4 +1,5 @@
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { prisma } from "../../../lib/prisma.js";
 import {
   centsToDecimalString,
@@ -350,6 +351,7 @@ export async function uploadStatement(input: {
   bankAccountId: string;
   userId: string;
 }) {
+  logStep("statement.upload.validate_file", "Checking statement file and bank account");
   const format = assertUploadFile(input.file);
   const file = input.file!;
 
@@ -357,6 +359,7 @@ export async function uploadStatement(input: {
   if (!bankAccount) throw new HttpError(400, "Selected bank account is inactive or no longer available.");
 
   let parsed: ParsedStatementWorkbook;
+  logStep("statement.upload.parse_file", "Parsing statement file");
   try {
     parsed = format === "CSV" ? parseBcaStatementCsv(file.buffer) : await parseBcaStatementWorkbook(file.buffer);
   } catch (error) {
@@ -421,6 +424,7 @@ export async function uploadStatement(input: {
   const openingBalance = parsed.csvEvidence ? centsToDecimalString(parsed.csvEvidence.openingBalanceCents) : null;
   const closingBalance = parsed.csvEvidence ? centsToDecimalString(parsed.csvEvidence.closingBalanceCents) : null;
 
+  logStep("statement.upload.store", "Checking duplicates and saving upload evidence");
   const result = await persistParsedStatement({
     bankAccountId: bankAccount.id,
     sourceAccountNo: parsed.accountNo,
@@ -438,6 +442,7 @@ export async function uploadStatement(input: {
     transactions
   });
 
+  logStep("statement.upload.storage_completed", "Upload storage completed");
   const workspace = result.statementId
     ? await getStatementUploadWorkspace(result.statementId)
     : await getStatementUploadWorkspace();
@@ -509,7 +514,9 @@ export async function updateDonor(statementId: string, transactionId: string, me
 }
 
 export async function executeStatement(statementId: string, userId: string) {
+  logStep("statement.execute.validate_draft", "Checking statement and transaction classifications");
   await executeStatementAtomic({ statementId, userId });
+  logStep("statement.execute.committed", "Statement submission committed");
   return getStatementUploadWorkspace();
 }
 

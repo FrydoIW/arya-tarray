@@ -1,4 +1,5 @@
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { centsToDecimal } from "../../../lib/money.js";
 import { timeBasedPaymentPreview } from "../../member/time-based/time-based-preview.js";
 import type { ApproveDecisionInput, RejectDecisionInput } from "./sign-approval.schema.js";
@@ -241,6 +242,7 @@ export async function approveSignApproval(
     decision: "APPROVED",
     remark: input.remark
   });
+  logStep("approval.committed", "Approval committed");
 
   return {
     approvalId: result.id,
@@ -263,6 +265,7 @@ export async function rejectSignApproval(
     decision: "REJECTED",
     remark: input.remark
   });
+  logStep("approval.committed", "Rejection committed");
 
   return {
     approvalId: result.id,

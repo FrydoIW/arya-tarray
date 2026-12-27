@@ -18,6 +18,12 @@ function positiveInteger(name: string, fallback: number) {
   return value;
 }
 
+function logFormat() {
+  const format = process.env.LOG_FORMAT ?? (process.env.NODE_ENV === "production" ? "json" : "pretty");
+  if (format !== "json" && format !== "pretty") throw new Error("LOG_FORMAT must be json or pretty");
+  return format;
+}
+
 export const env = {
   port: Number(process.env.PORT ?? 4000),
   bindHost: process.env.BIND_HOST ?? "127.0.0.1",
@@ -27,5 +33,6 @@ export const env = {
   loginRateLimitMaxFailures: positiveInteger("LOGIN_RATE_LIMIT_MAX_FAILURES", 8),
   loginRateLimitWindowMs: positiveInteger("LOGIN_RATE_LIMIT_WINDOW_MS", 15 * 60 * 1000),
   loginRateLimitCooldownMs: positiveInteger("LOGIN_RATE_LIMIT_COOLDOWN_MS", 15 * 60 * 1000),
-  trustedProxyHops: nonNegativeInteger("TRUSTED_PROXY_HOPS", 0)
+  trustedProxyHops: nonNegativeInteger("TRUSTED_PROXY_HOPS", 0),
+  logFormat: logFormat()
 };

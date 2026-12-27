@@ -1,8 +1,6 @@
 import { apiFetch } from "@/lib/api";
 import type { User } from "../types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api";
-
 export type LoginPayload = {
   email: string;
   password: string;
@@ -13,23 +11,13 @@ export type LoginResponse = {
   user: User;
 };
 
-export async function login(payload: LoginPayload): Promise<LoginResponse> {
-  const response = await fetch(`${API_BASE}/auth/login`, {
+export function login(payload: LoginPayload): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>("/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    cache: "no-store"
-  });
-
-  const body = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    throw new Error(body.message ?? "Login failed");
-  }
-
-  return body as LoginResponse;
+    body: JSON.stringify(payload)
+  }, { publicRequest: true });
 }
 
-export function getCurrentUser(): Promise<User> {
-  return apiFetch<User>("/auth/me");
+export function getCurrentUser(signal?: AbortSignal): Promise<User> {
+  return apiFetch<User>("/auth/me", { signal });
 }

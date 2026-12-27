@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { prisma } from "../../../lib/prisma.js";
 import { storedTransactionIsExpense, storedTransactionNeedsFinalEvent, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
 import { effectiveSenderName, validDonationSenderName } from "../sender-name.js";
@@ -1089,6 +1090,7 @@ export async function executeStatementAtomic(input: { statementId: string; userI
         transaction, requiresClassification: true });
     }
 
+    logStep("statement.execute.check_approvers", "Checking approval configuration and eligible approvers");
     const approvalConfig = await loadActiveStatementApprovalConfigWithEligibleApprovers(tx);
     if (!approvalConfig) {
       throw new HttpError(400, "Active Approval Configuration for Statement Upload is required before Execute.");
@@ -1115,6 +1117,7 @@ export async function executeStatementAtomic(input: { statementId: string; userI
       data: { status: "CHECK" }
     });
 
+    logStep("statement.execute.save_approval", "Saving pending approval and approver snapshot");
     let approvalId: string;
     if (!statement.approval) {
       const approval = await tx.reconciliationApproval.create({

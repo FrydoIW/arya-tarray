@@ -22,7 +22,9 @@ export function updateDraftTransactionDonor(input: { statementId: string; transa
 
 export function getStatementUploadWorkspace(statementId?: string, signal?: AbortSignal): Promise<StatementUploadWorkspace> {
   const query = statementId ? `?statementId=${encodeURIComponent(statementId)}` : "";
-  return apiFetch<StatementUploadWorkspace>(`/reconciliation/statement-upload/workspace${query}`, { signal });
+  return apiFetch<StatementUploadWorkspace>(`/reconciliation/statement-upload/workspace${query}`, { signal }, {
+    silentStatus: statementId ? 404 : undefined
+  });
 }
 
 export function uploadStatement(input: UploadStatementInput, signal?: AbortSignal): Promise<StatementUploadResponse> {

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { currentBusinessDayValue } from "../../../lib/business-time.js";
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { prisma } from "../../../lib/prisma.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
 import { memberTransaction } from "../member-identity/member-transaction.js";
@@ -365,6 +366,7 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
   destinationStandardWalletEventId?: string; destinationItemSaleEventId?: string;
   amount: string; reason: string; idempotencyKey: string; userId: string;
 }): Promise<CarryTransferResult> {
+  logStep("carry.transfer.validate", "Checking transfer source and destination");
   const reason = input.reason.trim();
   if (!reason) throw new HttpError(400, "A Carry Transfer reason is required.");
   if (reason.length > 1000) throw new HttpError(400, "Carry Transfer reason must not exceed 1000 characters.");
@@ -393,6 +395,7 @@ export async function forwardCarryTransferRecord(tx: Tx, input: {
   const existing = await tx.memberEventCarryTransfer.findUnique({ where: { idempotencyKey }, select: transferHeaderSelect });
   if (existing) return replayForwardTransfer(tx, existing, { memberId: input.memberId, requestHash });
 
+  logStep("carry.transfer.prepare_posting", "Locking source and destination for ledger posting");
   await lockTransferEventCodes(tx,
     [input.sourceSubscriptionId, input.destinationSubscriptionId].filter((id): id is string => Boolean(id)),
     [input.sourceCampaignId, input.destinationCampaignId].filter((id): id is string => Boolean(id)),
@@ -1077,24 +1080,33 @@ export async function reverseCarryTransferRecord(tx: Tx, input: {
   };
 }
 
+async function postCarryTransfer(input: Parameters<typeof forwardCarryTransferRecord>[1]) {
+  const result = await memberTransaction(tx => forwardCarryTransferRecord(tx, input));
+  logStep("carry.transfer.completed", "Transfer transaction completed");
+  return result;
+}
+
 export async function createCarryTransfer(memberId: string, sourceSubscriptionId: string, input: CarryTransferCreateInput, userId: string) {
-  return memberTransaction(tx => forwardCarryTransferRecord(tx, { memberId, sourceSubscriptionId, ...input, userId }));
+  return postCarryTransfer({ memberId, sourceSubscriptionId, ...input, userId });
 }
 
 export async function createCampaignWalletTransfer(memberId: string, sourceCampaignId: string, input: CarryTransferCreateInput, userId: string) {
-  return memberTransaction(tx => forwardCarryTransferRecord(tx, { memberId, sourceCampaignId, ...input, userId }));
+  return postCarryTransfer({ memberId, sourceCampaignId, ...input, userId });
 }
 
 export async function createItemSaleWalletTransfer(memberId: string, sourceItemSaleFundId: string, input: CarryTransferCreateInput, userId: string) {
-  return memberTransaction(tx => forwardCarryTransferRecord(tx, { memberId, sourceItemSaleFundId, ...input, userId }));
+  return postCarryTransfer({ memberId, sourceItemSaleFundId, ...input, userId });
 }
 
 export async function createFlexibleWalletTransfer(memberId: string, sourceFlexibleWalletId: string, input: CarryTransferCreateInput, userId: string) {
-  return memberTransaction(tx => forwardCarryTransferRecord(tx, { memberId, sourceFlexibleWalletId, ...input, userId }));
+  return postCarryTransfer({ memberId, sourceFlexibleWalletId, ...input, userId });
 }
 
 export async function reverseCarryTransfer(memberId: string, transferId: string, input: CarryTransferReverseInput, userId: string) {
-  return memberTransaction(tx => reverseCarryTransferRecord(tx, { memberId, transferId, ...input, userId }));
+  logStep("carry.reversal.validate", "Checking transfer and downstream usage");
+  const result = await memberTransaction(tx => reverseCarryTransferRecord(tx, { memberId, transferId, ...input, userId }));
+  logStep("carry.reversal.completed", "Reversal transaction completed");
+  return result;
 }
 
 export async function getCarryTransfers(memberId: string, query: { page: number; pageSize: number }) {
