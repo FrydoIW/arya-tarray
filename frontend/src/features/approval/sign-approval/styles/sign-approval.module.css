@@ -64,7 +64,6 @@
   line-height: 1.5;
 }
 
-.flowCard,
 .statementCard,
 .historyCard,
 .decisionCard {
@@ -93,55 +92,6 @@
   color: var(--muted);
   font-size: 11px;
   line-height: 1.45;
-}
-
-.flowSteps {
-  margin-top: 18px;
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr) auto minmax(180px, 1fr) auto minmax(190px, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-
-.flowStep {
-  min-height: 72px;
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr);
-  align-items: center;
-  gap: 11px;
-  padding: 12px 13px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-}
-
-.flowIcon {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-}
-
-.blue { color: var(--blue); background: var(--blue-soft); }
-.gold { color: #d18d00; background: #fff6da; }
-.green { color: var(--green); background: var(--green-soft); }
-
-.flowStep strong {
-  display: block;
-  color: #26334f;
-  font-size: 11.5px;
-}
-
-.flowStep p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.35;
-}
-
-.flowArrow {
-  color: #9aa6ba;
 }
 
 
@@ -555,14 +505,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .flowSteps {
-    grid-template-columns: 1fr;
-  }
-
-  .flowArrow {
-    display: none;
-  }
-
   .statementGrid {
     grid-template-columns: 1fr 1fr;
   }
@@ -646,7 +588,7 @@
 /* Enterprise visual skin v3 */
 .metrics { gap: 10px; }
 .tabs { background: #f8fafc; border-color: #e4e9f0; border-radius: 9px; }
-.flowCard, .tablePanel { border-color: #e4e9f0; border-radius: 11px; box-shadow: var(--shadow-xs); }
+.tablePanel { border-color: #e4e9f0; border-radius: 11px; box-shadow: var(--shadow-xs); }
 .tableHeader { min-height: 66px; padding: 12px 14px; border-bottom: 1px solid #eef1f5; background: #fff; }
 .sectionHeading h2, .tableHeader h2 { color: #1d2939; font-size: var(--font-size-section); font-weight: var(--font-weight-bold); }
 .sectionHeading p, .tableHeader p { color: #667085; font-size: var(--font-size-helper); line-height: var(--line-height-body); }
