@@ -13,6 +13,7 @@
     "test:statement:integration": "tsx --test tests/statement-upload.integration.test.ts",
     "test:statement:posting": "tsx --test tests/statement-upload.posting.test.ts",
     "test:financial-residual": "tsx --test tests/financial-residual.test.ts",
+    "test:event-profit:integration": "tsx --test tests/event-profit.integration.test.ts",
     "test:donor-wallet:integration": "tsx --test tests/donor-wallet.integration.test.ts",
     "test:financial-integrity:performance": "tsx --test tests/financial-integrity.performance.test.ts",
     "test:financial-integrity": "tsx --test tests/financial-integrity.test.ts",

@@ -1,1 +1,0 @@
-export const EVENT_TYPES = ["STANDARD", "CAMPAIGN", "TIME_BASED", "ITEM_SALE"];

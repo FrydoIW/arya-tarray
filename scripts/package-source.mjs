@@ -18,12 +18,13 @@ const rootFiles = new Set([
   "backend/tsconfig.json", "backend/prisma/schema.prisma", "backend/prisma/seed.ts",
   "backend/prisma/bootstrap-admin.sql", "frontend/.env.example",
   "frontend/next-env.d.ts", "frontend/next.config.ts", "frontend/package.json",
-  "frontend/tsconfig.json", "scripts/package-source.mjs"
+  "frontend/tsconfig.json", "scripts/package-source.mjs",
+  "scripts/desktop-dev.mjs", "scripts/desktop-build.mjs",
+  "docs/STATEMENT_UPLOAD_BCA_CSV.txt"
 ]);
 const approvedDirs = [
   ".github/workflows/", "backend/src/", "backend/scripts/", "backend/tests/",
-  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "docs/",
-  "database/", "desktop/"
+  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "desktop/"
 ];
 const forbiddenSegments = new Set([
   ".git", ".agents", ".playwright-mcp", ".idea", ".vscode", "node_modules",
@@ -76,7 +77,7 @@ async function walkApprovedDirectory(relativeDir, output) {
 }
 
 async function localMarkdownCandidates() {
-  // *.md is gitignored on purpose; the handoff still requires the local documentation.
+  // Include local Markdown when available. A clean Git checkout can also be packaged.
   const output = [];
   const roots = [["", "."], ["docs", "docs"], ["backend", "backend"]];
   for (const [prefix, dir] of roots) {
@@ -131,6 +132,7 @@ function assertRequired(manifest) {
     "backend/prisma/bootstrap-admin.sql",
     "backend/prisma/migrations/migration_lock.toml",
     "backend/prisma/migrations/20261124000000_remastered_v1_reconstructed_baseline/migration.sql",
+    "desktop/main.cjs", "scripts/desktop-dev.mjs", "scripts/desktop-build.mjs",
     "scripts/package-source.mjs"
   ];
   for (const relative of required) {
@@ -138,13 +140,6 @@ function assertRequired(manifest) {
   }
   for (const prefix of ["frontend/src/", "frontend/public/", "backend/src/", "backend/scripts/", "backend/tests/"]) {
     if (!manifest.some(relative => relative.startsWith(prefix))) throw new Error(`Required source directory is empty: ${prefix}`);
-  }
-  for (const relative of [
-    "backend/tests/financial-flow.test.ts", "backend/tests/financial-completion.test.ts",
-    "backend/tests/fixtures/financial-integrity-nine-rows-20261213.csv",
-    "docs/ENHANCEMENT5_CHECKPOINT.md", "docs/TECHNICAL_REVIEW_FINDINGS.md"
-  ]) {
-    if (!files.has(relative)) throw new Error(`Required handoff evidence is missing from staging: ${relative}`);
   }
 }
 

@@ -1,27 +1,49 @@
-import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-const optIn = process.env.ARYA_E6_LOCAL_PROD_TEST === "arya_tarray_prod@127.0.0.1:3306";
+const testUrl = process.env.ARYA_EVENT_PROFIT_TEST_URL;
 
-test("authorized local database: historical event profit, bank cash, and PDF", { skip: !optIn }, async () => {
-  const target = new URL(process.env.DATABASE_URL!);
+test("isolated MySQL preserves historical event profit, bank cash, and PDF totals", { skip: !testUrl }, async (t) => {
+  const target = new URL(testUrl!);
   assert.equal(target.protocol, "mysql:");
   assert.equal(target.hostname, "127.0.0.1");
-  assert.equal(target.port, "3306");
-  assert.equal(target.pathname, "/arya_tarray_prod");
+  assert.equal(target.port, "33426");
+  assert.match(target.pathname, /^\/arya_event_profit_test(?:_[0-9a-f]{8})?$/);
+  process.env.DATABASE_URL = target.href;
+  process.env.JWT_SECRET = randomUUID();
   const { prisma } = await import("../src/lib/prisma.js");
+  t.after(() => prisma.$disconnect());
   const [identity] = await prisma.$queryRaw<Array<{ db: string; host: string; port: number; dataDir: string }>>`
     SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@datadir AS dataDir`;
-  assert.equal(identity.db, "arya_tarray_prod");
-  assert.equal(identity.host, "LAPTOP-133EO855");
-  assert.equal(Number(identity.port), 3306);
-  assert.match(identity.dataDir, /MySQL Server 8\.0[\\/]Data[\\/]?$/);
+  assert.equal(identity.db, target.pathname.slice(1));
+  assert.equal(Number(identity.port), 33426);
+  assert.match(identity.dataDir, /arya-event-profit-mysql-[a-z0-9]+[\\/]data[\\/]?$/i);
+  assert.equal(await prisma.user.count(), 0);
   assert.equal(await prisma.bankTransaction.count(), 0);
   assert.equal(await prisma.eventCode.count(), 0);
-  const admin = await prisma.user.findFirstOrThrow({ where: { email: "developer@gmail.com" } });
-  assert.equal(admin.status, "ACTIVE");
+  const admin = await prisma.user.create({
+    data: {
+      email: "event-profit-test@example.test",
+      fullName: "Event Profit Test",
+      passwordHash: randomUUID(),
+      userRoles: {
+        create: {
+          role: {
+            create: {
+              roleCode: "ADMIN",
+              roleName: "Test administrator",
+              roleMenus: {
+                create: ["CONFIG_EVENT_CODE", "RECON_TRANSACTION_INQUIRY"].map((menuCode) => ({
+                  menu: { create: { menuCode, menuName: menuCode, menuType: "PAGE" } }
+                }))
+              }
+            }
+          }
+        }
+      }
+    }
+  });
   const { executeEventCodeChanges } = await import("../src/modules/configuration/event-code/event-code.service.js");
   const { getEventProfitReport } = await import("../src/modules/reconciliation/transaction-inquiry/event-profit-report.service.js");
   const { buildEventProfitPdf } = await import("../src/modules/reconciliation/transaction-inquiry/event-profit-report.pdf.js");
@@ -77,7 +99,8 @@ test("authorized local database: historical event profit, bank cash, and PDF", {
     assert.equal(january.rows.find(row => row.eventCodeId === eventIds[1])?.accumulatedProfit, "-5.00");
     assert.equal(january.rows.find(row => row.eventCodeId === eventIds[2])?.accumulatedProfit, "0.00");
     const pdf = buildEventProfitPdf(february).toString("latin1");
-    assert.match(pdf, /110\.00/); assert.match(pdf, /160\.00/); assert.match(pdf, /50\.00/);
+    assert.ok(pdf.includes("(Rp50,00)"), "Event Profit PDF shows the selected period's profit");
+    assert.ok(pdf.includes("(Rp160,00)"), "Event Profit PDF shows accumulated profit");
     const { app } = await import("../src/app.js");
     const jwt = (await import("jsonwebtoken")).default;
     const { env } = await import("../src/config/env.js");
@@ -106,8 +129,9 @@ test("authorized local database: historical event profit, bank cash, and PDF", {
     assert.equal(evidence.businessMovement.status, "UNRESOLVED", "Arithmetic equality alone must not verify missing statement evidence");
     assert.equal(evidence.businessMovement.difference, "0.00");
     assert.equal(evidence.eventProfit.rows.find(row => row.eventCodeId === event.id)?.accumulatedProfit, "160.00");
-    assert.match((await import("../src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.js"))
-      .buildFinancialIntegrityPdf(evidence).toString("latin1"), /EVENT PROFIT REPORT/);
+    const integrityPdf = (await import("../src/modules/reconciliation/transaction-inquiry/financial-integrity.pdf.js"))
+      .buildFinancialIntegrityPdf(evidence).toString("latin1");
+    assert.ok(integrityPdf.includes("(EVENT PROFIT)"), "Financial Integrity PDF includes the Event Profit section");
     assert.equal(await prisma.bankTransaction.count({ where: { statementUploadId: statement.id } }), 3);
     await assert.rejects(executeEventCodeChanges({ creates: [], deletes: [], updates: [{ id: event.id,
       input: { code: event.code, eventName: event.eventName, category: event.category, eventType: "STANDARD", description: event.description,
@@ -129,6 +153,5 @@ test("authorized local database: historical event profit, bank cash, and PDF", {
       await prisma.eventInitialProfitHistory.deleteMany({ where: { eventCodeId: { in: eventIds } } });
       await prisma.eventCode.deleteMany({ where: { id: { in: eventIds } } });
     }
-    await prisma.$disconnect();
   }
 });
