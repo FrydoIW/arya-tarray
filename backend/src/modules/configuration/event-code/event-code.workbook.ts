@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { prepareUploadedWorkbook, WorkbookLimitError } from "../../../lib/uploaded-workbook.js";
 import { HttpError } from "../../../lib/http.js";
 import { eventCodeExecuteValueSchema } from "./event-code.schema.js";
 
@@ -156,8 +157,9 @@ export async function parseEventCodeBulkWorkbook(
 ): Promise<EventCodeBulkPreview> {
   const workbook = new ExcelJS.Workbook();
   try {
-    await workbook.xlsx.load(new Uint8Array(buffer).buffer);
-  } catch {
+    await workbook.xlsx.load(await prepareUploadedWorkbook(buffer));
+  } catch (error) {
+    if (error instanceof WorkbookLimitError) throw new HttpError(413, error.message);
     throw new HttpError(400, "Unable to read the workbook.");
   }
 

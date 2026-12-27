@@ -3,6 +3,18 @@ import { prisma } from "../lib/prisma.js";
 import { HttpError } from "../lib/http.js";
 import { captureRequestScope } from "./request-trace.js";
 
+export async function hasMenuAccess(db: Pick<typeof prisma, "userRole">, userId: string, menuCode: string) {
+  const access = await db.userRole.findFirst({
+    where: {
+      userId,
+      user: { status: "ACTIVE" },
+      role: { activeFlag: true, roleMenus: { some: { menu: { menuCode, menuType: "PAGE", activeFlag: true } } } }
+    },
+    select: { userId: true }
+  });
+  return Boolean(access);
+}
+
 export async function requireActiveUser(req: Request, _res: Response, next: NextFunction) {
   try {
     const userId = req.auth?.userId;
@@ -36,30 +48,7 @@ export function requireMenuAccess(menuCode: string) {
         return next(new HttpError(401, "Authentication required"));
       }
 
-      const access = await prisma.userRole.findFirst({
-        where: {
-          userId,
-          role: {
-            is: {
-              activeFlag: true,
-              roleMenus: {
-                some: {
-                  menu: {
-                    is: {
-                      menuCode,
-                      menuType: "PAGE",
-                      activeFlag: true
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        select: { userId: true }
-      });
-
-      if (!access) {
+      if (!await hasMenuAccess(prisma, userId, menuCode)) {
         return next(new HttpError(403, `Access denied for menu ${menuCode}`));
       }
 

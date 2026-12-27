@@ -107,7 +107,8 @@ export async function login(input: LoginInput, sourceIp: string) {
 
   await prisma.loginThrottle.deleteMany({ where: { throttleKey: key } });
 
-  const token = jwt.sign({}, env.jwtSecret, {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const token = jwt.sign({ iat: issuedAt }, env.jwtSecret, {
     subject: user.id,
     expiresIn: env.jwtExpiresIn as jwt.SignOptions["expiresIn"]
   });
@@ -115,6 +116,7 @@ export async function login(input: LoginInput, sourceIp: string) {
 
   return {
     token,
+    sessionLifetimeMs: ((jwt.decode(token) as jwt.JwtPayload).exp! - issuedAt) * 1000,
     user: mapUser(user)
   };
 }

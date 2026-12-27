@@ -8,35 +8,24 @@ const TOKEN_KEY = "arya_token";
 const USER_KEY = "arya_user";
 const REQUEST_ID_HEADER = "X-Request-Id";
 let redirectingToLogin = false;
+let sessionVersion = 0;
 
 function storages() {
   if (typeof window === "undefined") return [];
   return [window.localStorage, window.sessionStorage];
 }
 
-export function getToken() {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY) ?? window.sessionStorage.getItem(TOKEN_KEY);
-}
-
-export function setSession(token: string, user: unknown, remember = true) {
-  if (typeof window === "undefined") return;
-  clearWorkspaceCache();
-  clearWorkspaceTabsSession();
-  const target = remember ? window.localStorage : window.sessionStorage;
-  const other = remember ? window.sessionStorage : window.localStorage;
-  other.removeItem(TOKEN_KEY);
-  other.removeItem(USER_KEY);
-  target.setItem(TOKEN_KEY, token);
-  target.setItem(USER_KEY, JSON.stringify(user));
-}
-
-export function clearSession() {
-  clearWorkspaceCache();
+export function removeLegacySession() {
   for (const storage of storages()) {
     storage.removeItem(TOKEN_KEY);
     storage.removeItem(USER_KEY);
   }
+}
+
+export function clearSession() {
+  sessionVersion++;
+  removeLegacySession();
+  clearWorkspaceCache();
   clearWorkspaceTabsSession();
 }
 
@@ -50,6 +39,7 @@ type ApiRequestOptions = {
   publicRequest?: boolean;
   silent?: boolean;
   silentStatus?: number;
+  sessionProbe?: boolean;
 };
 
 export class ApiRequestError extends Error {
@@ -76,10 +66,9 @@ async function request<T>(
   const method = init.method ?? "GET";
   const requestPath = path.split("?", 1)[0];
   const consoleLabel = `[Arya] [glob=${globId}] ${method} ${requestPath}`;
-  const token = options.publicRequest ? null : getToken();
+  const requestSessionVersion = sessionVersion;
   const headers = new Headers(init.headers);
   headers.set(REQUEST_ID_HEADER, globId);
-  if (token) headers.set("Authorization", "Bearer " + token);
   if (!(init.body instanceof FormData) && init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -87,7 +76,7 @@ async function request<T>(
   let response: Response | undefined;
   try {
     if (process.env.NODE_ENV !== "production") console.debug(`${consoleLabel} | Sending request`);
-    response = await fetch(API_BASE + path, { ...init, headers, cache: "no-store" });
+    response = await fetch(API_BASE + path, { ...init, headers, credentials: "include", cache: "no-store" });
     if (response.ok) {
       const result = await readResponse(response);
       if (process.env.NODE_ENV !== "production") {
@@ -115,6 +104,7 @@ async function request<T>(
       message, response?.status ?? 0, response?.headers.get(REQUEST_ID_HEADER) ?? globId, new Date().toISOString(), { cause: interrupted }
     );
     const report: ErrorReport = { globId: error.globId, message: error.message, errorTime: error.errorTime };
+    if (options.sessionProbe && error.status === 401) throw error;
     console.warn(`[Arya] [glob=${error.globId}] ${method} ${requestPath} | ${error.status ? `HTTP ${error.status}` : "No HTTP response"}`, {
       globId: error.globId,
       errorTime: error.errorTime,
@@ -126,7 +116,8 @@ async function request<T>(
     });
 
     if (typeof window === "undefined" || redirectingToLogin) throw error;
-    if (error.status === 401 && !options.publicRequest && token === getToken() && window.location.pathname !== "/login") {
+    if (error.status === 401 && !options.publicRequest && requestSessionVersion !== sessionVersion) throw error;
+    if (error.status === 401 && !options.publicRequest && window.location.pathname !== "/login") {
       redirectingToLogin = true;
       saveLoginErrorReport(report);
       clearSession();

@@ -14,11 +14,10 @@ import {
 } from "./statement-upload.controller.js";
 
 export const statementUploadRouter = Router();
-const statementUpload = createMemoryUpload(50);
 
 statementUploadRouter.get("/workspace", asyncHandler(getStatementUploadWorkspaceController));
 statementUploadRouter.get("/donors", asyncHandler(searchDonorsController));
-statementUploadRouter.post("/upload", statementUpload.single("file"), asyncHandler(uploadStatementController));
+statementUploadRouter.post("/upload", createMemoryUpload(10, uploadStatementController));
 statementUploadRouter.patch(
   "/:statementId/transactions/:transactionId/final-event",
   asyncHandler(updateFinalEventController)

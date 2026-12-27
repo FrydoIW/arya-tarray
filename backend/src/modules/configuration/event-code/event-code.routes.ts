@@ -20,7 +20,6 @@ import {
 import * as itemSaleController from "../../item-sale/item-sale.controller.js";
 
 export const eventCodeRouter = Router();
-const eventCodeUpload = createMemoryUpload(5);
 
 eventCodeRouter.get("/", asyncHandler(listEventCodesController));
 eventCodeRouter.get("/:eventCodeId/initial-profit-history", asyncHandler(getEventInitialProfitHistoryController));
@@ -44,5 +43,5 @@ eventCodeRouter.post("/item-sale/wallet/allocations", asyncHandler(itemSaleContr
 eventCodeRouter.post("/item-sale/wallet/flexible-allocations", asyncHandler(itemSaleController.allocateFlexibleWallet));
 eventCodeRouter.post("/item-sale/wallet/allocations/:allocationId/reverse", asyncHandler(itemSaleController.reverseWalletAllocation));
 eventCodeRouter.get("/template", asyncHandler(downloadEventCodeTemplateController));
-eventCodeRouter.post("/bulk-preview", eventCodeUpload.single("file"), asyncHandler(previewEventCodeBulkUploadController));
+eventCodeRouter.post("/bulk-preview", createMemoryUpload(5, previewEventCodeBulkUploadController));
 eventCodeRouter.post("/execute", asyncHandler(executeEventCodeChangesController));

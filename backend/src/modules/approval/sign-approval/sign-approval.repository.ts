@@ -10,6 +10,8 @@ import { synchronizeTimeBasedTransaction } from "../../member/time-based/member-
 import { synchronizeCampaignContribution } from "../../member/campaign/member-campaign-wallet.service.js";
 import { assertCorrectionItemSaleValid, synchronizeItemSaleTransaction } from "../../item-sale/item-sale.service.js";
 import { timeBasedHistoryInclude } from "../../member/time-based/time-based-preview.js";
+import { hasMenuAccess } from "../../../middleware/authorization.js";
+import { SIGN_APPROVAL_MENU_CODE } from "../../../constants/approval.js";
 
 const DECIDED_STATUSES = ["APPROVED", "REJECTED"] as const;
 const ALREADY_DECIDED_MESSAGE = "This approval request has already been decided. Reload the approval queue.";
@@ -343,6 +345,9 @@ export async function decideSignApprovalAtomic(input: {
 }) {
   logStep("approval.check_request", "Checking pending approval and approver snapshot");
   return prisma.$transaction(async (tx) => {
+    if (!await hasMenuAccess(tx, input.userId, SIGN_APPROVAL_MENU_CODE)) {
+      throw new HttpError(403, "Access denied for menu APPROVAL_SIGN");
+    }
     const current = await tx.reconciliationApproval.findUnique({
       where: { id: input.approvalId },
       select: {

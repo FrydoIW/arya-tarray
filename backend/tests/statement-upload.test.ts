@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import ExcelJS from "exceljs";
+import { prepareUploadedWorkbook } from "../src/lib/uploaded-workbook.js";
 import { centsToDecimal } from "../src/lib/money.js";
 import { classifyParsedTransaction } from "../src/modules/reconciliation/statement-upload/statement-upload.classifier.js";
 import { parseBcaStatementCsv } from "../src/modules/reconciliation/statement-upload/statement-upload.csv.js";
@@ -9,6 +11,25 @@ import { canonicalDatabaseFingerprint, matchDuplicateTransactions, statementsHav
 import { parseBcaStatementWorkbook } from "../src/modules/reconciliation/statement-upload/statement-upload.parser.js";
 import { statementCsv } from "./statement-csv-fixture.js";
 import { matchStatementDonors, uniqueDonor } from "../src/modules/reconciliation/statement-upload/statement-donor.js";
+
+test("accepts XLSX formatting past column 256 and still limits data coordinates", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Statement");
+  sheet.getCell("A1").value = "Bank statement";
+  sheet.getColumn(257).width = 12;
+  const checked = await prepareUploadedWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+  const loaded = new ExcelJS.Workbook();
+  await loaded.xlsx.load(checked);
+  assert.equal(loaded.getWorksheet("Statement")?.getCell("A1").value, "Bank statement");
+  assert.equal(loaded.getWorksheet("Statement")?.getColumn(257).width, 12);
+
+  sheet.getRow(1).getCell(257).value = "Outside the column limit";
+  await assert.rejects(prepareUploadedWorkbook(Buffer.from(await workbook.xlsx.writeBuffer())), /worksheet complexity/);
+  sheet.getRow(1).getCell(257).value = null;
+
+  sheet.getCell("A25001").value = "Outside the row limit";
+  await assert.rejects(prepareUploadedWorkbook(Buffer.from(await workbook.xlsx.writeBuffer())), /worksheet complexity/);
+});
 
 test("matches only one active donor for an exact normalized sender name", async () => {
   const alice = { id: "member-a", memberCode: "A", memberName: "Budi Mawar" };

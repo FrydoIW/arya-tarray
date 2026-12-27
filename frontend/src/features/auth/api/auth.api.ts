@@ -4,10 +4,10 @@ import type { User } from "../types";
 export type LoginPayload = {
   email: string;
   password: string;
+  remember: boolean;
 };
 
 export type LoginResponse = {
-  token: string;
   user: User;
 };
 
@@ -19,5 +19,9 @@ export function login(payload: LoginPayload): Promise<LoginResponse> {
 }
 
 export function getCurrentUser(signal?: AbortSignal): Promise<User> {
-  return apiFetch<User>("/auth/me", { signal });
+  return apiFetch<User>("/auth/me", { signal }, { sessionProbe: true });
+}
+
+export function logout() {
+  return apiFetch<{ ok: true }>("/auth/logout", { method: "POST" }, { publicRequest: true });
 }

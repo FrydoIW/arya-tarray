@@ -56,13 +56,14 @@ async function stageRuntime() {
   const stagedBackend = path.join(runtime, "backend");
   await fs.mkdir(stagedBackend, { recursive: true });
   const backendPackage = JSON.parse(await fs.readFile(path.join(root, "backend", "package.json"), "utf8"));
+  const rootPackage = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
   const lock = JSON.parse(await fs.readFile(path.join(root, "package-lock.json"), "utf8"));
   const dependencies = Object.fromEntries(Object.entries(backendPackage.dependencies).map(([name, range]) => {
     const version = lock.packages?.[`node_modules/${name}`]?.version;
     return [name, version ?? range];
   }));
   await fs.writeFile(path.join(stagedBackend, "package.json"), JSON.stringify({
-    name: "arya-tarray-desktop-backend", private: true, type: "module", dependencies
+    name: "arya-tarray-desktop-backend", private: true, type: "module", dependencies, overrides: rootPackage.overrides
   }, null, 2));
   await copyDirectory(path.join(root, "backend", "dist", "src"), path.join(stagedBackend, "dist", "src"));
   await run(npm, ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", stagedBackend]);

@@ -140,7 +140,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
               {uploading ? "Uploading & parsing..." : "Upload Statement"}
             </Button>
           </div>
-          <span className={styles.uploadHelp}>BCA CSV recommended · XLSX also supported · Max file size: 50 MB</span>
+          <span className={styles.uploadHelp}>BCA CSV recommended · XLSX also supported · Max file size: 10 MB</span>
         </div>
       </div>
       </div>

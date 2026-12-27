@@ -25,7 +25,7 @@ function errorResponse(error: unknown) {
     return { status: 400, message: "Validation failed", issues: error.flatten() };
   }
   if (error instanceof multer.MulterError) {
-    return { status: 400, message: error.message };
+    return { status: error.code === "LIMIT_FILE_SIZE" ? 413 : 400, message: error.message };
   }
   if (error instanceof Error && "type" in error) {
     if (error.type === "entity.parse.failed") return { status: 400, message: "Invalid JSON body" };

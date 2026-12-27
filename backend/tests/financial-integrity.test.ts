@@ -257,8 +257,9 @@ test("isolated MySQL: financial evidence is conservative, precise and read-only"
   assert.match(pdfResponse.headers.get("content-type") ?? "", /application\/pdf/);
   const pdfText = Buffer.from(await pdfResponse.arrayBuffer()).toString("latin1");
   assert.match(pdfText, /^%PDF-1\.4/);
-  assert.match(pdfText, /1680108\.00/);
-  assert.match(pdfText, /PARTIAL \/ NOT AUDITED/);
+  assert.match(pdfText, /Rp1\.680\.108,00/);
+  assert.match(pdfText, /Rp1\.670\.108,00/);
+  assert.match(pdfText, /EVIDENCE REPORT \/ PARTIAL, NOT AUDITED/);
 
   for (const url of [endpoint, pdfEndpoint]) {
     const expired = jwt.sign({ sub: user.id }, process.env.JWT_SECRET!, { expiresIn: -1 });

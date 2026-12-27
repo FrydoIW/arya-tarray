@@ -24,10 +24,19 @@ function logFormat() {
   return format;
 }
 
+const frontendUrl = new URL(process.env.FRONTEND_ORIGIN ?? "http://127.0.0.1:3000");
+const bindHost = process.env.BIND_HOST ?? "127.0.0.1";
+const isLoopback = (host: string) => ["127.0.0.1", "localhost", "::1", "[::1]"].includes(host);
+if (frontendUrl.protocol !== "https:" &&
+    !(frontendUrl.protocol === "http:" && isLoopback(frontendUrl.hostname) && isLoopback(bindHost))) {
+  throw new Error("FRONTEND_ORIGIN must use HTTPS outside loopback");
+}
+
 export const env = {
   port: Number(process.env.PORT ?? 4000),
-  bindHost: process.env.BIND_HOST ?? "127.0.0.1",
-  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://127.0.0.1:3000",
+  bindHost,
+  frontendOrigin: frontendUrl.origin,
+  secureSessionCookie: frontendUrl.protocol === "https:",
   jwtSecret: required("JWT_SECRET"),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "8h",
   loginRateLimitMaxFailures: positiveInteger("LOGIN_RATE_LIMIT_MAX_FAILURES", 8),

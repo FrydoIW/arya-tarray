@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ApiRequestError, clearSession, getToken } from "@/lib/api";
-import { getCurrentUser } from "@/features/auth/api/auth.api";
+import { ApiRequestError, clearSession, removeLegacySession } from "@/lib/api";
+import { getCurrentUser, logout as endSession } from "@/features/auth/api/auth.api";
 import type { User } from "@/features/auth/types";
 import { AuthSessionProvider } from "@/features/auth/context/AuthSessionContext";
 import { getNavigationByPathname } from "@/config/navigation";
@@ -27,11 +27,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const prefetchedRoutes = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!getToken()) {
-      router.replace("/login");
-      return;
-    }
-
+    removeLegacySession();
     const controller = new AbortController();
     getCurrentUser(controller.signal)
       .then((nextUser) => {
@@ -40,7 +36,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setUser(nextUser);
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || (error instanceof ApiRequestError && error.status === 401)) return;
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiRequestError && error.status === 401) {
+          clearSession();
+          router.replace("/login");
+          return;
+        }
         setSessionCheckFailed(true);
       });
     return () => controller.abort();
@@ -88,9 +89,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [router, workspaceTabs.tabs]);
 
-  function logout() {
-    clearSession();
-    router.replace("/login");
+  async function logout() {
+    try {
+      await endSession();
+      clearSession();
+      router.replace("/login");
+    } catch {
+      // The shared request handler shows the error and allows retrying logout.
+    }
   }
 
   function closeWorkspaceTab(route: string) {

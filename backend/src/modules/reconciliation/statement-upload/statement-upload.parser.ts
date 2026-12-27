@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import JSZip from "jszip";
+import { prepareUploadedWorkbook, WorkbookLimitError } from "../../../lib/uploaded-workbook.js";
 import type { BankDirection } from "../reconciliation-classification.js";
 
 export type ParsedStatementTransaction = {
@@ -412,52 +412,13 @@ export function normalizeAccountNumber(value: string) {
   return value.replace(/\D/g, "");
 }
 
-const SPREADSHEETML_NAMESPACE = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-
-async function loadWorkbookWithNamespaceCompatibility(workbook: ExcelJS.Workbook, buffer: Buffer) {
-  const archive = await JSZip.loadAsync(buffer);
-  let normalized = false;
-
-  for (const entry of Object.values(archive.files)) {
-    if (entry.dir || !entry.name.startsWith("xl/") || !entry.name.endsWith(".xml")) continue;
-
-    const xml = await entry.async("string");
-    if (!xml.includes(`xmlns:x="${SPREADSHEETML_NAMESPACE}"`)) continue;
-
-    // Some valid BCA workbooks prefix SpreadsheetML elements with `x:`. ExcelJS
-    // expects the default namespace, so normalize only that namespace before its
-    // retry; cell content, relationships, and merge declarations remain intact.
-    archive.file(
-      entry.name,
-      xml
-        .replace(`xmlns:x="${SPREADSHEETML_NAMESPACE}"`, `xmlns="${SPREADSHEETML_NAMESPACE}"`)
-        .replace(/(<\/?)(x:)/g, "$1")
-    );
-    normalized = true;
-  }
-
-  if (!normalized) return false;
-
-  const repaired = await archive.generateAsync({ type: "nodebuffer" });
-  await workbook.xlsx.load(new Uint8Array(repaired).buffer);
-  return true;
-}
-
 export async function parseBcaStatementWorkbook(buffer: Buffer): Promise<ParsedStatementWorkbook> {
   const workbook = new ExcelJS.Workbook();
   try {
-    // ExcelJS currently declares an ArrayBuffer-compatible input while Node's
-    // Buffer is generic over ArrayBufferLike. Copying into a plain Uint8Array
-    // keeps the uploaded workbook bytes intact and satisfies both libraries.
-    await workbook.xlsx.load(new Uint8Array(buffer).buffer);
-  } catch {
-    try {
-      if (!await loadWorkbookWithNamespaceCompatibility(workbook, buffer)) {
-        throw new Error("No namespace normalization was applicable.");
-      }
-    } catch {
-      throw new Error("The uploaded file is not a readable XLSX workbook.");
-    }
+    await workbook.xlsx.load(await prepareUploadedWorkbook(buffer, true));
+  } catch (error) {
+    if (error instanceof WorkbookLimitError) throw error;
+    throw new Error("The uploaded file is not a readable XLSX workbook.");
   }
 
   const validSheets = workbook.worksheets

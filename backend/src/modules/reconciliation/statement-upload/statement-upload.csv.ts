@@ -26,6 +26,7 @@ function readRows(buffer: Buffer): Array<{ rowNo: number; fields: string[] }> {
   const source = decodeCsv(buffer);
   if (source.includes("\0")) invalid(1, "Invalid CSV text.");
   let rowNo = 1;
+  let recordsSeen = 0;
   try {
     // `raw: true` wraps each record; the library's sync overload omits that wrapper.
     const records = parse(source, {
@@ -33,7 +34,11 @@ function readRows(buffer: Buffer): Array<{ rowNo: number; fields: string[] }> {
       raw: true,
       trim: true,
       relax_column_count: true,
-      max_record_size: 128 * 1024
+      max_record_size: 128 * 1024,
+      on_record(record) {
+        if (++recordsSeen > 25_000) throw new Error("CSV exceeds the 25,000-record limit.");
+        return record;
+      }
     }) as unknown as Array<{ record: string[]; raw: string }>;
     return records.map(({ record, raw }) => {
       const row = { rowNo, fields: record };

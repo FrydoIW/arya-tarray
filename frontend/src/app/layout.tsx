@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { ErrorReportDialog } from "@/components/ui/ErrorReportDialog";
 import "./globals.css";
 
@@ -7,7 +8,8 @@ export const metadata: Metadata = {
   description: "Arya Tarray Nusantara Operations Workspace"
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await connection();
   return (
     <html lang="en">
       <body>

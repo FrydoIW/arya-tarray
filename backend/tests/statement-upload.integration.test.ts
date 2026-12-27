@@ -101,6 +101,29 @@ test("isolated MySQL: upload, duplicate review, retry, withdrawal and approval",
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const endpoint = `http://127.0.0.1:${address.port}/api/reconciliation/statement-upload/upload`;
+  const authEndpoint = `http://127.0.0.1:${address.port}/api/auth`;
+  const { env } = await import("../src/config/env.js");
+  const password = `synthetic-${randomUUID()}`;
+  const bcrypt = (await import("bcryptjs")).default;
+  await prisma.user.update({ where: { id: operator.id }, data: { passwordHash: await bcrypt.hash(password, 4) } });
+  const login = (remember: boolean) => fetch(`${authEndpoint}/login`, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: env.frontendOrigin },
+    body: JSON.stringify({ email: operator.email, password, remember })
+  });
+  const loginResponse = await login(false);
+  assert.equal(loginResponse.status, 200);
+  assert.equal(Object.hasOwn(await loginResponse.json(), "token"), false);
+  const setCookie = loginResponse.headers.get("set-cookie")!;
+  assert.match(setCookie, /HttpOnly; SameSite=Strict/i);
+  assert.doesNotMatch(setCookie, /Max-Age/i);
+  assert.match((await login(true)).headers.get("set-cookie")!, /Max-Age=\d+/i);
+  const cookie = setCookie.split(";", 1)[0];
+  assert.equal((await fetch(`${authEndpoint}/me`, { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await fetch(`${authEndpoint}/logout`, { method: "POST", headers: { Cookie: cookie } })).status, 403);
+  assert.equal((await fetch(`${authEndpoint}/logout`, { method: "POST", headers: { Cookie: cookie, Origin: "https://other.example.invalid" } })).status, 403);
+  const logoutResponse = await fetch(`${authEndpoint}/logout`, { method: "POST", headers: { Cookie: cookie, Origin: env.frontendOrigin } });
+  assert.equal(logoutResponse.status, 200);
+  assert.match(logoutResponse.headers.get("set-cookie")!, /^arya_session=;/);
   const auth = (sub: string) => ({ Authorization: `Bearer ${jwt.sign({ sub }, process.env.JWT_SECRET!)}` });
   const form = new FormData();
   form.append("bankAccountId", account.id);
@@ -127,6 +150,10 @@ test("isolated MySQL: upload, duplicate review, retry, withdrawal and approval",
   assert.equal(approval.status, "PENDING");
   assert.equal(approval.approvers.length, 1);
   const { approveSignApproval } = await import("../src/modules/approval/sign-approval/sign-approval.service.js");
+  await prisma.role.update({ where: { id: role.id }, data: { activeFlag: false } });
+  await assert.rejects(approveSignApproval(approval.id, { remark: "Permission revoked" }, approver.id), /Access denied for menu APPROVAL_SIGN/);
+  assert.equal((await prisma.reconciliationApproval.findUniqueOrThrow({ where: { id: approval.id } })).status, "PENDING");
+  await prisma.role.update({ where: { id: role.id }, data: { activeFlag: true } });
   assert.equal((await approveSignApproval(approval.id, { remark: "Synthetic approval" }, approver.id)).status, "APPROVED");
   const finalized = await prisma.bankTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
   assert.equal(finalized.status, "FINALIZED");
