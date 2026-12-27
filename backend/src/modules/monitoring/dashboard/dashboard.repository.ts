@@ -1,6 +1,5 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
-import { officialDonationTransactionWhere } from "../../member/member-donation.rules.js";
 
 export type DashboardPeriodRange = {
   periodStart: Date;
@@ -136,7 +135,7 @@ export async function loadTopFinalEvents(range: DashboardPeriodRange) {
   const incomeWhere = {
     AND: [
       transactionPeriodWhere(range),
-      officialDonationTransactionWhere()
+      { status: "FINALIZED", originalAmount: { gt: 0 }, eventCodeId: { not: null } }
     ]
   };
   const expenseWhere = finalizedExpenseWhere(range);
@@ -192,20 +191,6 @@ export async function loadTopFinalEvents(range: DashboardPeriodRange) {
   ]);
 
   return { groups, childGroups, expenseGroups, childExpenseGroups, eventCodes, children };
-}
-
-export async function loadDashboardItemSales(range: DashboardPeriodRange) {
-  const where: Prisma.ItemSalePurchaseWhereInput = {
-    bankTransaction: { is: transactionPeriodWhere(range) }
-  };
-  const [statusGroups, confirmed, items] = await Promise.all([
-    prisma.itemSalePurchase.groupBy({ by: ["status"], where, _count: { _all: true }, _sum: { quantity: true, totalAmount: true } }),
-    prisma.itemSalePurchase.aggregate({ where: { AND: [where, { status: "CONFIRMED" }] }, _count: { _all: true }, _sum: { quantity: true, totalAmount: true } }),
-    prisma.itemSalePurchase.groupBy({ by: ["eventCodeChildId"], where: { AND: [where, { status: "CONFIRMED" }] }, _count: { _all: true }, _sum: { quantity: true, totalAmount: true }, orderBy: { _sum: { totalAmount: "desc" } }, take: 10 })
-  ]);
-  const childIds = items.map(item => item.eventCodeChildId);
-  const children = childIds.length ? await prisma.eventCodeChild.findMany({ where: { id: { in: childIds } }, select: { id: true, childCode: true, childName: true, itemSaleConfig: { select: { stockOnHand: true } } } }) : [];
-  return { statusGroups, confirmed, items, children };
 }
 
 export async function loadDashboardRecentActivityCandidates() {
@@ -289,83 +274,4 @@ export function loadDashboardViewer(userId: string) {
     where: { id: userId },
     select: { id: true, fullName: true, email: true }
   });
-}
-
-const officialMemberDonationWhere = (range: DashboardPeriodRange): Prisma.BankTransactionWhereInput => ({
-  AND: [
-    officialDonationTransactionWhere(),
-    { transactionDate: { gte: range.periodStart, lt: range.periodEnd } }
-  ]
-});
-
-const registrationFollowUpTransactionWhere = (range: DashboardPeriodRange): Prisma.BankTransactionWhereInput => ({
-  // MemberIdentity is created and attached only by the shared eligible-incoming
-  // discovery flow. Query its persisted relation; never reconstruct ownership
-  // from sender text, status, or a guessed Final Event on the Dashboard.
-  transactionDate: { gte: range.periodStart, lt: range.periodEnd }
-});
-
-export async function loadDashboardMemberRecords(range: DashboardPeriodRange) {
-  const followUpTransactionWhere = registrationFollowUpTransactionWhere(range);
-  const [donationGroups, childDonationGroups, unverifiedIdentityCount, followUpIdentities] = await Promise.all([
-    prisma.bankTransaction.groupBy({
-      by: ["memberIdentityId", "eventCodeId"],
-      where: officialMemberDonationWhere(range),
-      _count: { _all: true },
-      _sum: { originalAmount: true }
-    }),
-    prisma.bankTransaction.groupBy({
-      by: ["memberIdentityId", "eventCodeChildId"],
-      where: { AND: [officialMemberDonationWhere(range), { eventCodeChildId: { not: null } }] },
-      _count: { _all: true },
-      _sum: { originalAmount: true }
-    }),
-    prisma.memberIdentity.count({
-      where: {
-        verificationStatus: "UNVERIFIED",
-        memberId: null,
-        transactions: { some: followUpTransactionWhere }
-      }
-    }),
-    prisma.memberIdentity.findMany({
-      where: {
-        verificationStatus: "UNVERIFIED",
-        memberId: null,
-        transactions: { some: followUpTransactionWhere }
-      },
-      select: { id: true, accountName: true, firstSeenAt: true, lastSeenAt: true, verificationStatus: true, memberId: true },
-      orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
-      take: 5
-    })
-  ]);
-
-  const identityIds = donationGroups.flatMap(group => group.memberIdentityId ? [group.memberIdentityId] : []);
-  const eventCodeIds = donationGroups.flatMap(group => group.eventCodeId ? [group.eventCodeId] : []);
-  const childIds = childDonationGroups.flatMap(group => group.eventCodeChildId ? [group.eventCodeChildId] : []);
-  const followUpIds = followUpIdentities.map(identity => identity.id);
-  const [identities, eventCodes, children, followUpTransactionGroups] = await Promise.all([
-    identityIds.length ? prisma.memberIdentity.findMany({
-      where: { id: { in: identityIds } },
-      select: {
-        id: true,
-        verificationStatus: true,
-        member: { select: { id: true, memberCode: true, memberName: true, activeFlag: true } }
-      }
-    }) : Promise.resolve([]),
-    eventCodeIds.length ? prisma.eventCode.findMany({
-      where: { id: { in: eventCodeIds } },
-      select: { id: true, code: true, eventName: true, category: true }
-    }) : Promise.resolve([]),
-    childIds.length ? prisma.eventCodeChild.findMany({
-      where: { id: { in: childIds } },
-      select: { id: true, eventCodeId: true, childCode: true, childName: true }
-    }) : Promise.resolve([]),
-    followUpIds.length ? prisma.bankTransaction.groupBy({
-      by: ["memberIdentityId"],
-      where: { AND: [followUpTransactionWhere, { memberIdentityId: { in: followUpIds } }] },
-      _count: { _all: true }
-    }) : Promise.resolve([])
-  ]);
-
-  return { donationGroups, childDonationGroups, identities, eventCodes, children, unverifiedIdentityCount, followUpIdentities, followUpTransactionGroups };
 }

@@ -24,6 +24,7 @@ function sourceLabel(source: string) {
 function coverageStatus(row: TimeBasedMonitoringWorkspace["timeline"]["rows"][number]) {
   if (row.coverageStatus === "INACTIVE") return { label: "Inactive", tone: "muted" };
   if (row.coverageStatus === "COVERED") return { label: "Covered", tone: "positive" };
+  if (row.coverageStatus === "SCHEDULED") return { label: "Scheduled", tone: "neutral" };
   if (row.coverageStatus === "EXPIRED") return { label: "Expired", tone: "warning" };
   return { label: "No Coverage", tone: "neutral" };
 }

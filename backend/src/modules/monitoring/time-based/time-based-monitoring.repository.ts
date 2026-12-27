@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
-import { dateOnly, extendTimelineWindow, isTimelineSegmentVisible, type TimelineFilter } from "./time-based-monitoring.domain.js";
+import { coverageState, dateOnly, extendTimelineWindow, isTimelineSegmentVisible, type TimelineFilter } from "./time-based-monitoring.domain.js";
 
 const cents = (value: { toString(): string } | null | undefined) => decimalStringToCents(value?.toString() ?? "0");
 const activeCoverage = { coverageStatus: "ACTIVE" } as const;
@@ -11,13 +11,11 @@ export function summarizeTimeBasedCarry(groups: Array<{ _sum: { amountDelta: { t
   return { outstandingCarry: centsToDecimal(positive.reduce((sum, value) => sum + value, 0n)), carrySourceCount: positive.length };
 }
 
-function currentCoverageWhere(today: Date): Prisma.MemberEventCoverageWhereInput {
-  return { ...activeCoverage, coverageFrom: { lte: today }, coverageTo: { gte: today } };
-}
-
 function timelineWhere(filter: TimelineFilter, today: Date, expiringUntil: Date, positiveIds: string[]): Prisma.MemberEventSubscriptionWhereInput {
   if (filter === "HAS_CARRY") return { id: { in: positiveIds } };
-  if (filter === "EXPIRING") return { activeFlag: true, coverages: { some: { ...currentCoverageWhere(today), coverageTo: { lte: expiringUntil } } } };
+  if (filter === "EXPIRING") return { activeFlag: true, coverages: { some: {
+    ...activeCoverage, coverageFrom: { lte: today }, coverageTo: { gte: today, lte: expiringUntil }
+  } } };
   if (filter === "EXPIRED") return { activeFlag: true, coverages: { some: { ...activeCoverage, coverageTo: { lt: today } }, none: { ...activeCoverage, coverageTo: { gte: today } } } };
   if (filter === "NO_COVERAGE") return { activeFlag: true, coverages: { none: activeCoverage } };
   return { activeFlag: true };
@@ -27,10 +25,11 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
   timelinePage: number; timelinePageSize: number; timelineFilter: TimelineFilter;
   window: { start: Date; end: Date; monthCount: number };
 }) {
-  const [ledgerGroups, activePrograms, childRecords, covered, expiring, expired, withoutCoverage] = await Promise.all([
+  const [ledgerGroups, subscriptions, childRecords] = await Promise.all([
     prisma.memberEventBalanceLedger.groupBy({ by: ["subscriptionId"], where: { entryStatus: "ACTIVE" }, _sum: { amountDelta: true } }),
     prisma.memberEventSubscription.findMany({ where: { activeFlag: true }, select: {
-      id: true, eventCodeId: true, eventCodeChildId: true, startDate: true, validUntil: true,
+      id: true, eventCodeId: true, eventCodeChildId: true,
+      coverages: { where: activeCoverage, select: { coverageFrom: true, coverageTo: true, coverageStatus: true } },
       eventCode: { select: { code: true, eventName: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } },
       eventCodeChild: { select: { id: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true } }
     } }),
@@ -38,11 +37,16 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
       { capacity: { not: null } },
       { subscriptions: { some: {} } }
     ] }, select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true } }),
-    prisma.memberEventSubscription.count({ where: { activeFlag: true, validUntil: { gte: today }, OR: [{ startDate: null }, { startDate: { lte: today } }] } }),
-    prisma.memberEventSubscription.count({ where: { activeFlag: true, validUntil: { gte: today, lte: expiringUntil }, OR: [{ startDate: null }, { startDate: { lte: today } }] } }),
-    prisma.memberEventSubscription.count({ where: { activeFlag: true, validUntil: { lt: today } } }),
-    prisma.memberEventSubscription.count({ where: { activeFlag: true, validUntil: null } })
   ]);
+
+  const activePrograms = subscriptions.map(({ coverages, ...row }) => ({
+    ...row, ...coverageState(coverages, today, expiringUntil),
+    validUntil: coverages.reduce<Date | null>((end, segment) => !end || segment.coverageTo > end ? segment.coverageTo : end, null)
+  }));
+  const covered = activePrograms.filter(row => row.currentlyCovered).length;
+  const expiring = activePrograms.filter(row => row.expiring).length;
+  const expired = activePrograms.filter(row => row.expired).length;
+  const withoutCoverage = activePrograms.filter(row => row.noCoverage).length;
 
   const balanceById = new Map(ledgerGroups.map(row => [row.subscriptionId, cents(row._sum.amountDelta)]));
   const positiveIds = [...balanceById].filter(([, balance]) => balance > 0n).map(([subscriptionId]) => subscriptionId);
@@ -59,20 +63,10 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
         member: { select: { id: true, memberCode: true, memberName: true } },
         eventCode: { select: { id: true, code: true, eventName: true } },
         eventCodeChild: { select: { id: true, childCode: true, childName: true } },
-        coverages: { where: { ...activeCoverage, OR: [
-          { coverageFrom: { lte: window.end }, coverageTo: { gte: window.start } }, currentCoverageWhere(today)
-        ] }, orderBy: [{ coverageFrom: "asc" }, { id: "asc" }], select: { id: true, coverageFrom: true, coverageTo: true, coverageSource: true, coverageStatus: true } }
+        coverages: { where: { ...activeCoverage, coverageFrom: { lte: window.end }, coverageTo: { gte: window.start } }, orderBy: [{ coverageFrom: "asc" }, { id: "asc" }], select: { id: true, coverageFrom: true, coverageTo: true, coverageSource: true, coverageStatus: true } }
       } });
 
-  const timelineSubscriptionIds = timelineSubscriptions.map(subscription => subscription.id);
-  const [currentCoverageRows, historicalCoverageRows, futureCoverageRows] = await Promise.all([
-    prisma.memberEventCoverage.findMany({ where: { ...currentCoverageWhere(today), subscriptionId: { in: timelineSubscriptionIds } }, distinct: ["subscriptionId"], select: { subscriptionId: true } }),
-    prisma.memberEventCoverage.findMany({ where: { ...activeCoverage, coverageTo: { lt: today }, subscriptionId: { in: timelineSubscriptionIds } }, distinct: ["subscriptionId"], select: { subscriptionId: true } }),
-    prisma.memberEventCoverage.findMany({ where: { ...activeCoverage, coverageFrom: { gt: today }, subscriptionId: { in: timelineSubscriptionIds } }, distinct: ["subscriptionId"], select: { subscriptionId: true } })
-  ]);
-  const currentCoverageIds = new Set(currentCoverageRows.map(row => row.subscriptionId));
-  const historicalCoverageIds = new Set(historicalCoverageRows.map(row => row.subscriptionId));
-  const futureCoverageIds = new Set(futureCoverageRows.map(row => row.subscriptionId));
+  const programById = new Map(activePrograms.map(program => [program.id, program]));
 
   const carryByEvent = new Map<string, bigint>();
   for (const subscription of carrySubscriptions) carryByEvent.set(subscription.eventCodeId, (carryByEvent.get(subscription.eventCodeId) ?? 0n) + (balanceById.get(subscription.id) ?? 0n));
@@ -82,8 +76,8 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
       rule: row.eventCode.timeRule?.activeFlag ? { unitAmount: row.eventCode.timeRule.unitAmount.toString(), durationMonths: row.eventCode.timeRule.durationMonths } : null,
       activePrograms: 0, currentlyCovered: 0, expiringSoon: 0 };
     current.activePrograms += 1;
-    if (row.validUntil && row.validUntil >= today && (!row.startDate || row.startDate <= today)) current.currentlyCovered += 1;
-    if (row.validUntil && row.validUntil >= today && row.validUntil <= expiringUntil && (!row.startDate || row.startDate <= today)) current.expiringSoon += 1;
+    if (row.currentlyCovered) current.currentlyCovered += 1;
+    if (row.expiring) current.expiringSoon += 1;
     groups.set(row.eventCodeId, current);
   }
 
@@ -99,12 +93,12 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
   }
   const childGroups = childRecords.map((child) => {
     const subs = childSubscriptionsByChild.get(child.id) ?? [];
-    const occupied = subs.filter((sub) => !sub.validUntil || sub.validUntil >= today).length;
-    const pendingEnrollment = subs.filter((sub) => !sub.validUntil).length;
-    const activeSubscriptions = subs.filter((sub) => sub.validUntil && sub.validUntil >= today).length;
-    const expiredSubscriptions = subs.filter((sub) => sub.validUntil && sub.validUntil < today).length;
-    const currentlyCovered = subs.filter((sub) => sub.validUntil && sub.validUntil >= today && (!sub.startDate || sub.startDate <= today)).length;
-    const expiringSoon = subs.filter((sub) => sub.validUntil && sub.validUntil >= today && sub.validUntil <= expiringUntil && (!sub.startDate || sub.startDate <= today)).length;
+    const expiredSubscriptions = subs.filter(sub => sub.expired).length;
+    const occupied = subs.length - expiredSubscriptions;
+    const pendingEnrollment = subs.filter(sub => sub.noCoverage).length;
+    const activeSubscriptions = occupied - pendingEnrollment;
+    const currentlyCovered = subs.filter(sub => sub.currentlyCovered).length;
+    const expiringSoon = subs.filter(sub => sub.expiring).length;
     const outstandingCarry = centsToDecimal(subs.reduce((sum, sub) => sum + (balanceById.get(sub.id) ?? 0n), 0n));
     const configurationComplete = child.capacity !== null && child.capacity > 0 && child.durationMonths !== null && child.durationMonths > 0 && child.unitAmount !== null;
     return {
@@ -138,11 +132,13 @@ export async function loadTimeBasedMonitoring(today: Date, expiringUntil: Date, 
     timeline: {
       window: { start: dateOnly(window.start), end: dateOnly(window.end), monthCount: window.monthCount },
       rows: timelineSubscriptions.map(subscription => {
-        const currentlyCovered = currentCoverageIds.has(subscription.id);
-        const coverageStatus = !subscription.activeFlag ? "INACTIVE" : currentlyCovered ? "COVERED" : historicalCoverageIds.has(subscription.id) && !futureCoverageIds.has(subscription.id) ? "EXPIRED" : "NO_COVERAGE";
+        const program = programById.get(subscription.id);
+        const currentlyCovered = program?.currentlyCovered ?? false;
+        const coverageStatus = !subscription.activeFlag ? "INACTIVE" : currentlyCovered ? "COVERED"
+          : program?.expired ? "EXPIRED" : program?.noCoverage ? "NO_COVERAGE" : "SCHEDULED";
         return { member: subscription.member, subscriptionId: subscription.id, activeFlag: subscription.activeFlag, program: subscription.eventCode,
           eventCodeChild: subscription.eventCodeChild ? { eventCodeChildId: subscription.eventCodeChild.id, childCode: subscription.eventCodeChild.childCode, childName: subscription.eventCodeChild.childName } : null,
-          currentlyCovered, coverageStatus, validUntil: dateOnly(subscription.validUntil), carryBalance: centsToDecimal(balanceById.get(subscription.id) ?? 0n),
+          currentlyCovered, coverageStatus, validUntil: dateOnly(program ? program.validUntil : subscription.validUntil), carryBalance: centsToDecimal(balanceById.get(subscription.id) ?? 0n),
           coverageSegments: subscription.coverages.filter(coverage => isTimelineSegmentVisible(coverage, window)).map(coverage => ({
             coverageId: coverage.id, coverageFrom: dateOnly(coverage.coverageFrom), coverageTo: dateOnly(coverage.coverageTo), source: coverage.coverageSource
           })) };

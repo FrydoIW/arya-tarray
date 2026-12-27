@@ -38,14 +38,6 @@ export interface DashboardSummary {
     totalOutgoing: DashboardMoneyMetricValue;
     completeTransactions: DashboardMetricValue;
   };
-  itemSales: {
-    confirmedPurchases: number;
-    confirmedQuantity: number;
-    confirmedAmount: string;
-    pendingPurchases: number;
-    reversedPurchases: number;
-    items: Array<{ eventCodeChildId: string; childCode: string; childName: string; purchaseCount: number; quantity: number; amount: string; stockOnHand: number | null }>;
-  };
   trend: Array<{
     month: string;
     label: string;
@@ -88,56 +80,6 @@ export interface DashboardSummary {
       }>;
     }>;
   }>;
-  memberSummary: {
-    linkedAmount: string;
-    contributingMemberCount: number;
-    linkedTransactionCount: number;
-    linkedIdentityCount: number;
-    unlinkedTransactionCount: number;
-    unlinkedIdentityCount: number;
-    unlinkedObservedAmount: string;
-    unverifiedIdentityCount: number;
-  };
-  topMembers: Array<{
-    memberId: string;
-    memberCode: string;
-    memberName: string;
-    activeFlag: boolean;
-    transactionCount: number;
-    amount: string;
-  }>;
-  memberEventGroups: Array<{
-    category: string;
-    memberCount: number;
-    transactionCount: number;
-    amount: string;
-    events: Array<{
-      eventCodeId: string;
-      eventCode: string;
-      eventName: string;
-      category: string;
-      memberCount: number;
-      transactionCount: number;
-      amount: string;
-      children: Array<{
-        childCode: string;
-        childName: string;
-        memberCount: number;
-        transactionCount: number;
-        amount: string;
-      }>;
-    }>;
-  }>;
-  registrationFollowUp: {
-    unverifiedIdentityCount: number;
-    identities: Array<{
-      memberIdentityId: string;
-      accountName: string;
-      firstSeenAt: string;
-      lastSeenAt: string;
-      transactionCount: number;
-    }>;
-  };
   recentActivities: Array<{
     id: string;
     type: DashboardActivityType;

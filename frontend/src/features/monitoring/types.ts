@@ -18,7 +18,7 @@ export type TimeBasedMonitoringWorkspace = {
       program: { id: string; code: string; eventName: string };
       eventCodeChild: { eventCodeChildId: string; childCode: string; childName: string } | null;
       currentlyCovered: boolean;
-      coverageStatus: "COVERED" | "NO_COVERAGE" | "EXPIRED" | "INACTIVE";
+      coverageStatus: "COVERED" | "SCHEDULED" | "NO_COVERAGE" | "EXPIRED" | "INACTIVE";
       validUntil: string | null;
       carryBalance: string;
       coverageSegments: Array<{ coverageId: string; coverageFrom: string; coverageTo: string; source: string }>;
