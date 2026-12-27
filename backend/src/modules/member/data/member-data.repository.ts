@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 import { HttpError } from "../../../lib/http.js";
 import { memberTransaction } from "../member-identity/member-transaction.js";
+import { assertIdentityHasNoActiveItemSaleFunding, synchronizeItemSaleTransaction, synchronizePendingItemSalesForMember } from "../../item-sale/item-sale.service.js";
+import { assertIdentityEvidenceCanBeVerified } from "../member-identity/member-identity.repository.js";
 import { recordMemberIdentityHistory } from "../member-identity/member-identity-history.js";
 import type { IdentityMetadataInput, MemberDataWorkspaceQuery, MemberProfileInput } from "./member-data.schema.js";
 import { detachedIdentityData, verifiedIdentityData } from "./member-data.domain.js";
@@ -9,8 +11,9 @@ import { canonicalMemberDonationWhere, officialDonationTransactionWhere } from "
 import { reconcileTimeBasedCoverageForIdentity, synchronizePendingTimeBasedForMember } from "../time-based/member-time-based.service.js";
 import { reconcileCampaignContributionsForIdentity, synchronizePendingCampaignContributionsForMember } from "../campaign/member-campaign-wallet.service.js";
 import { currentBusinessDayValue } from "../../../lib/business-time.js";
+import { decimalStringToCents } from "../../../lib/money.js";
 
-export type MemberDonationFilter = { periodStart: Date; periodEnd: Date; eventCodeId?: string; search?: string };
+export type MemberDonationFilter = { periodStart: Date; periodEnd: Date; eventCodeId?: string; eventCodeChildId?: string; search?: string };
 
 const actorSelect = { id: true, fullName: true } as const;
 const eventSelect = { id: true, code: true, eventName: true, category: true, activeFlag: true } as const;
@@ -20,6 +23,54 @@ const memberListSelect = {
   phone: true, email: true, city: true, registrationSource: true, activeFlag: true,
   registeredAt: true, _count: { select: { identities: true } }
 } as const;
+
+type CarryTotalsClient = Pick<Prisma.TransactionClient,
+  "memberEventBalanceLedger" | "memberEventSubscription" | "memberEventCampaignWalletLedger" | "memberFlexibleWallet" | "itemSaleFund">;
+
+function addPositiveCarry(totals: Map<string, bigint>, memberId: string | null | undefined, amount: bigint) {
+  if (!memberId || amount <= 0n) return;
+  totals.set(memberId, (totals.get(memberId) ?? 0n) + amount);
+}
+
+/** Combined unused donor carry across TIME_BASED, CAMPAIGN, STANDARD and ITEM_SALE wallets. */
+export async function loadMemberCarryTotals(tx: CarryTotalsClient, memberIds?: string[]) {
+  if (memberIds && !memberIds.length) return new Map<string, bigint>();
+  const memberScope = memberIds ? { in: memberIds } : undefined;
+  const [timeGroups, campaignGroups, wallets, funds] = await Promise.all([
+    tx.memberEventBalanceLedger.groupBy({
+      by: ["subscriptionId"],
+      where: { entryStatus: "ACTIVE", subscription: { eventCode: { eventType: "TIME_BASED" },
+        ...(memberScope ? { memberId: memberScope } : {}) } },
+      _sum: { amountDelta: true }
+    }),
+    tx.memberEventCampaignWalletLedger.groupBy({
+      by: ["memberId", "eventCampaignId"],
+      where: { entryStatus: "ACTIVE", ...(memberScope ? { memberId: memberScope } : {}) },
+      _sum: { amountDelta: true }
+    }),
+    tx.memberFlexibleWallet.findMany({
+      where: { balance: { gt: 0 }, ...(memberScope ? { memberId: memberScope } : {}) },
+      select: { memberId: true, balance: true }
+    }),
+    tx.itemSaleFund.findMany({
+      where: { ownershipStatus: "ATTRIBUTED", status: { not: "REVERSED" }, unallocatedAmount: { gt: 0 },
+        ownerMemberId: memberScope ?? { not: null } },
+      select: { ownerMemberId: true, unallocatedAmount: true }
+    })
+  ]);
+  const totals = new Map<string, bigint>();
+  const subscriptions = timeGroups.length ? await tx.memberEventSubscription.findMany({
+    where: { id: { in: timeGroups.map(row => row.subscriptionId) } }, select: { id: true, memberId: true }
+  }) : [];
+  const memberBySubscription = new Map(subscriptions.map(row => [row.id, row.memberId]));
+  for (const row of timeGroups)
+    addPositiveCarry(totals, memberBySubscription.get(row.subscriptionId), decimalStringToCents(row._sum.amountDelta?.toString() ?? "0"));
+  for (const row of campaignGroups)
+    addPositiveCarry(totals, row.memberId, decimalStringToCents(row._sum.amountDelta?.toString() ?? "0"));
+  for (const row of wallets) addPositiveCarry(totals, row.memberId, decimalStringToCents(row.balance.toString()));
+  for (const row of funds) addPositiveCarry(totals, row.ownerMemberId, decimalStringToCents(row.unallocatedAmount.toString()));
+  return totals;
+}
 
 export function memberCarryFilter(programBalance: string, positiveSubscriptionIds: string[]): Prisma.MemberWhereInput {
   if (programBalance === "ALL") return {};
@@ -84,7 +135,9 @@ export async function loadWorkspaceDonationAnalytics(memberIds: string[]) {
 export async function loadMemberDonationRecords(memberId: string, filter: MemberDonationFilter, requestedPage: number, pageSize: number) {
   const relation = canonicalMemberDonationWhere(memberId);
   const periodWhere: Prisma.BankTransactionWhereInput = { AND: [relation, {
-    transactionDate: { gte: filter.periodStart, lt: filter.periodEnd }, ...(filter.eventCodeId ? { eventCodeId: filter.eventCodeId } : {})
+    transactionDate: { gte: filter.periodStart, lt: filter.periodEnd },
+    ...(filter.eventCodeId ? { eventCodeId: filter.eventCodeId } : {}),
+    ...(filter.eventCodeChildId ? { eventCodeChildId: filter.eventCodeChildId } : {})
   }] };
   const rowWhere: Prisma.BankTransactionWhereInput = filter.search ? {
     AND: [periodWhere, { OR: [
@@ -94,16 +147,23 @@ export async function loadMemberDonationRecords(memberId: string, filter: Member
   } : periodWhere;
 
   return prisma.$transaction(async tx => {
-    const [member, lifetime, period, total, eventGroups, eventOptions] = await Promise.all([
+    const [member, lifetime, period, total, eventGroups, childGroups, eventOptions, childOptions] = await Promise.all([
       tx.member.findUnique({ where: { id: memberId }, select: { id: true, memberCode: true, memberName: true } }),
       tx.bankTransaction.aggregate({ where: relation, _sum: { originalAmount: true }, _count: { _all: true } }),
       tx.bankTransaction.aggregate({ where: periodWhere, _sum: { originalAmount: true }, _count: { _all: true } }),
       tx.bankTransaction.count({ where: rowWhere }),
       tx.bankTransaction.groupBy({ by: ["eventCodeId"], where: periodWhere,
         _sum: { originalAmount: true }, _count: { _all: true }, orderBy: { _sum: { originalAmount: "desc" } } }),
+      tx.bankTransaction.groupBy({ by: ["eventCodeChildId"], where: periodWhere,
+        _sum: { originalAmount: true }, _count: { _all: true }, orderBy: { _sum: { originalAmount: "desc" } } }),
       tx.eventCode.findMany({
         where: { OR: [{ activeFlag: true }, { transactions: { some: relation } }] },
         select: eventSelect, orderBy: [{ code: "asc" }, { eventName: "asc" }]
+      }),
+      tx.eventCodeChild.findMany({
+        where: { OR: [{ activeFlag: true }, { transactions: { some: relation } }] },
+        select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true },
+        orderBy: [{ displayOrder: "asc" }, { childCode: "asc" }, { childName: "asc" }]
       })
     ]);
     const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
@@ -116,12 +176,17 @@ export async function loadMemberDonationRecords(memberId: string, filter: Member
         manualAddedBy: { select: actorSelect },
         memberIdentity: { select: { id: true, accountName: true, initialName: true, sourceType: true } },
         eventCode: { select: eventSelect },
+        eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true } },
         statementUpload: { select: { id: true, fileName: true } }
       }
     });
     const eventIds = eventGroups.flatMap(group => group.eventCodeId ? [group.eventCodeId] : []);
-    const events = eventIds.length ? await tx.eventCode.findMany({ where: { id: { in: eventIds } }, select: eventSelect }) : [];
-    return { member, lifetime, period, total, page, rows, eventGroups, events, eventOptions };
+    const childIds = childGroups.flatMap(group => group.eventCodeChildId ? [group.eventCodeChildId] : []);
+    const [events, children] = await Promise.all([
+      eventIds.length ? tx.eventCode.findMany({ where: { id: { in: eventIds } }, select: eventSelect }) : Promise.resolve([]),
+      childIds.length ? tx.eventCodeChild.findMany({ where: { id: { in: childIds } }, select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true } }) : Promise.resolve([])
+    ]);
+    return { member, lifetime, period, total, page, rows, eventGroups, events, eventOptions, childGroups, children, childOptions };
   });
 }
 
@@ -140,6 +205,22 @@ export function findMemberDetail(memberId: string) {
   } });
 }
 
+export function loadMemberItemSalePurchases(memberId: string) {
+  return prisma.itemSalePurchase.findMany({
+    where: { buyerMemberId: memberId },
+    orderBy: [{ createdAt: "desc" }],
+    select: {
+      id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true,
+      walletPurchaseKey: true,
+      status: true, resolutionReason: true, confirmedAt: true, reversedAt: true,
+      eventCode: { select: { id: true, code: true, eventName: true } },
+      eventCodeChild: { select: { id: true, childCode: true, childName: true } },
+      bankTransaction: { select: { id: true, transactionDate: true, referenceNo: true, description: true } },
+      inventoryMovements: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, movementType: true, quantityDelta: true, stockBefore: true, stockAfter: true, reason: true, createdAt: true } }
+    }
+  });
+}
+
 export function pendingTimeBasedPaymentsWhere(memberId: string): Prisma.BankTransactionWhereInput {
   return { status: "FINALIZED", reconciliationExcludedAt: null, originalAmount: { gt: 0 },
     eventCode: { is: { eventType: "TIME_BASED" } },
@@ -149,18 +230,21 @@ export function pendingTimeBasedPaymentsWhere(memberId: string): Prisma.BankTran
 
 export function loadMemberSponsorship(memberId: string) {
   return prisma.$transaction(async tx => {
-    const [member, subscriptions, pending, eventOptions, contributionGroups, legacyCampaignContributionGroups, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions] = await Promise.all([
+    const [member, subscriptions, pending, eventOptions, contributionGroups, legacyCampaignContributionGroups, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions, timeBasedChildren, standardChildren, childSlotGroups, standardAllocationGroups, carryCampaignAllocationGroups, carryCoverageGroups] = await Promise.all([
       tx.member.findUnique({ where: { id: memberId }, select: { id: true } }),
       tx.memberEventSubscription.findMany({ where: { memberId }, include: {
         eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } },
+        eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true } },
         coverages: { include: { bankTransaction: { select: { id: true, transactionDate: true, referenceNo: true, originalAmount: true, baseAmount: true } } }, orderBy: [{ coverageFrom: "desc" }, { id: "desc" }] },
         balanceLedger: { select: { id: true, bankTransactionId: true, entryType: true, entryStatus: true, amountDelta: true, effectiveDate: true, unitAmountSnapshot: true, durationMonthsSnapshot: true, voidReason: true, createdAt: true, bankTransaction: { select: { referenceNo: true } } }, orderBy: [{ effectiveDate: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 24 }
       }, orderBy: [{ activeFlag: "desc" }, { validUntil: "asc" }, { id: "asc" }] }),
       tx.bankTransaction.findMany({ where: pendingTimeBasedPaymentsWhere(memberId), select: {
         id: true, transactionDate: true, referenceNo: true, originalAmount: true, baseAmount: true,
-        memberEventCoverages: { where: { coverageSource: "TRANSACTION" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { coverageStatus: true, unitAmountSnapshot: true, durationMonthsSnapshot: true, grantedUnits: true, amountApplied: true, subscription: { select: { eventCodeId: true } } } },
-        memberEventBalanceLedger: { where: { entryType: "PAYMENT" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { entryType: true, amountDelta: true, unitAmountSnapshot: true, durationMonthsSnapshot: true, subscription: { select: { eventCodeId: true } } } },
-        eventCode: { select: { id: true, code: true, eventName: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } }
+        eventCodeId: true, eventCodeChildId: true,
+        memberEventCoverages: { where: { coverageSource: "TRANSACTION" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { coverageStatus: true, unitAmountSnapshot: true, durationMonthsSnapshot: true, grantedUnits: true, amountApplied: true, subscription: { select: { eventCodeId: true, eventCodeChildId: true } } } },
+        memberEventBalanceLedger: { where: { entryType: "PAYMENT" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { entryType: true, amountDelta: true, unitAmountSnapshot: true, durationMonthsSnapshot: true, subscription: { select: { eventCodeId: true, eventCodeChildId: true } } } },
+        eventCode: { select: { id: true, code: true, eventName: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } },
+        eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true } }
       }, orderBy: [{ transactionDate: "desc" }, { id: "desc" }] }),
       tx.eventCode.findMany({ where: { eventType: "TIME_BASED", activeFlag: true, timeRule: { is: { activeFlag: true } } }, select: { id: true, code: true, eventName: true }, orderBy: [{ code: "asc" }, { eventName: "asc" }] }),
       tx.bankTransaction.groupBy({
@@ -189,8 +273,39 @@ export function loadMemberSponsorship(memberId: string) {
         where: { activeFlag: true, eventCode: { eventType: "CAMPAIGN", activeFlag: true }, OR: [
           { startDate: null }, { startDate: { lte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }
         ], AND: [{ OR: [{ endDate: null }, { endDate: { gte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }] }] },
-        select: { id: true, campaignName: true, eventCodeId: true, targetAmount: true, activeFlag: true, startDate: true, endDate: true, eventCode: { select: { code: true, eventName: true, activeFlag: true } } },
+        select: { id: true, campaignName: true, eventCodeId: true, targetAmount: true, activeFlag: true, startDate: true, endDate: true,
+          eventCode: { select: { code: true, eventName: true, activeFlag: true } },
+          eventCodeChild: { select: { childCode: true, childName: true } } },
         orderBy: [{ campaignName: "asc" }, { id: "asc" }]
+      }),
+      tx.eventCodeChild.findMany({
+        where: { eventCode: { is: { eventType: "TIME_BASED" } }, OR: [{ capacity: { not: null } }, { subscriptions: { some: {} } }] },
+        select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true },
+        orderBy: [{ eventCodeId: "asc" }, { displayOrder: "asc" }, { childCode: "asc" }]
+      }),
+      tx.eventCodeChild.findMany({
+        where: { standaloneItem: false, eventCode: { is: { eventType: "STANDARD", activeFlag: true } } },
+        select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true },
+        orderBy: [{ eventCodeId: "asc" }, { displayOrder: "asc" }, { childCode: "asc" }]
+      }),
+      tx.memberEventSubscription.groupBy({
+        by: ["eventCodeChildId"],
+        where: { activeFlag: true, OR: [{ validUntil: null }, { validUntil: { gte: new Date(`${currentBusinessDayValue()}T00:00:00.000Z`) } }] },
+        _count: { _all: true }
+      }),
+      // Wallet/carry-sourced donations have no BankTransaction; surface them in
+      // contributions without double counting bank-backed allocations.
+      tx.standardFundAllocation.groupBy({
+        by: ["eventCodeId"], where: { memberId }, _sum: { amountDelta: true }, _count: { _all: true }
+      }),
+      tx.memberEventCampaignAllocation.groupBy({
+        by: ["eventCampaignId"], where: { memberId, allocationStatus: "ACTIVE", bankTransactionId: null },
+        _sum: { amountDelta: true }, _count: { _all: true }
+      }),
+      tx.memberEventBalanceLedger.groupBy({
+        by: ["subscriptionId"], where: { entryType: "COVERAGE_USE", entryStatus: "ACTIVE",
+          carryTransferId: { not: null }, subscription: { is: { memberId } } },
+        _sum: { amountDelta: true }, _count: { _all: true }
       })
     ]);
     const balances = subscriptions.length ? await tx.memberEventBalanceLedger.groupBy({
@@ -212,8 +327,19 @@ export function loadMemberSponsorship(memberId: string) {
       ] },
       select: { subscriptionId: true, effectiveDate: true }
     }) : [];
-    const contributionEventIds = [...new Set(contributionGroups.flatMap(row => row.eventCodeId ? [row.eventCodeId] : []))];
-    const contributionCampaignIds = [...new Set(contributionGroups.flatMap(row => row.eventCampaignId ? [row.eventCampaignId] : []))];
+    const campaignEventById = new Map(campaignAllocations.map(row => [row.eventCampaignId, row.eventCampaign.eventCodeId]));
+    const subscriptionEventById = new Map(subscriptions.map(row => [row.id, row.eventCode.id]));
+    const carryContributionGroups = [
+      ...standardAllocationGroups.map(row => ({ eventCodeId: row.eventCodeId as string | null, eventCampaignId: null as string | null,
+        _sum: { originalAmount: row._sum.amountDelta }, _count: { _all: row._count._all } })),
+      ...carryCampaignAllocationGroups.map(row => ({ eventCodeId: campaignEventById.get(row.eventCampaignId) ?? null,
+        eventCampaignId: row.eventCampaignId as string | null,
+        _sum: { originalAmount: row._sum.amountDelta }, _count: { _all: row._count._all } })),
+      ...carryCoverageGroups.map(row => ({ eventCodeId: subscriptionEventById.get(row.subscriptionId) ?? null, eventCampaignId: null as string | null,
+        _sum: { originalAmount: row._sum.amountDelta?.negated() ?? null }, _count: { _all: row._count._all } }))
+    ].filter(row => row.eventCodeId);
+    const contributionEventIds = [...new Set([...contributionGroups, ...carryContributionGroups].flatMap(row => row.eventCodeId ? [row.eventCodeId] : []))];
+    const contributionCampaignIds = [...new Set([...contributionGroups, ...carryContributionGroups].flatMap(row => row.eventCampaignId ? [row.eventCampaignId] : []))];
     const participatingCampaignIds = [...new Set([
       ...contributionCampaignIds,
       ...campaignAllocations.map(row => row.eventCampaignId),
@@ -232,9 +358,27 @@ export function loadMemberSponsorship(memberId: string) {
       tx.memberEventCampaignAllocation.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, allocationStatus: "ACTIVE" }, _sum: { amountDelta: true } }),
       tx.bankTransaction.groupBy({ by: ["eventCampaignId"], where: { eventCampaignId: { in: capacityCampaignIds }, status: "FINALIZED", reconciliationExcludedAt: null, originalAmount: { gt: 0 }, memberEventCampaignAllocations: { none: {} } }, _sum: { originalAmount: true } })
     ]) : [[], []];
-    return { member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
+    const standardDestinations = await tx.eventCode.findMany({ where: { eventType: "STANDARD", activeFlag: true },
+      select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } });
+    const itemSaleFunds = await tx.itemSaleFund.findMany({ where: { ownerMemberId: memberId,
+      ownershipStatus: "ATTRIBUTED", status: { not: "REVERSED" }, unallocatedAmount: { gt: 0 } },
+      select: { id: true, unallocatedAmount: true, bankTransaction: { select: { referenceNo: true,
+        eventCode: { select: { code: true, eventName: true } } } } }, orderBy: { createdAt: "asc" } });
+    const [flexibleWallets, itemSaleDestinations, itemSaleProducts] = await Promise.all([
+      tx.memberFlexibleWallet.findMany({ where: { memberId, balance: { gt: 0 } },
+        select: { id: true, walletType: true, balance: true, eventCode: { select: { id: true, code: true, eventName: true, activeFlag: true } } } }),
+      tx.eventCode.findMany({ where: { eventType: "ITEM_SALE", activeFlag: true },
+        select: { id: true, code: true, eventName: true }, orderBy: { code: "asc" } }),
+      tx.eventCodeChild.findMany({ where: { activeFlag: true, itemSaleConfig: { isNot: null },
+        eventCode: { eventType: "ITEM_SALE", activeFlag: true } }, select: {
+        id: true, childCode: true, childName: true, eventCodeId: true, standaloneItem: true,
+        eventCode: { select: { code: true, eventName: true } },
+        itemSaleConfig: { select: { unitPrice: true, stockOnHand: true } }
+      }, orderBy: [{ eventCode: { code: "asc" } }, { displayOrder: "asc" }] })
+    ]);
+    return { standardDestinations, itemSaleFunds, flexibleWallets, itemSaleDestinations, itemSaleProducts, member, subscriptions, paymentDates, pending, eventOptions, balances, appliedHistoricalRateEntries, contributionGroups, legacyCampaignContributionGroups, contributionEvents,
       contributionCampaigns, campaignMasters: contributionCampaigns, campaignAllocations, campaignWalletEntries, campaignParticipations, campaignOptions,
-      campaignAppliedGroups, campaignLegacyAppliedGroups };
+      campaignAppliedGroups, campaignLegacyAppliedGroups, timeBasedChildren, standardChildren, childSlotGroups, carryContributionGroups };
   });
 }
 
@@ -317,6 +461,7 @@ export function attachIdentity(memberId: string, identityId: string, userId: str
     await requireActiveMember(tx, memberId);
     const identity = await identityState(tx, identityId);
     if (identity.memberId || identity.verificationStatus !== "UNVERIFIED") throw new HttpError(409, "Identitas sudah diproses. Muat ulang data donatur.");
+    await assertIdentityEvidenceCanBeVerified(tx, identityId);
     const now = new Date();
     const result = await tx.memberIdentity.updateMany({
       where: { id: identityId, memberId: null, verificationStatus: "UNVERIFIED" },
@@ -329,6 +474,7 @@ export function attachIdentity(memberId: string, identityId: string, userId: str
     });
     await synchronizePendingTimeBasedForMember(tx, memberId, userId);
     await synchronizePendingCampaignContributionsForMember(tx, memberId, userId);
+    await synchronizePendingItemSalesForMember(tx, memberId, userId);
   });
 }
 
@@ -338,6 +484,7 @@ export function moveIdentity(sourceMemberId: string, identityId: string, destina
     await requireActiveMember(tx, destinationMemberId);
     const identity = await identityState(tx, identityId);
     if (identity.memberId !== sourceMemberId || identity.verificationStatus !== "VERIFIED") throw new HttpError(409, "Identitas bukan lagi milik donatur ini. Muat ulang data.");
+    await assertIdentityHasNoActiveItemSaleFunding(tx, identityId);
     const now = new Date();
     const result = await tx.memberIdentity.updateMany({
       where: { id: identityId, memberId: sourceMemberId, verificationStatus: "VERIFIED" },
@@ -355,6 +502,9 @@ export function moveIdentity(sourceMemberId: string, identityId: string, destina
     await synchronizePendingTimeBasedForMember(tx, sourceMemberId, userId);
     await synchronizePendingTimeBasedForMember(tx, destinationMemberId, userId);
     await synchronizePendingCampaignContributionsForMember(tx, destinationMemberId, userId);
+    const itemSaleTransactions = await tx.bankTransaction.findMany({ where: { memberIdentityId: identityId, OR: [{ itemSalePurchase: { isNot: null } }, { itemSaleFund: { isNot: null } }] }, select: { id: true } });
+    for (const transaction of itemSaleTransactions) await synchronizeItemSaleTransaction(tx, transaction.id, userId, { reason: `Buyer identity moved: ${reason}` });
+    await synchronizePendingItemSalesForMember(tx, destinationMemberId, userId);
   });
 }
 
@@ -362,6 +512,7 @@ export function detachIdentity(memberId: string, identityId: string, reason: str
   return memberTransaction(async tx => {
     const identity = await identityState(tx, identityId);
     if (identity.memberId !== memberId || identity.verificationStatus !== "VERIFIED") throw new HttpError(409, "Identitas bukan lagi milik donatur ini. Muat ulang data.");
+    await assertIdentityHasNoActiveItemSaleFunding(tx, identityId);
     const now = new Date();
     const result = await tx.memberIdentity.updateMany({
       where: { id: identityId, memberId, verificationStatus: "VERIFIED" },
@@ -376,6 +527,8 @@ export function detachIdentity(memberId: string, identityId: string, reason: str
     // Detached identities no longer authoritatively own Campaign economics.
     await reconcileCampaignContributionsForIdentity(tx, identityId, userId);
     await synchronizePendingTimeBasedForMember(tx, memberId, userId);
+    const itemSaleTransactions = await tx.bankTransaction.findMany({ where: { memberIdentityId: identityId, OR: [{ itemSalePurchase: { isNot: null } }, { itemSaleFund: { isNot: null } }] }, select: { id: true } });
+    for (const transaction of itemSaleTransactions) await synchronizeItemSaleTransaction(tx, transaction.id, userId, { reason: `Buyer identity detached: ${reason}` });
   });
 }
 

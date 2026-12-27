@@ -1,13 +1,26 @@
 import type { NextFunction, Request, Response } from "express";
 import { prisma } from "../lib/prisma.js";
+import { HttpError } from "../lib/http.js";
+import { captureRequestScope } from "./request-trace.js";
 
-export async function requireActiveUser(req: Request, res: Response, next: NextFunction) {
+export async function hasMenuAccess(db: Pick<typeof prisma, "userRole">, userId: string, menuCode: string) {
+  const access = await db.userRole.findFirst({
+    where: {
+      userId,
+      user: { status: "ACTIVE" },
+      role: { activeFlag: true, roleMenus: { some: { menu: { menuCode, menuType: "PAGE", activeFlag: true } } } }
+    },
+    select: { userId: true }
+  });
+  return Boolean(access);
+}
+
+export async function requireActiveUser(req: Request, _res: Response, next: NextFunction) {
   try {
     const userId = req.auth?.userId;
 
     if (!userId) {
-      res.status(401).json({ message: "Authentication required" });
-      return;
+      return next(new HttpError(401, "Authentication required"));
     }
 
     const user = await prisma.user.findUnique({
@@ -16,8 +29,7 @@ export async function requireActiveUser(req: Request, res: Response, next: NextF
     });
 
     if (!user || user.status !== "ACTIVE") {
-      res.status(401).json({ message: "User is inactive or no longer available" });
-      return;
+      return next(new HttpError(401, "User is inactive or no longer available"));
     }
 
     next();
@@ -27,41 +39,17 @@ export async function requireActiveUser(req: Request, res: Response, next: NextF
 }
 
 export function requireMenuAccess(menuCode: string) {
-  return async function menuAccessMiddleware(req: Request, res: Response, next: NextFunction) {
+  return async function menuAccessMiddleware(req: Request, _res: Response, next: NextFunction) {
+    captureRequestScope();
     try {
       const userId = req.auth?.userId;
 
       if (!userId) {
-        res.status(401).json({ message: "Authentication required" });
-        return;
+        return next(new HttpError(401, "Authentication required"));
       }
 
-      const access = await prisma.userRole.findFirst({
-        where: {
-          userId,
-          role: {
-            is: {
-              activeFlag: true,
-              roleMenus: {
-                some: {
-                  menu: {
-                    is: {
-                      menuCode,
-                      menuType: "PAGE",
-                      activeFlag: true
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        select: { userId: true }
-      });
-
-      if (!access) {
-        res.status(403).json({ message: `Access denied for menu ${menuCode}` });
-        return;
+      if (!await hasMenuAccess(prisma, userId, menuCode)) {
+        return next(new HttpError(403, `Access denied for menu ${menuCode}`));
       }
 
       next();

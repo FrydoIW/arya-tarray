@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { setSession } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { clearSession, removeLegacySession } from "@/lib/api";
 import { getDefaultNavigationPath } from "@/config/navigation";
 import { login } from "../api/auth.api";
 import { AryaBrand } from "./AryaBrand";
@@ -14,14 +14,15 @@ export function LoginScreen() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  useEffect(removeLegacySession, []);
 
   async function handleSubmit(values: { email: string; password: string; remember: boolean }) {
     setLoading(true);
     setError("");
 
     try {
-      const payload = await login({ email: values.email, password: values.password });
-      setSession(payload.token, payload.user, values.remember);
+      const payload = await login(values);
+      clearSession();
       router.replace(getDefaultNavigationPath(payload.user.menuCodes ?? []));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login gagal");

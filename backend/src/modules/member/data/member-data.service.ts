@@ -3,15 +3,17 @@ import { currentBusinessDayValue, currentBusinessMonthValue } from "../../../lib
 import { HttpError } from "../../../lib/http.js";
 import { resolvePeriod } from "../../../lib/period.js";
 import { memberTransaction } from "../member-identity/member-transaction.js";
-import { lockActiveTimeBasedProgram, manuallyAllocateTimeBasedPayment, rebuildTimeBasedSubscription, resolveEffectiveStartDate, selectHistoricalCoverageEntitlement, selectHistoricalPaymentSnapshot, synchronizePendingTimeBasedForMember, synchronizeTimeBasedTransaction } from "../time-based/member-time-based.service.js";
+import { lockActiveTimeBasedProgram, manuallyAllocateTimeBasedPayment, refreshSubscriptionStartDate, refreshSubscriptionValidity, resolveEffectiveStartDate, selectHistoricalCoverageEntitlement, selectHistoricalPaymentSnapshot, synchronizePendingTimeBasedForMember, synchronizeTimeBasedTransaction } from "../time-based/member-time-based.service.js";
+import { assertChildSlotAvailable } from "../time-based/time-based-child-domain.js";
 import { resolveTimeBasedUnits } from "../../reconciliation/time-based-classification.js";
 import { centsToDecimal, decimalStringToCents } from "../../../lib/money.js";
+import { prisma } from "../../../lib/prisma.js";
 import { campaignDisplayStatus } from "../../configuration/event-code/event-campaign.service.js";
 import { canonicalMemberDonationWhere } from "../member-donation.rules.js";
 import { deriveAge } from "./member-data.domain.js";
 import { aggregateCategories } from "./member-donation.domain.js";
 import * as repository from "./member-data.repository.js";
-import type { CampaignParticipationCreateInput, IdentityHistoryQuery, IdentityMetadataInput, MemberDataWorkspaceQuery, MemberDonationQuery, MemberProfileInput, OpeningCoverageInput, SubscriptionCreateInput, SubscriptionUpdateInput } from "./member-data.schema.js";
+import type { CampaignParticipationCreateInput, IdentityHistoryQuery, IdentityMetadataInput, MemberDataWorkspaceQuery, MemberDonationQuery, MemberProfileInput, OpeningCoverageInput, ReviseOpeningCoverageInput, SubscriptionCreateInput, SubscriptionUpdateInput } from "./member-data.schema.js";
 
 type SubscriptionMetadataUpdateInput = SubscriptionUpdateInput & {
   /** Legacy callers may still provide lifecycle fields; normal API validation rejects them. */
@@ -27,14 +29,19 @@ function listMember(row: Awaited<ReturnType<typeof repository.workspaceRecords>>
 
 export async function getWorkspace(query: MemberDataWorkspaceQuery) {
   const result = await repository.workspaceRecords(query);
-  const analytics = await repository.loadWorkspaceDonationAnalytics(result.rows.map(row => row.id));
+  const memberIds = result.rows.map(row => row.id);
+  const [analytics, carryTotals] = await Promise.all([
+    repository.loadWorkspaceDonationAnalytics(memberIds),
+    repository.loadMemberCarryTotals(prisma, memberIds)
+  ]);
   const identityMembers = new Map(analytics.identities.map(identity => [identity.id, identity.memberId!]));
   const lifetime = donationTotalsByMember(analytics.lifetime, identityMembers);
   return {
     summary: result.summary,
     filters: { cities: result.cities },
     rows: result.rows.map(row => ({ ...listMember(row), lifetimeDonation: lifetime.get(row.id)?.amount ?? "0.00",
-      lifetimeTransactions: lifetime.get(row.id)?.transactionCount ?? 0 })),
+      lifetimeTransactions: lifetime.get(row.id)?.transactionCount ?? 0,
+      carryTotal: centsToDecimal(carryTotals.get(row.id) ?? 0n) })),
     pagination: { page: result.page, pageSize: query.pageSize, total: result.total, totalPages: Math.max(1, Math.ceil(result.total / query.pageSize)) }
   };
 }
@@ -60,11 +67,34 @@ function donationTotalsByMember(groups: Array<{ memberIdentityId: string | null;
 }
 
 export async function getDetail(memberId: string) {
-  const row = await repository.findMemberDetail(memberId);
+  const [row, itemSalePurchases] = await Promise.all([
+    repository.findMemberDetail(memberId),
+    repository.loadMemberItemSalePurchases(memberId)
+  ]);
   if (!row) throw new HttpError(404, "Donatur tidak ditemukan.");
   const { id, birthDate, identities, ...member } = row;
   return { ...member, memberId: id, birthDate: dateOnly(birthDate), age: deriveAge(birthDate, currentBusinessDayValue()),
-    identities: identities.map(({ id: identityId, _count, ...identity }) => ({ ...identity, memberIdentityId: identityId, transactionCount: _count.transactions })) };
+    identities: identities.map(({ id: identityId, _count, ...identity }) => ({ ...identity, memberIdentityId: identityId, transactionCount: _count.transactions })),
+    itemSalePurchases: itemSalePurchases.map(purchase => ({
+      purchaseId: purchase.id,
+      transactionId: purchase.bankTransaction?.id ?? null,
+      transactionDate: dateOnly(purchase.bankTransaction?.transactionDate ?? purchase.confirmedAt),
+      referenceNo: purchase.bankTransaction?.referenceNo ?? null,
+      description: purchase.bankTransaction?.description ?? "Pembelian dari saldo Item Sale",
+      walletPurchase: Boolean(purchase.walletPurchaseKey),
+      event: { eventCodeId: purchase.eventCode.id, code: purchase.eventCode.code, eventName: purchase.eventCode.eventName },
+      item: { eventCodeChildId: purchase.eventCodeChild.id, childCode: purchase.eventCodeChild.childCode, childName: purchase.eventCodeChild.childName },
+      quantity: purchase.quantity,
+      unitPrice: purchase.unitPriceSnapshot.toString(),
+      totalAmount: purchase.totalAmount.toString(),
+      paymentAmount: purchase.paymentAmountSnapshot?.toString() ?? null,
+      status: purchase.status,
+      resolutionReason: purchase.resolutionReason,
+      confirmedAt: purchase.confirmedAt,
+      reversedAt: purchase.reversedAt,
+      inventoryMovements: purchase.inventoryMovements
+    }))
+  };
 }
 
 export function sponsorshipStatus(item: { activeFlag: boolean }) {
@@ -93,21 +123,29 @@ export function initialTimeBasedSubscriptionState() {
 export function pendingTimeBasedPaymentPreview(payment: {
   id: string; transactionDate: Date | null; referenceNo: string | null;
   originalAmount: { toString(): string }; baseAmount: { toString(): string } | null;
+  eventCodeId?: string | null;
+  eventCodeChildId?: string | null;
   eventCode: { id: string; code: string; eventName: string; timeRule: { unitAmount: { toString(): string }; durationMonths: number; activeFlag: boolean } | null } | null;
-  memberEventCoverages: Array<{ coverageStatus: string; unitAmountSnapshot: { toString(): string } | null; durationMonthsSnapshot: number | null; grantedUnits: number | null; amountApplied: { toString(): string } | null; subscription: { eventCodeId: string } }>;
-  memberEventBalanceLedger?: Array<{ entryType: string; amountDelta: { toString(): string }; unitAmountSnapshot: { toString(): string } | null; durationMonthsSnapshot: number | null; subscription: { eventCodeId: string } }>;
-}, subscriptions: Array<{ event: { eventCodeId: string }; activeFlag: boolean }>) {
+  eventCodeChild?: { childCode: string; childName: string; unitAmount: { toString(): string } | null; durationMonths: number | null } | null;
+  memberEventCoverages: Array<{ coverageStatus: string; unitAmountSnapshot: { toString(): string } | null; durationMonthsSnapshot: number | null; grantedUnits: number | null; amountApplied: { toString(): string } | null; subscription: { eventCodeId: string; eventCodeChildId: string | null } }>;
+  memberEventBalanceLedger?: Array<{ entryType: string; amountDelta: { toString(): string }; unitAmountSnapshot: { toString(): string } | null; durationMonthsSnapshot: number | null; subscription: { eventCodeId: string; eventCodeChildId: string | null } }>;
+}, subscriptions: Array<{ event: { eventCodeId: string; eventCodeChildId: string | null }; activeFlag: boolean }>) {
   let estimate: ReturnType<typeof resolveTimeBasedUnits> = null;
-  const ledgerSnapshot = selectHistoricalPaymentSnapshot({ eventCodeId: payment.eventCode?.id ?? null,
+  const ledgerSnapshot = selectHistoricalPaymentSnapshot({ eventCodeId: payment.eventCodeId ?? payment.eventCode?.id ?? null, eventCodeChildId: payment.eventCodeChildId ?? null,
     principalAmount: payment.originalAmount, alternativePrincipalAmount: payment.baseAmount, recalculate: false, entries: payment.memberEventBalanceLedger ?? [] });
-  const coverageSnapshot = selectHistoricalCoverageEntitlement({ eventCodeId: payment.eventCode?.id ?? null,
+  const coverageSnapshot = selectHistoricalCoverageEntitlement({ eventCodeId: payment.eventCodeId ?? payment.eventCode?.id ?? null, eventCodeChildId: payment.eventCodeChildId ?? null,
     principalAmount: payment.originalAmount, alternativePrincipalAmount: payment.baseAmount, recalculate: false,
-    coverages: payment.memberEventCoverages.map(row => ({ coverageStatus: row.coverageStatus, subscriptionEventCodeId: row.subscription.eventCodeId, unitAmount: row.unitAmountSnapshot, durationMonths: row.durationMonthsSnapshot, grantedUnits: row.grantedUnits, amountApplied: row.amountApplied })) });
+    coverages: payment.memberEventCoverages.map(row => ({ coverageStatus: row.coverageStatus, subscriptionEventCodeId: row.subscription.eventCodeId, subscriptionEventCodeChildId: row.subscription.eventCodeChildId, unitAmount: row.unitAmountSnapshot, durationMonths: row.durationMonthsSnapshot, grantedUnits: row.grantedUnits, amountApplied: row.amountApplied })) });
   try {
     const historical = ledgerSnapshot ?? coverageSnapshot;
+    const childRate = payment.eventCodeChild?.unitAmount && payment.eventCodeChild.durationMonths
+      ? { unitAmount: { toString: () => payment.eventCodeChild!.unitAmount!.toString() }, durationMonths: payment.eventCodeChild.durationMonths, activeFlag: true }
+      : null;
     const resolved = historical
       ? resolveTimeBasedUnits({ eventCode: { eventType: "TIME_BASED" }, rule: { unitAmount: { toString: () => historical.unitAmount }, durationMonths: historical.durationMonths, activeFlag: true }, transaction: payment, requiresClassification: true })
-      : resolveTimeBasedUnits({ eventCode: { eventType: "TIME_BASED" }, rule: payment.eventCode?.timeRule ?? null, transaction: payment, requiresClassification: true });
+      : childRate
+        ? resolveTimeBasedUnits({ eventCode: { eventType: "TIME_BASED" }, rule: childRate, transaction: payment, requiresClassification: true })
+        : resolveTimeBasedUnits({ eventCode: { eventType: "TIME_BASED" }, rule: payment.eventCode?.timeRule ?? null, transaction: payment, requiresClassification: true });
     if (resolved) {
       const unit = decimalStringToCents(resolved.unitAmount);
       const amount = decimalStringToCents(payment.originalAmount.toString());
@@ -116,12 +154,13 @@ export function pendingTimeBasedPaymentPreview(payment: {
       estimate = { ...resolved, grantedUnits: Number(units), amountApplied: payment.originalAmount.toString() };
     }
   }
-  catch (caught) { const reason = caught instanceof Error ? caught.message : "Time Rule cannot resolve this payment"; return { transactionId: payment.id, transactionDate: dateOnly(payment.transactionDate), referenceNo: payment.referenceNo, amount: payment.originalAmount.toString(), principalAmount: payment.originalAmount.toString(), event: payment.eventCode ? { eventCodeId: payment.eventCode.id, code: payment.eventCode.code, eventName: payment.eventCode.eventName } : null, unitAmount: null, grantedUnits: null, durationMonths: null, reason }; }
-  const matching = subscriptions.filter(subscription => subscription.event.eventCodeId === payment.eventCode?.id && subscription.activeFlag);
+  catch (caught) { const reason = caught instanceof Error ? caught.message : "Time Rule cannot resolve this payment"; return { transactionId: payment.id, transactionDate: dateOnly(payment.transactionDate), referenceNo: payment.referenceNo, amount: payment.originalAmount.toString(), principalAmount: payment.originalAmount.toString(), eventCodeChildId: payment.eventCodeChildId ?? null, event: payment.eventCode ? { eventCodeId: payment.eventCode.id, code: payment.eventCode.code, eventName: payment.eventCode.eventName } : null, unitAmount: null, grantedUnits: null, durationMonths: null, reason }; }
+  const matching = subscriptions.filter(subscription => subscription.event.eventCodeId === (payment.eventCodeId ?? payment.eventCode?.id)
+    && (subscription.event.eventCodeChildId ?? null) === (payment.eventCodeChildId ?? null) && subscription.activeFlag);
   const reason = matching.length === 0 ? "No active subscription for this Event Code"
     : matching.length > 1 ? "Multiple active subscriptions — choose one"
       : "Allocation pending synchronization";
-  return { transactionId: payment.id, transactionDate: dateOnly(payment.transactionDate), referenceNo: payment.referenceNo, amount: payment.originalAmount.toString(), principalAmount: payment.originalAmount.toString(), event: payment.eventCode ? { eventCodeId: payment.eventCode.id, code: payment.eventCode.code, eventName: payment.eventCode.eventName } : null, unitAmount: estimate?.unitAmount ?? null, grantedUnits: estimate?.grantedUnits ?? null, durationMonths: estimate?.durationMonths ?? null, reason };
+  return { transactionId: payment.id, transactionDate: dateOnly(payment.transactionDate), referenceNo: payment.referenceNo, amount: payment.originalAmount.toString(), principalAmount: payment.originalAmount.toString(), eventCodeChildId: payment.eventCodeChildId ?? null, event: payment.eventCode ? { eventCodeId: payment.eventCode.id, code: payment.eventCode.code, eventName: payment.eventCode.eventName } : null, unitAmount: estimate?.unitAmount ?? null, grantedUnits: estimate?.grantedUnits ?? null, durationMonths: estimate?.durationMonths ?? null, reason };
 }
 
 export type SubscriptionLedgerTotals = { principal: bigint; consumed: bigint; transferIn: bigint; transferOut: bigint; carry: bigint };
@@ -164,19 +203,34 @@ export function summarizeCarrySummary(input: {
   subscriptions: Array<{ subscriptionId: string; event: { code: string; eventName: string }; referenceNo: string | null; displayName: string | null;
     carryBalance: string; activeFlag: boolean; eventActiveFlag: boolean; status: string }>;
   campaigns: Array<{ campaignId: string; eventCode: string; eventName: string; campaignName: string; carryBalance: string; status: string }>;
+  itemSaleFunds?: Array<{ id: string; unallocatedAmount: { toString(): string }; bankTransaction: {
+    referenceNo: string | null; eventCode: { code: string; eventName: string } | null } }>;
+  flexibleWallets?: Array<{ id: string; walletType: string; balance: { toString(): string };
+    eventCode: { code: string; eventName: string; activeFlag: boolean } }>;
 }) {
   const sources = [
     ...input.subscriptions.map(subscription => ({ sourceType: "TIME_BASED" as const, sourceSubscriptionId: subscription.subscriptionId,
-      sourceCampaignId: null, code: subscription.event.code, name: subscription.event.eventName, detail: subscription.referenceNo ?? subscription.displayName,
+      sourceCampaignId: null, sourceItemSaleFundId: null, sourceFlexibleWalletId: null, code: subscription.event.code, name: subscription.event.eventName, detail: subscription.referenceNo ?? subscription.displayName,
       balanceCents: decimalStringToCents(subscription.carryBalance), activeFlag: subscription.activeFlag && subscription.eventActiveFlag, status: subscription.status })),
-    ...input.campaigns.map(campaign => ({ sourceType: "CAMPAIGN" as const, sourceSubscriptionId: null, sourceCampaignId: campaign.campaignId,
+    ...input.campaigns.map(campaign => ({ sourceType: "CAMPAIGN" as const, sourceSubscriptionId: null, sourceCampaignId: campaign.campaignId, sourceItemSaleFundId: null, sourceFlexibleWalletId: null,
       code: campaign.eventCode, name: campaign.eventName, detail: campaign.campaignName, balanceCents: decimalStringToCents(campaign.carryBalance),
-      activeFlag: campaign.status === "ACTIVE", status: campaign.status }))
+      activeFlag: campaign.status === "ACTIVE", status: campaign.status })),
+    ...(input.itemSaleFunds ?? []).map(fund => ({ sourceType: "ITEM_SALE" as const, sourceSubscriptionId: null,
+      sourceCampaignId: null, sourceItemSaleFundId: fund.id, sourceFlexibleWalletId: null, code: fund.bankTransaction.eventCode?.code ?? "ITEM",
+      name: fund.bankTransaction.eventCode?.eventName ?? "Item Sale", detail: fund.bankTransaction.referenceNo,
+      balanceCents: decimalStringToCents(fund.unallocatedAmount.toString()), activeFlag: true, status: "OPEN" })),
+    ...(input.flexibleWallets ?? []).map(wallet => ({ sourceType: wallet.walletType === "STANDARD" ? "STANDARD" as const : "ITEM_SALE" as const,
+      sourceSubscriptionId: null, sourceCampaignId: null, sourceItemSaleFundId: null, sourceFlexibleWalletId: wallet.id,
+      code: wallet.eventCode.code, name: wallet.eventCode.eventName, detail: "Saldo donatur",
+      balanceCents: decimalStringToCents(wallet.balance.toString()), activeFlag: wallet.eventCode.activeFlag, status: "OPEN" }))
   ].filter(source => source.balanceCents > 0n)
     .sort((a, b) => a.sourceType.localeCompare(b.sourceType) || a.code.localeCompare(b.code) || (a.detail ?? "").localeCompare(b.detail ?? ""));
   const timeBased = sources.filter(source => source.sourceType === "TIME_BASED").reduce((sum, source) => sum + source.balanceCents, 0n);
   const campaign = sources.filter(source => source.sourceType === "CAMPAIGN").reduce((sum, source) => sum + source.balanceCents, 0n);
-  return { total: centsToDecimal(timeBased + campaign), timeBased: centsToDecimal(timeBased), campaign: centsToDecimal(campaign),
+  const itemSale = sources.filter(source => source.sourceType === "ITEM_SALE").reduce((sum, source) => sum + source.balanceCents, 0n);
+  const standard = sources.filter(source => source.sourceType === "STANDARD").reduce((sum, source) => sum + source.balanceCents, 0n);
+  return { total: centsToDecimal(timeBased + campaign + itemSale + standard), timeBased: centsToDecimal(timeBased), campaign: centsToDecimal(campaign),
+    itemSale: centsToDecimal(itemSale), standard: centsToDecimal(standard),
     sources: sources.map(({ balanceCents, ...source }) => ({ ...source, balance: centsToDecimal(balanceCents) })) };
 }
 
@@ -328,10 +382,15 @@ export async function getSponsorship(memberId: string) {
       paymentDates: paymentDatesBySubscription.get(item.id) ?? []
     }) ?? item.startDate;
     return {
-      subscriptionId: item.id, event: { eventCodeId: item.eventCode.id, code: item.eventCode.code, eventName: item.eventCode.eventName, eventType: item.eventCode.eventType }, referenceNo: item.referenceNo,
+      subscriptionId: item.id, event: { eventCodeId: item.eventCode.id, code: item.eventCode.code, eventName: item.eventCode.eventName, eventType: item.eventCode.eventType, eventCodeChildId: item.eventCodeChildId }, referenceNo: item.referenceNo,
       displayName: item.displayName, startDate: dateOnly(resolvedStartDate), validUntil: dateOnly(item.validUntil), activeFlag: item.activeFlag, remark: item.remark,
       status: sponsorshipStatus(item),
       eventActiveFlag: item.eventCode.activeFlag,
+      eventCodeChild: item.eventCodeChild ? {
+        eventCodeChildId: item.eventCodeChild.id, childCode: item.eventCodeChild.childCode, childName: item.eventCodeChild.childName,
+        activeFlag: item.eventCodeChild.activeFlag, capacity: item.eventCodeChild.capacity,
+        unitAmount: item.eventCodeChild.unitAmount?.toString() ?? null, durationMonths: item.eventCodeChild.durationMonths
+      } : null,
       timeRule: eligibleSubscriptionTimeRule(item.eventCode),
       carryBalance: centsToDecimal(totals.carry),
       principal: centsToDecimal(totals.principal),
@@ -349,8 +408,20 @@ export async function getSponsorship(memberId: string) {
         remark: coverage.remark, voidReason: coverage.voidReason }))
     };
   });
+  const mergedContributionGroups = (() => {
+    const map = new Map<string, { eventCodeId: string | null; eventCampaignId: string | null; amount: bigint; count: number }>();
+    for (const group of [...result.contributionGroups, ...result.carryContributionGroups]) {
+      const key = `${group.eventCodeId ?? ""}:${group.eventCampaignId ?? ""}`;
+      const current = map.get(key) ?? { eventCodeId: group.eventCodeId, eventCampaignId: group.eventCampaignId, amount: 0n, count: 0 };
+      current.amount += decimalStringToCents(group._sum.originalAmount?.toString() ?? "0");
+      current.count += group._count._all;
+      map.set(key, current);
+    }
+    return [...map.values()].map(row => ({ eventCodeId: row.eventCodeId, eventCampaignId: row.eventCampaignId,
+      _sum: { originalAmount: centsToDecimal(row.amount) }, _count: { _all: row.count } }));
+  })();
   const contributions = summarizeContributions({
-    groups: result.contributionGroups, events: result.contributionEvents, campaigns: result.contributionCampaigns
+    groups: mergedContributionGroups, events: result.contributionEvents, campaigns: result.contributionCampaigns
   });
   const capacityMasterById = new Map([...result.campaignMasters, ...result.campaignOptions].map(campaign => [campaign.id, campaign]));
   const appliedByCampaign = new Map(result.campaignAppliedGroups.map(row => [row.eventCampaignId, decimalStringToCents(row._sum.amountDelta?.toString() ?? "0")]));
@@ -381,13 +452,40 @@ export async function getSponsorship(memberId: string) {
     const value = totalsByType.get(type) ?? { amount: 0n, transactionCount: 0 };
     return [type, { amount: centsToDecimal(value.amount), transactionCount: value.transactionCount }];
   }));
-  const carrySummary = summarizeCarrySummary({ subscriptions, campaigns });
-  return { subscriptions, contributions, campaigns,
-    carrySummary,
+  const carrySummary = summarizeCarrySummary({ subscriptions, campaigns, itemSaleFunds: result.itemSaleFunds,
+    flexibleWallets: result.flexibleWallets });
+  const childOccupancyById = new Map(result.childSlotGroups.flatMap((row) =>
+    row.eventCodeChildId ? [[row.eventCodeChildId, row._count._all] as const] : []
+  ));
+  const childOptions = [...result.timeBasedChildren, ...result.standardChildren].map((child) => {
+    const occupied = childOccupancyById.get(child.id) ?? 0;
+    const configurationComplete = child.capacity !== null && child.capacity > 0 && child.durationMonths !== null && child.durationMonths > 0 && child.unitAmount !== null;
+    return {
+      eventCodeChildId: child.id,
+      eventCodeId: child.eventCodeId,
+      childCode: child.childCode,
+      childName: child.childName,
+      displayOrder: child.displayOrder,
+      activeFlag: child.activeFlag,
+      capacity: child.capacity,
+      occupiedSlots: occupied,
+      availableSlots: child.capacity !== null ? Math.max(0, child.capacity - occupied) : null,
+      unitAmount: child.unitAmount?.toString() ?? null,
+      durationMonths: child.durationMonths,
+      configurationComplete
+    };
+  });
+  return { standardDestinations: result.standardDestinations, itemSaleDestinations: result.itemSaleDestinations,
+    itemSaleProducts: result.itemSaleProducts.map(item => ({ id: item.id, childCode: item.childCode,
+      childName: item.childName, eventCodeId: item.eventCodeId, eventCode: item.eventCode.code,
+      eventName: item.eventCode.eventName, unitPrice: item.itemSaleConfig!.unitPrice.toFixed(2),
+      stockOnHand: item.itemSaleConfig!.stockOnHand, standaloneItem: item.standaloneItem })), subscriptions, contributions, campaigns,
+    carrySummary, childOptions,
     availableCampaigns: result.campaignOptions.filter(campaign => {
       const state = targetState.get(campaign.id);
       return !state?.target || state.applied < state.target;
-    }).map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName, eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName })),
+    }).map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName, eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName,
+      childCode: campaign.eventCodeChild?.childCode ?? null, childName: campaign.eventCodeChild?.childName ?? null })),
     campaignParticipationOptions: campaignParticipationOptions.map(campaign => ({ campaignId: campaign.id, campaignName: campaign.campaignName,
       eventCodeId: campaign.eventCodeId, code: campaign.eventCode.code, eventName: campaign.eventCode.eventName,
       startDate: dateOnly(campaign.startDate), endDate: dateOnly(campaign.endDate) })), contributionTotals,
@@ -401,6 +499,43 @@ export async function createSubscription(memberId: string, input: SubscriptionCr
     const [member, event] = await Promise.all([tx.member.findUnique({ where: { id: memberId }, select: { activeFlag: true } }), tx.eventCode.findUnique({ where: { id: input.eventCodeId }, select: { eventType: true, activeFlag: true, timeRule: { select: { activeFlag: true } } } })]);
     if (!member?.activeFlag) throw new HttpError(400, "Active Member is required for a sponsorship subscription");
     if (!event || event.eventType !== "TIME_BASED" || !event.activeFlag) throw new HttpError(400, "Choose an active TIME_BASED Event Code");
+
+    const children = await tx.eventCodeChild.findMany({
+      where: { eventCodeId: input.eventCodeId },
+      select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true }
+    });
+    if (children.length > 0) {
+      // Parents that have children require an explicit child target; legacy
+      // parent-only enrollment is preserved only for parents without children.
+      if (!input.eventCodeChildId) throw new HttpError(400, "Event Code ini memiliki Child. Pilih Child subscription item.");
+      const child = children.find((item) => item.id === input.eventCodeChildId);
+      if (!child) throw new HttpError(404, "Child tidak ditemukan untuk Event Code ini.");
+      await lockActiveTimeBasedProgram(tx, memberId, input.eventCodeId);
+      const existing = await tx.memberEventSubscription.findFirst({
+        where: { memberId, eventCodeId: input.eventCodeId, eventCodeChildId: child.id },
+        select: { id: true, activeFlag: true }
+      });
+      if (existing?.activeFlag) throw new HttpError(409, `Donatur sudah memiliki enrollment aktif untuk ${child.childCode}.`);
+      await assertChildSlotAvailable(tx, { childId: child.id, memberId });
+      if (existing) {
+        // Re-enroll a previously released enrollment: reuse the canonical row.
+        await tx.memberEventSubscription.update({
+          where: { id: existing.id },
+          data: { activeFlag: true, referenceNo: input.referenceNo, displayName: input.displayName, remark: input.remark, updatedById: userId }
+        });
+        await tx.memberEventSubscriptionAudit.create({ data: { subscriptionId: existing.id, action: "REENROLLED",
+          beforeData: { activeFlag: false }, afterData: { activeFlag: true }, reason: input.remark ?? "Authorized re-enrollment",
+          actionById: userId } });
+      } else {
+        await tx.memberEventSubscription.create({ data: {
+          memberId, eventCodeId: input.eventCodeId, eventCodeChildId: child.id, referenceNo: input.referenceNo,
+          displayName: input.displayName, ...initialTimeBasedSubscriptionState(), remark: input.remark, createdById: userId, updatedById: userId
+        } });
+      }
+      await synchronizePendingTimeBasedForMember(tx, memberId, userId, input.eventCodeId);
+      return;
+    }
+
     if (!event.timeRule?.activeFlag) throw new HttpError(400, "Configure an active Time Rule before adding a subscription");
     await lockActiveTimeBasedProgram(tx, memberId, input.eventCodeId);
     const active = await tx.memberEventSubscription.findMany({ where: { memberId, eventCodeId: input.eventCodeId, activeFlag: true }, select: { id: true } });
@@ -477,13 +612,19 @@ export async function allocateSubscription(memberId: string, subscriptionId: str
 }
 
 export async function addOpeningCoverageRecord(tx: Prisma.TransactionClient, memberId: string, subscriptionId: string, input: OpeningCoverageInput, userId: string) {
-    const sub = await tx.memberEventSubscription.findUnique({ where: { id: subscriptionId }, select: { id: true, memberId: true } });
+    await tx.$queryRaw(Prisma.sql`SELECT member_event_subscription_id FROM arya_member_event_subscription
+      WHERE member_event_subscription_id = ${subscriptionId} FOR UPDATE`);
+    const sub = await tx.memberEventSubscription.findUnique({ where: { id: subscriptionId }, select: { id: true, memberId: true, eventCodeChildId: true } });
     if (!sub || sub.memberId !== memberId) throw new HttpError(404, "Sponsorship subscription not found");
     const from = new Date(`${input.coverageFrom}T00:00:00.000Z`); const to = new Date(`${input.coverageTo}T00:00:00.000Z`);
-    const overlap = await tx.memberEventCoverage.findFirst({ where: { subscriptionId, coverageSource: "OPENING", coverageStatus: "ACTIVE", coverageFrom: { lte: to }, coverageTo: { gte: from } }, select: { id: true } });
-    if (overlap) throw new HttpError(409, "Opening coverage overlaps an existing active Opening period for this subscription.");
-    await tx.memberEventCoverage.create({ data: { subscriptionId, coverageSource: "OPENING", coverageStatus: "ACTIVE", coverageFrom: from, coverageTo: to, remark: input.remark, createdById: userId } });
-    await rebuildTimeBasedSubscription(tx, subscriptionId, userId, "Coverage chain rebuilt after opening coverage was recorded");
+    const overlap = await tx.memberEventCoverage.findFirst({ where: { subscriptionId, coverageStatus: "ACTIVE", coverageFrom: { lte: to }, coverageTo: { gte: from } }, select: { id: true, coverageSource: true } });
+    if (overlap) throw new HttpError(409, `Opening coverage overlaps active ${overlap.coverageSource} coverage for this subscription.`);
+    if (sub.eventCodeChildId && to >= new Date(`${currentBusinessDayValue()}T00:00:00.000Z`))
+      await assertChildSlotAvailable(tx, { childId: sub.eventCodeChildId, memberId, excludeSubscriptionId: sub.id });
+    const coverage = await tx.memberEventCoverage.create({ data: { subscriptionId, coverageSource: "OPENING", coverageStatus: "ACTIVE", coverageFrom: from, coverageTo: to, remark: input.remark, createdById: userId } });
+    await tx.memberEventSubscriptionAudit.create({ data: { subscriptionId, coverageId: coverage.id, action: "OPENING_CREATED",
+      afterData: { coverageFrom: input.coverageFrom, coverageTo: input.coverageTo, remark: input.remark }, reason: input.remark, actionById: userId } });
+    await Promise.all([refreshSubscriptionValidity(tx, subscriptionId), refreshSubscriptionStartDate(tx, subscriptionId)]);
 }
 
 export async function addOpeningCoverage(memberId: string, subscriptionId: string, input: OpeningCoverageInput, userId: string) {
@@ -498,12 +639,19 @@ export function assertSubscriptionCanDeactivate(amount: string) {
 
 export async function voidOpeningCoverageRecord(tx: Prisma.TransactionClient, memberId: string, subscriptionId: string, coverageId: string, reason: string, userId: string) {
   if (reason.trim().length < 3 || reason.trim().length > 1000) throw new HttpError(400, "A reason of 3–1000 characters is required.");
+  await tx.$queryRaw(Prisma.sql`SELECT member_event_subscription_id FROM arya_member_event_subscription
+    WHERE member_event_subscription_id = ${subscriptionId} FOR UPDATE`);
+  const current = await tx.memberEventCoverage.findFirst({ where: { id: coverageId, subscriptionId, subscription: { memberId }, coverageSource: "OPENING", coverageStatus: "ACTIVE" } });
+  if (!current) throw new HttpError(409, "This active Opening coverage is no longer available. Reload the subscription.");
   const changed = await tx.memberEventCoverage.updateMany({
     where: { id: coverageId, subscriptionId, subscription: { memberId }, coverageSource: "OPENING", coverageStatus: "ACTIVE" },
     data: { coverageStatus: "VOIDED", voidedAt: new Date(), voidedById: userId, voidReason: reason.trim() }
   });
   if (changed.count !== 1) throw new HttpError(409, "This active Opening coverage is no longer available. Reload the subscription.");
-  await rebuildTimeBasedSubscription(tx, subscriptionId, userId, "Coverage chain rebuilt after Opening coverage was voided");
+  await tx.memberEventSubscriptionAudit.create({ data: { subscriptionId, coverageId, action: "OPENING_VOIDED",
+    beforeData: { coverageFrom: dateOnly(current.coverageFrom), coverageTo: dateOnly(current.coverageTo), remark: current.remark },
+    afterData: { coverageStatus: "VOIDED" }, reason: reason.trim(), actionById: userId } });
+  await Promise.all([refreshSubscriptionValidity(tx, subscriptionId), refreshSubscriptionStartDate(tx, subscriptionId)]);
 }
 
 export async function voidOpeningCoverage(memberId: string, subscriptionId: string, coverageId: string, reason: string, userId: string) {
@@ -511,15 +659,63 @@ export async function voidOpeningCoverage(memberId: string, subscriptionId: stri
   return getSponsorship(memberId);
 }
 
+export async function reviseOpeningCoverage(memberId: string, subscriptionId: string, coverageId: string, input: ReviseOpeningCoverageInput, userId: string) {
+  await memberTransaction(async tx => {
+    await tx.$queryRaw(Prisma.sql`SELECT member_event_subscription_id FROM arya_member_event_subscription
+      WHERE member_event_subscription_id = ${subscriptionId} FOR UPDATE`);
+    const [sub, current] = await Promise.all([
+      tx.memberEventSubscription.findUnique({ where: { id: subscriptionId }, select: { id: true, memberId: true, eventCodeChildId: true } }),
+      tx.memberEventCoverage.findFirst({ where: { id: coverageId, subscriptionId, coverageSource: "OPENING", coverageStatus: "ACTIVE" } })
+    ]);
+    if (!sub || sub.memberId !== memberId) throw new HttpError(404, "Sponsorship subscription not found");
+    if (!current) throw new HttpError(409, "This active Opening coverage is no longer available. Reload the subscription.");
+    const from = new Date(`${input.coverageFrom}T00:00:00.000Z`); const to = new Date(`${input.coverageTo}T00:00:00.000Z`);
+    const overlap = await tx.memberEventCoverage.findFirst({ where: { subscriptionId, id: { not: coverageId }, coverageStatus: "ACTIVE",
+      coverageFrom: { lte: to }, coverageTo: { gte: from } }, select: { coverageSource: true } });
+    if (overlap) throw new HttpError(409, `Revised Opening coverage overlaps active ${overlap.coverageSource} coverage for this subscription.`);
+    if (sub.eventCodeChildId && to >= new Date(`${currentBusinessDayValue()}T00:00:00.000Z`))
+      await assertChildSlotAvailable(tx, { childId: sub.eventCodeChildId, memberId, excludeSubscriptionId: sub.id });
+    await tx.memberEventCoverage.update({ where: { id: coverageId }, data: { coverageStatus: "VOIDED", voidedAt: new Date(), voidedById: userId, voidReason: input.reason } });
+    const replacement = await tx.memberEventCoverage.create({ data: { subscriptionId, coverageSource: "OPENING", coverageStatus: "ACTIVE",
+      coverageFrom: from, coverageTo: to, remark: input.remark, createdById: userId } });
+    await tx.memberEventSubscriptionAudit.create({ data: { subscriptionId, coverageId: replacement.id, action: "OPENING_REVISED",
+      beforeData: { coverageId, coverageFrom: dateOnly(current.coverageFrom), coverageTo: dateOnly(current.coverageTo), remark: current.remark },
+      afterData: { coverageId: replacement.id, coverageFrom: input.coverageFrom, coverageTo: input.coverageTo, remark: input.remark },
+      reason: input.reason, actionById: userId } });
+    await Promise.all([refreshSubscriptionValidity(tx, subscriptionId), refreshSubscriptionStartDate(tx, subscriptionId)]);
+  });
+  return getSponsorship(memberId);
+}
+
+export async function cancelSubscription(memberId: string, subscriptionId: string, reason: string, userId: string) {
+  await memberTransaction(async tx => {
+    await tx.$queryRaw(Prisma.sql`SELECT member_event_subscription_id FROM arya_member_event_subscription
+      WHERE member_event_subscription_id = ${subscriptionId} FOR UPDATE`);
+    const sub = await tx.memberEventSubscription.findUnique({ where: { id: subscriptionId }, select: { id: true, memberId: true, activeFlag: true } });
+    if (!sub || sub.memberId !== memberId) throw new HttpError(404, "Sponsorship subscription not found");
+    if (!sub.activeFlag) throw new HttpError(409, "This subscription is already inactive.");
+    const [coverage, ledger, transfer] = await Promise.all([
+      tx.memberEventCoverage.findFirst({ where: { subscriptionId, coverageStatus: "ACTIVE" }, select: { id: true } }),
+      tx.memberEventBalanceLedger.findFirst({ where: { subscriptionId, entryStatus: "ACTIVE" }, select: { id: true } }),
+      tx.memberEventCarryTransfer.findFirst({ where: { status: "ACTIVE", OR: [{ sourceSubscriptionId: subscriptionId }, { destinationSubscriptionId: subscriptionId }] }, select: { id: true } })
+    ]);
+    if (coverage || ledger || transfer) throw new HttpError(409, "Only an unpaid pending subscription without coverage, balance, or transfer history can be cancelled.");
+    await tx.memberEventSubscription.update({ where: { id: subscriptionId }, data: { activeFlag: false, updatedById: userId } });
+    await tx.memberEventSubscriptionAudit.create({ data: { subscriptionId, action: "CANCELLED", beforeData: { activeFlag: true },
+      afterData: { activeFlag: false }, reason, actionById: userId } });
+  });
+  return getSponsorship(memberId);
+}
+
 export async function retryAllocationRecord(tx: Prisma.TransactionClient, memberId: string, subscriptionId: string, transactionId: string, userId: string) {
   const payment = await tx.bankTransaction.findUnique({ where: { id: transactionId },
-      select: { status: true, originalAmount: true, baseAmount: true, transactionDate: true, reconciliationExcludedAt: true, eventCodeId: true, eventCode: { select: { eventType: true } },
+      select: { status: true, originalAmount: true, transactionDate: true, reconciliationExcludedAt: true, eventCodeId: true, eventCodeChildId: true, eventCode: { select: { eventType: true } },
       memberIdentity: { select: { memberId: true, verificationStatus: true } } } });
-  if (!payment || payment.status !== "FINALIZED" || !payment.transactionDate || !payment.baseAmount || !payment.baseAmount.gt(0) || !payment.originalAmount.gt(0)
+  if (!payment || payment.status !== "FINALIZED" || !payment.transactionDate || !payment.originalAmount.gt(0)
     || payment.reconciliationExcludedAt || payment.eventCode?.eventType !== "TIME_BASED"
     || payment.memberIdentity?.memberId !== memberId || payment.memberIdentity.verificationStatus !== "VERIFIED")
     throw new HttpError(400, "Only an official TIME_BASED payment resolved to this Member can be retried.");
-  const compatible = await tx.memberEventSubscription.findMany({ where: { memberId, eventCodeId: payment.eventCodeId!, activeFlag: true }, select: { id: true } });
+  const compatible = await tx.memberEventSubscription.findMany({ where: { memberId, eventCodeId: payment.eventCodeId!, eventCodeChildId: payment.eventCodeChildId ?? null, activeFlag: true }, select: { id: true } });
   if (compatible.length !== 1 || compatible[0].id !== subscriptionId)
     throw new HttpError(409, "Retry requires exactly one compatible active subscription. Reload the pending payments.");
   // The shared engine checks existing PAYMENT proof and makes repeated retries a no-op.
@@ -595,18 +791,24 @@ export async function updateIdentity(memberId: string, identityId: string, input
 export async function getDonations(memberId: string, query: MemberDonationQuery) {
   const period = donationPeriod(query);
   const result = await repository.loadMemberDonationRecords(memberId, {
-    periodStart: period.start, periodEnd: period.end, eventCodeId: query.eventCodeId, search: query.search
+    periodStart: period.start, periodEnd: period.end, eventCodeId: query.eventCodeId, eventCodeChildId: query.eventCodeChildId, search: query.search
   }, query.page, query.pageSize);
   if (!result.member) throw new HttpError(404, "Donatur tidak ditemukan.");
   const events = new Map(result.events.map(event => [event.id, event]));
+  const children = new Map(result.children.map(child => [child.id, child]));
   const eventBreakdown = result.eventGroups.flatMap(group => {
     const event = group.eventCodeId ? events.get(group.eventCodeId) : undefined;
     return event ? [{ eventCodeId: event.id, eventCode: event.code, eventName: event.eventName, category: event.category?.trim() || "Uncategorized",
       transactionCount: group._count._all, amount: group._sum.originalAmount?.toString() ?? "0.00" }] : [];
   });
+  const childBreakdown = result.childGroups.flatMap(group => {
+    const child = group.eventCodeChildId ? children.get(group.eventCodeChildId) : undefined;
+    return child ? [{ eventCodeChildId: child.id, childCode: child.childCode, childName: child.childName, eventCodeId: child.eventCodeId,
+      transactionCount: group._count._all, amount: group._sum.originalAmount?.toString() ?? "0.00" }] : [];
+  });
   return {
     member: { memberId: result.member.id, memberCode: result.member.memberCode, memberName: result.member.memberName },
-    filters: { periodMode: period.mode, month: period.month, date: period.date, eventCodeId: query.eventCodeId ?? null, search: query.search },
+    filters: { periodMode: period.mode, month: period.month, date: period.date, eventCodeId: query.eventCodeId ?? null, eventCodeChildId: query.eventCodeChildId ?? null, search: query.search },
     summary: { lifetimeAmount: result.lifetime._sum.originalAmount?.toString() ?? "0.00", lifetimeTransactionCount: result.lifetime._count._all,
       periodAmount: result.period._sum.originalAmount?.toString() ?? "0.00", periodTransactionCount: result.period._count._all },
     rows: result.rows.map(row => ({
@@ -621,11 +823,14 @@ export async function getDonations(memberId: string, query: MemberDonationQuery)
       referenceNo: row.referenceNo, description: row.description, amount: row.originalAmount.toString(),
       finalEvent: row.eventCode ? { eventCodeId: row.eventCode.id, eventCode: row.eventCode.code, eventName: row.eventCode.eventName,
         category: row.eventCode.category?.trim() || "Uncategorized" } : null,
+      eventCodeChild: row.eventCodeChild ? { eventCodeChildId: row.eventCodeChild.id, childCode: row.eventCodeChild.childCode, childName: row.eventCodeChild.childName, activeFlag: row.eventCodeChild.activeFlag } : null,
       statement: { statementId: row.statementUpload.id, fileName: row.statementUpload.fileName }
     })),
     eventBreakdown,
+    childBreakdown,
     categoryBreakdown: aggregateCategories(eventBreakdown.map(row => ({ category: row.category, transactionCount: row.transactionCount, amount: row.amount }))),
     eventOptions: result.eventOptions,
+    childOptions: result.childOptions,
     pagination: { page: result.page, pageSize: query.pageSize, totalRows: result.total, totalPages: Math.max(1, Math.ceil(result.total / query.pageSize)) }
   };
 }

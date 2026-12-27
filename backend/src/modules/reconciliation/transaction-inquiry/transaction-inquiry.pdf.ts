@@ -14,6 +14,7 @@ type PdfReportTransaction = {
   finalEvent: string;
   campaign: string;
   member: string;
+  memberCode?: string;
   status: string;
 };
 
@@ -22,6 +23,7 @@ export type TransactionInquiryPdfInput = {
   bankAccountLabel: string;
   statusLabel: string;
   finalEventLabel: string;
+  childLabel?: string;
   campaignLabel?: string;
   memberLabel: string;
   memberLinkStatusLabel: string;
@@ -60,6 +62,7 @@ function ascii(value: string) {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[–—]/g, "-")
+    .replace(/[·]/g, "-")
     .replace(/[^\x20-\x7E]/g, "?");
 }
 
@@ -79,8 +82,28 @@ function truncate(text: string, maxWidth: number, size: number) {
   return `${result}...`;
 }
 
-class PdfPage {
+export class PdfPage {
   commands: string[] = [];
+
+  coloredText(x: number, top: number, value: string, size: number, bold: boolean, color: string) {
+    const y = PAGE_HEIGHT - top;
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} rg BT /${bold ? "F2" : "F1"} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${escapePdf(value)}) Tj ET Q`);
+  }
+
+  fillRect(x: number, top: number, width: number, height: number, color: string) {
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} rg ${x} ${PAGE_HEIGHT - top - height} ${width} ${height} re f Q`);
+  }
+
+  coloredLine(x1: number, top1: number, x2: number, top2: number, color: string, width = 0.5) {
+    const [r, g, b] = pdfColor(color);
+    this.commands.push(`q ${r} ${g} ${b} RG ${width} w ${x1} ${PAGE_HEIGHT - top1} m ${x2} ${PAGE_HEIGHT - top2} l S Q`);
+  }
+
+  image(name: string, x: number, top: number, width: number, height: number) {
+    this.commands.push(`q ${width} 0 0 ${height} ${x} ${PAGE_HEIGHT - top - height} cm /${name} Do Q`);
+  }
 
   text(x: number, top: number, value: string, size = 9, bold = false) {
     const y = PAGE_HEIGHT - top;
@@ -102,9 +125,20 @@ class PdfPage {
   }
 }
 
-class PdfDocument {
+function pdfColor(hex: string) {
+  const value = hex.replace("#", "");
+  return [0, 2, 4].map(index => (parseInt(value.slice(index, index + 2), 16) / 255).toFixed(3));
+}
+
+export class PdfDocument {
   pages: PdfPage[] = [];
+  images: { name: string; data: Buffer; width: number; height: number }[] = [];
   addPage() { const page = new PdfPage(); this.pages.push(page); return page; }
+  addJpeg(data: Buffer, width: number, height: number) {
+    const name = `Im${this.images.length + 1}`;
+    this.images.push({ name, data, width, height });
+    return name;
+  }
 
   build() {
     const objects: string[] = [];
@@ -115,6 +149,7 @@ class PdfDocument {
       pageRefs.push(next++);
       contentRefs.push(next++);
     }
+    const imageRefs = this.images.map(() => next++);
     objects[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
     objects[2] = `<< /Type /Pages /Kids [${pageRefs.map((ref) => `${ref} 0 R`).join(" ")}] /Count ${pageRefs.length} >>`;
     objects[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`;
@@ -122,8 +157,12 @@ class PdfDocument {
 
     this.pages.forEach((page, index) => {
       const content = page.content();
-      objects[pageRefs[index]] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentRefs[index]} 0 R >>`;
+      const xObjects = this.images.map((image, imageIndex) => `/${image.name} ${imageRefs[imageIndex]} 0 R`).join(" ");
+      objects[pageRefs[index]] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << ${xObjects} >> >> /Contents ${contentRefs[index]} 0 R >>`;
       objects[contentRefs[index]] = `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`;
+    });
+    this.images.forEach((image, index) => {
+      objects[imageRefs[index]] = `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.data.length} >>\nstream\n${image.data.toString("latin1")}\nendstream`;
     });
 
     let output = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
@@ -153,7 +192,7 @@ function sectionTitle(page: PdfPage, top: number, title: string) {
 
 function drawReportHeader(page: PdfPage, input: TransactionInquiryPdfInput) {
   page.text(MARGIN, 39, "ARYA TARRAY NUSANTARA", 11, true);
-  page.text(MARGIN, 66, "TRANSACTION INQUIRY REPORT", 20, true);
+  page.text(MARGIN, 66, "TRANSACTION ACTIVITY REPORT", 20, true);
   page.line(MARGIN, 80, PAGE_WIDTH - MARGIN, 80, 0.7);
 
   const labels = [
@@ -172,12 +211,13 @@ function drawReportHeader(page: PdfPage, input: TransactionInquiryPdfInput) {
   });
   page.text(MARGIN, 134, `Member: ${truncate(input.memberLabel, 350, 8)}`, 8);
   page.text(MARGIN + 390, 134, `Member Link: ${input.memberLinkStatusLabel}`, 8);
-  page.text(MARGIN, 148, `Campaign: ${truncate(input.campaignLabel ?? "All Campaigns", 350, 8)}`, 8);
-  if (input.searchLabel) page.text(MARGIN + 390, 148, `Search: ${truncate(input.searchLabel, 330, 8)}`, 8);
+  page.text(MARGIN, 148, `Campaign: ${truncate(input.campaignLabel ?? "All Campaigns", 220, 8)}`, 8);
+  page.text(MARGIN + 250, 148, `Child: ${truncate(input.childLabel ?? "All Children", 220, 8)}`, 8);
+  if (input.searchLabel) page.text(MARGIN + 500, 148, `Search: ${truncate(input.searchLabel, 250, 8)}`, 8);
 }
 
 function drawFinancialSummary(page: PdfPage, input: TransactionInquiryPdfInput, top: number) {
-  sectionTitle(page, top, "Financial Summary");
+  sectionTitle(page, top, "Filtered activity - credit, debit and net movement");
   const cards = [
     ["Total Transactions", String(input.summary.totalTransactions)],
     ["Total Credit", input.summary.totalCredit],
@@ -221,9 +261,9 @@ const DETAIL_COLUMNS = [
   { start: 254, width: 64, header: "Reference" },
   { start: 318, width: 38, header: "Type" },
   { start: 356, width: 74, header: "Amount (IDR)" },
-  { start: 430, width: 90, header: "Member" },
-  { start: 520, width: 114, header: "Final Event" },
-  { start: 634, width: 104, header: "Program" },
+  { start: 430, width: 112, header: "Member" },
+  { start: 542, width: 102, header: "Final Event" },
+  { start: 644, width: 94, header: "Program" },
   { start: 738, width: 68, header: "Status" }
 ] as const;
 
@@ -242,9 +282,48 @@ function transactionHeader(page: PdfPage, top: number) {
   return headerTop + 22;
 }
 
-function drawTransactionRow(page: PdfPage, row: PdfReportTransaction, top: number) {
+function memberDetailLines(row: PdfReportTransaction) {
+  const columnWidth = DETAIL_COLUMNS[5].width - 8;
+  // Conservative Helvetica advances in ems, with extra room for wide glyphs.
+  const width = (text: string) => Array.from(text).reduce((sum, char) =>
+    sum + (/[MWmw@%]/.test(char) ? 1.02 : /[Ilijtf .,:;'-]/.test(char) ? 0.4 : 0.76), 0) * 6.5;
+  return [row.member, row.memberCode].filter((value): value is string => Boolean(value)).flatMap(value => {
+    const lines: string[] = [];
+    let remaining = ascii(value);
+    while (width(remaining) > columnWidth) {
+      let fit = 1;
+      while (fit < remaining.length && width(remaining.slice(0, fit + 1)) <= columnWidth) fit++;
+      const space = remaining.lastIndexOf(" ", fit);
+      const end = space > 0 ? space : fit;
+      lines.push(remaining.slice(0, end));
+      remaining = remaining.slice(end).trimStart();
+    }
+    if (remaining) lines.push(remaining);
+    return lines;
+  });
+}
+
+function detailLines(value: string, width: number) {
+  const clean = ascii(value);
+  const maxChars = Math.max(8, Math.floor(width / (6.5 * 0.52)));
+  if (clean.length <= maxChars) return [clean];
+  const firstBreak = clean.lastIndexOf(" ", maxChars);
+  const split = firstBreak > maxChars / 2 ? firstBreak : maxChars;
+  return [clean.slice(0, split), truncate(clean.slice(split).trim(), width, 6.5)];
+}
+
+function drawTransactionRow(page: PdfPage, row: PdfReportTransaction, top: number, memberLines: string[], height: number) {
   const values = [row.date, row.description, row.referenceNo, row.type, row.amount, row.member, row.finalEvent, row.campaign, row.status];
   DETAIL_COLUMNS.forEach((column, index) => {
+    if (index === 5) {
+      memberLines.forEach((line, lineIndex) => page.text(column.start + 4, top + 14 + lineIndex * 8, line, 6.5));
+      return;
+    }
+    if (index === 1 || index === 6) {
+      detailLines(values[index], column.width - 8).forEach((line, lineIndex) =>
+        page.text(column.start + 4, top + 14 + lineIndex * 8, line, 6.5));
+      return;
+    }
     const maxWidth = column.width - 8;
     const value = truncate(values[index], maxWidth, 6.5);
     const x = index === AMOUNT_COLUMN_INDEX
@@ -252,7 +331,7 @@ function drawTransactionRow(page: PdfPage, row: PdfReportTransaction, top: numbe
       : column.start + 4;
     page.text(x, top + 14, value, 6.5);
   });
-  page.line(MARGIN, top + 22, PAGE_WIDTH - MARGIN, top + 22, 0.2);
+  page.line(MARGIN, top + height, PAGE_WIDTH - MARGIN, top + height, 0.2);
 }
 
 export function buildTransactionInquiryPdf(input: TransactionInquiryPdfInput) {
@@ -283,12 +362,16 @@ export function buildTransactionInquiryPdf(input: TransactionInquiryPdfInput) {
     let page = document.addPage();
     let rowTop = transactionHeader(page, 42);
     for (const row of input.transactions) {
-      if (rowTop + 24 > 548) {
+      const memberLines = memberDetailLines(row);
+      const height = 22 + Math.max(0, memberLines.length - 1,
+        detailLines(row.description, DETAIL_COLUMNS[1].width - 8).length - 1,
+        detailLines(row.finalEvent, DETAIL_COLUMNS[6].width - 8).length - 1) * 8;
+      if (rowTop + height + 2 > 548) {
         page = document.addPage();
         rowTop = transactionHeader(page, 42);
       }
-      drawTransactionRow(page, row, rowTop);
-      rowTop += 22;
+      drawTransactionRow(page, row, rowTop, memberLines, height);
+      rowTop += height;
     }
   }
 

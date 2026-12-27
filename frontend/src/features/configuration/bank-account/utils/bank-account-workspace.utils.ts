@@ -54,7 +54,10 @@ export function rebaseBankAccountBalance(balance: BankAccountBalance, openingBal
     finalizedIncoming: incoming,
     finalizedOutgoing: outgoing,
     reconciledBalance: centsToMoney(moneyToCents(openingBalance) + moneyToCents(incoming) - moneyToCents(outgoing)),
-    pendingMovement: balance.pendingMovement ?? "0.00"
+    pendingMovement: balance.pendingMovement ?? "0.00",
+    observedMovement: balance.observedMovement,
+    excludedMovement: balance.excludedMovement,
+    manualMovement: balance.manualMovement
   };
 }
 

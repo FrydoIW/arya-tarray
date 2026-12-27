@@ -12,6 +12,13 @@ export type EventCode = {
   category: string | null;
   eventType: EventType;
   description: string | null;
+  initialAccumulatedProfit: string | null;
+  lastProfitCalculationDate: string | null;
+  initialProfitRemark: string | null;
+  initialProfitUpdatedAt: string | null;
+  initialProfitUpdatedBy: EventCodeUser | null;
+  childProfitCount?: number;
+  configuredChildProfitCount?: number;
   activeFlag: boolean;
   updatedAt?: string;
   updatedBy?: EventCodeUser | null;
@@ -24,7 +31,22 @@ export type EventCodeInput = {
   category: string | null;
   eventType?: EventType;
   description: string | null;
+  initialAccumulatedProfit?: string | null;
+  lastProfitCalculationDate?: string | null;
+  initialProfitRemark?: string | null;
   activeFlag: boolean;
+};
+
+export type EventInitialProfitHistory = {
+  id: string;
+  beforeProfit: string | null;
+  afterProfit: string | null;
+  beforeDate: string | null;
+  afterDate: string | null;
+  beforeRemark: string | null;
+  afterRemark: string | null;
+  changedAt: string;
+  changedBy: EventCodeUser;
 };
 
 export type { EventType };
@@ -32,6 +54,8 @@ export type { EventType };
 export type EventCampaign = {
   id: string;
   eventCodeId: string;
+    eventCodeChildId: string | null;
+    eventCodeChild?: { id: string; childCode: string; childName: string } | null;
   campaignName: string;
   eventCode: { id: string; code: string; eventName: string };
   startDate: string | null;
@@ -49,7 +73,7 @@ export type EventCampaign = {
   remark: string | null;
 };
 
-export type CampaignInput = Pick<EventCampaign, "eventCodeId" | "campaignName" | "startDate" | "endDate" | "targetAmount" | "activeFlag" | "remark">;
+export type CampaignInput = Pick<EventCampaign, "eventCodeId" | "eventCodeChildId" | "campaignName" | "startDate" | "endDate" | "targetAmount" | "activeFlag" | "remark">;
 
 export type EventTimeRule = {
   eventCodeId: string;
@@ -60,6 +84,46 @@ export type EventTimeRule = {
   eventCode: { id: string; code: string; eventName: string; eventType: EventType; activeFlag: boolean };
 };
 export type TimeRuleInput = Pick<EventTimeRule, "unitAmount" | "durationMonths" | "activeFlag" | "remark">;
+
+export type EventCodeChild = {
+  id: string;
+  eventCodeId: string;
+  childCode: string;
+  childName: string;
+  description: string | null;
+  displayOrder: number;
+  activeFlag: boolean;
+  capacity: number | null;
+  unitAmount: string | null;
+  durationMonths: number | null;
+  occupiedSlots: number;
+  availableSlots: number | null;
+  configurationComplete: boolean;
+  standaloneItem: boolean;
+  initialAccumulatedProfit: string | null;
+  lastProfitCalculationDate: string | null;
+  initialProfitRemark: string | null;
+  itemSaleUnitPrice?: string | null;
+  itemSaleStockOnHand?: number | null;
+  itemSaleVersion?: number | null;
+  eventCode: { id: string; code: string; eventName: string; eventType: EventType; activeFlag: boolean };
+  transactionCount: number;
+  correctionCount: number;
+  updatedAt?: string;
+  updatedBy?: EventCodeUser | null;
+};
+
+export type ChildInput = Pick<EventCodeChild, "eventCodeId" | "childCode" | "childName" | "description" | "displayOrder" | "activeFlag" | "capacity" | "unitAmount" | "durationMonths">;
+
+export type ItemSaleConfigDetail = {
+  id: string;
+  childCode: string;
+  childName: string;
+  activeFlag: boolean;
+  eventCode: { id: string; code: string; eventName: string; eventType: EventType; activeFlag: boolean };
+  itemSaleConfig: { unitPrice: string; stockOnHand: number; version: number; createdAt: string; updatedAt: string; createdBy: EventCodeUser; updatedBy: EventCodeUser } | null;
+  itemSaleInventoryMovements: Array<{ id: string; movementType: string; quantityDelta: number; stockBefore: number; stockAfter: number; sourceReference: string; reversalOfMovementId: string | null; reason: string; createdAt: string; createdBy: EventCodeUser }>;
+};
 
 export type EventCodeExecutePayload = {
   creates: EventCodeInput[];

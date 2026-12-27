@@ -1,9 +1,11 @@
 import { HttpError } from "../../../lib/http.js";
+import { Prisma } from "@prisma/client";
 import type { EventCodeExecuteInput } from "./event-code.schema.js";
 import { createEventCodeTemplate, parseEventCodeBulkWorkbook } from "./event-code.workbook.js";
 import {
   applyEventCodeChangesAtomic,
   findEventCodeUsage,
+  listEventInitialProfitHistory,
   listEventCodes as listEventCodeRecords
 } from "./event-code.repository.js";
 
@@ -14,6 +16,11 @@ type EventCodeRecord = {
   category: string | null;
   eventType: string;
   description: string | null;
+  initialAccumulatedProfit: Prisma.Decimal | null;
+  lastProfitCalculationDate: Date | null;
+  initialProfitRemark: string | null;
+  children: Array<{ initialAccumulatedProfit: Prisma.Decimal | null; lastProfitCalculationDate: Date | null }>;
+  initialProfitHistory: Array<{ changedAt: Date; changedBy: { id: string; fullName: string } }>;
   activeFlag: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -40,6 +47,13 @@ function toResponse(item: EventCodeRecord) {
     category: item.category,
     eventType: item.eventType,
     description: item.description,
+    initialAccumulatedProfit: item.initialAccumulatedProfit?.toFixed(2) ?? null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null,
+    initialProfitRemark: item.initialProfitRemark,
+    childProfitCount: item.children.length,
+    configuredChildProfitCount: item.children.filter(child => child.initialAccumulatedProfit != null && child.lastProfitCalculationDate != null).length,
+    initialProfitUpdatedAt: item.initialProfitHistory[0]?.changedAt ?? null,
+    initialProfitUpdatedBy: item.initialProfitHistory[0]?.changedBy ?? null,
     activeFlag: item.activeFlag,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -47,9 +61,43 @@ function toResponse(item: EventCodeRecord) {
   };
 }
 
+function normalizedProfit(input: EventCodeExecuteInput["creates"][number], existing?: EventCodeRecord) {
+  const initialAccumulatedProfit = input.initialAccumulatedProfit === undefined
+    ? existing?.initialAccumulatedProfit?.toFixed(2) ?? null
+    : input.initialAccumulatedProfit === null ? null : new Prisma.Decimal(input.initialAccumulatedProfit).toFixed(2);
+  const dateText = input.lastProfitCalculationDate === undefined
+    ? existing?.lastProfitCalculationDate?.toISOString().slice(0, 10) ?? null : input.lastProfitCalculationDate;
+  const lastProfitCalculationDate = dateText ? new Date(`${dateText}T00:00:00.000Z`) : null;
+  const initialProfitRemark = input.initialProfitRemark === undefined
+    ? existing?.initialProfitRemark ?? null : input.initialProfitRemark?.trim() || null;
+  if ((initialAccumulatedProfit == null) !== (lastProfitCalculationDate == null)) {
+    throw new HttpError(400, "Initial Accumulated Profit and Last Profit Calculation Date must be supplied together or both omitted.");
+  }
+  if (initialAccumulatedProfit != null && !initialProfitRemark) {
+    throw new HttpError(400, "Initial Profit Remark is required.");
+  }
+  if (initialAccumulatedProfit == null && initialProfitRemark && existing?.initialAccumulatedProfit == null
+      && initialProfitRemark !== existing?.initialProfitRemark) {
+    throw new HttpError(400, "Initial Profit Remark requires an amount, except when removing an existing configuration.");
+  }
+  if (existing?.initialAccumulatedProfit != null && initialAccumulatedProfit == null && !initialProfitRemark) {
+    throw new HttpError(400, "A remark is required when removing Initial Accumulated Profit.");
+  }
+  return { initialAccumulatedProfit, lastProfitCalculationDate, initialProfitRemark };
+}
+
 export async function listEventCodes(search?: string) {
   const items = await listEventCodeRecords(search);
   return items.map(toResponse);
+}
+
+export async function getEventInitialProfitHistory(eventCodeId: string, page: number) {
+  const result = await listEventInitialProfitHistory(eventCodeId, page);
+  return { ...result, items: result.items.map(item => ({
+    id: item.id, beforeProfit: item.beforeProfit?.toFixed(2) ?? null, afterProfit: item.afterProfit?.toFixed(2) ?? null,
+    beforeDate: item.beforeDate?.toISOString().slice(0, 10) ?? null, afterDate: item.afterDate?.toISOString().slice(0, 10) ?? null,
+    beforeRemark: item.beforeRemark, afterRemark: item.afterRemark, changedAt: item.changedAt, changedBy: item.changedBy
+  })) };
 }
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -112,7 +160,10 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
 
   if (input.deletes.length > 0) {
     const usageRows = await findEventCodeUsage(input.deletes);
-    const used = usageRows.find((item) => item._count.suggestedTransactions > 0 || item._count.transactions > 0 || item._count.campaigns > 0 || item._count.memberSubscriptions > 0 || item.timeRule);
+    const used = usageRows.find((item) => item._count.suggestedTransactions > 0 || item._count.transactions > 0 || item._count.campaigns > 0
+      || item._count.memberSubscriptions > 0 || item._count.itemSalePurchases > 0
+      || item._count.initialProfitHistory > 0 || item.initialAccumulatedProfit != null
+      || item.timeRule || item.children.some(child => child.itemSaleConfig));
     if (used) {
       throw new HttpError(
         409,
@@ -137,6 +188,24 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
     const usage = await findEventCodeUsage(changedAwayFromTimeBased.map((item) => item.id));
     if (usage.some((item) => item._count.memberSubscriptions > 0 || item.timeRule)) {
       throw new HttpError(409, "Event Code with a Time Rule or Time-Based subscription history must remain TIME_BASED. Deactivate it instead.");
+    }
+  }
+  const changedAwayFromItemSale = input.updates.filter((update) =>
+    existingById.get(update.id)?.eventType === "ITEM_SALE" && update.input.eventType !== "ITEM_SALE"
+  );
+  if (changedAwayFromItemSale.length > 0) {
+    const usage = await findEventCodeUsage(changedAwayFromItemSale.map((item) => item.id));
+    if (usage.some((item) => item._count.transactions > 0 || item._count.itemSalePurchases > 0 || item.children.some(child => child.itemSaleConfig))) {
+      throw new HttpError(409, "Event Code with ITEM_SALE configuration, purchase or transaction history must remain ITEM_SALE. Deactivate it instead.");
+    }
+  }
+  const changedToItemSale = input.updates.filter((update) =>
+    existingById.get(update.id)?.eventType !== "ITEM_SALE" && update.input.eventType === "ITEM_SALE"
+  );
+  if (changedToItemSale.length > 0) {
+    const usage = await findEventCodeUsage(changedToItemSale.map((item) => item.id));
+    if (usage.some((item) => item._count.transactions > 0)) {
+      throw new HttpError(409, "Event Code with transaction history cannot become ITEM_SALE. Create a new Event Code instead.");
     }
   }
   const typeChanges = input.updates.filter(update => existingById.get(update.id)?.eventType !== update.input.eventType);
@@ -178,8 +247,19 @@ export async function executeEventCodeChanges(input: EventCodeExecuteInput, user
   });
 
   const items = await applyEventCodeChangesAtomic({
-    creates: input.creates,
-    updates: input.updates,
+    creates: input.creates.map(create => ({ ...create, ...normalizedProfit(create) })),
+    updates: input.updates.map(update => {
+      const existing = existingById.get(update.id)!;
+      const profit = normalizedProfit(update.input, existing);
+      const initialProfitChanged = profit.initialAccumulatedProfit !== (existing.initialAccumulatedProfit?.toFixed(2) ?? null)
+        || profit.lastProfitCalculationDate?.toISOString().slice(0, 10) !== existing.lastProfitCalculationDate?.toISOString().slice(0, 10)
+        || profit.initialProfitRemark !== existing.initialProfitRemark;
+      return { id: update.id, input: { ...update.input, ...profit, initialProfitChanged,
+        beforeInitialProfit: existing.initialAccumulatedProfit?.toFixed(2) ?? null,
+        beforeInitialProfitDate: existing.lastProfitCalculationDate,
+        beforeInitialProfitRemark: existing.initialProfitRemark
+      } };
+    }),
     deletes: input.deletes,
     userId
   });

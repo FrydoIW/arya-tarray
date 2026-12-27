@@ -26,10 +26,16 @@ memberDataRouter.patch("/:memberId/subscriptions/:subscriptionId", requireMember
 memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/allocate", requireMemberMutationAccess, asyncHandler(controller.allocateSubscription));
 memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/opening-coverage", requireMemberMutationAccess, asyncHandler(controller.openingCoverage));
 memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/opening-coverage/:coverageId/void", requireMemberMutationAccess, asyncHandler(controller.voidOpeningCoverage));
+memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/opening-coverage/:coverageId/revise", requireMemberMutationAccess, asyncHandler(controller.reviseOpeningCoverage));
+memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/cancel", requireMemberMutationAccess, asyncHandler(controller.cancelSubscription));
 memberDataRouter.post("/:memberId/subscriptions/:subscriptionId/retry-allocation", requireMemberMutationAccess, asyncHandler(controller.retryAllocation));
 memberDataRouter.post("/:memberId/subscriptions/:sourceSubscriptionId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createCarryTransfer));
 memberDataRouter.post("/:memberId/campaigns/:sourceCampaignId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createCampaignWalletTransfer));
+memberDataRouter.post("/:memberId/item-sale-funds/:sourceFundId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createItemSaleWalletTransfer));
+memberDataRouter.post("/:memberId/flexible-wallets/:sourceWalletId/carry-transfers", requireMemberMutationAccess, asyncHandler(controller.createFlexibleWalletTransfer));
 memberDataRouter.post("/:memberId/carry-transfers/:transferId/reverse", requireMemberMutationAccess, asyncHandler(controller.reverseCarryTransfer));
+memberDataRouter.post("/:memberId/item-sale-wallet-purchases", requireMemberMutationAccess, asyncHandler(controller.buyItemWithWallet));
+memberDataRouter.post("/:memberId/item-sale-wallet-purchases/:purchaseId/reverse", requireMemberMutationAccess, asyncHandler(controller.reverseWalletPurchase));
 
 memberDataRouter.use(privateErrorHandler(
   "member-data",

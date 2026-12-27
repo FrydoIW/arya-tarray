@@ -1,9 +1,11 @@
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../../../lib/http.js";
 import { prisma } from "../../../lib/prisma.js";
-import { storedTransactionRequiresClassification } from "../reconciliation-classification.js";
-import { assertCampaignClassification } from "../campaign-classification.js";
-import { resolveTimeBasedUnits } from "../time-based-classification.js";
+import { storedTransactionIsExpense, storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { assertCampaignClassification, campaignChildId } from "../campaign-classification.js";
+import { resolveTimeBasedUnits, selectTimeBasedClassificationRule } from "../time-based-classification.js";
+import { assertConfirmedItemSaleUnchanged } from "../../item-sale/item-sale.service.js";
+import { assertChildClassification, selectSingleEligibleChild } from "../event-child-classification.js";
 import { timeBasedHistoryInclude } from "../../member/time-based/time-based-preview.js";
 import { loadActiveStatementApprovalConfigWithEligibleApprovers } from "../reconciliation-approval.js";
 
@@ -80,7 +82,7 @@ export async function loadEditIncomeWorkspaceRecords(range: EditIncomeWorkspaceR
 }
 
 export async function loadEditIncomeDetailRecord(statementId: string) {
-  const [statement, eventCodes, campaigns] = await Promise.all([
+  const [statement, eventCodes, campaigns, eventCodeChildren] = await Promise.all([
     prisma.bankStatementUpload.findUnique({
       where: { id: statementId },
       include: {
@@ -91,7 +93,10 @@ export async function loadEditIncomeDetailRecord(statementId: string) {
           include: {
             suggestedEventCode: { select: eventCodeSelect },
             eventCode: { select: eventCodeSelect },
+            eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, capacity: true, unitAmount: true, durationMonths: true, displayOrder: true,
+              itemSaleConfig: { select: { unitPrice: true, stockOnHand: true, version: true } } } },
             eventCampaign: { select: { id: true, campaignName: true } },
+            itemSalePurchase: { select: { id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true, walletAppliedAmount: true, status: true, resolutionReason: true } },
             ...timeBasedHistoryInclude
           },
           orderBy: [{ rowNo: "asc" }, { createdAt: "asc" }]
@@ -124,20 +129,30 @@ export async function loadEditIncomeDetailRecord(statementId: string) {
         { activeFlag: true, eventCode: { activeFlag: true } },
         { transactions: { some: { statementUploadId: statementId } } }
       ] },
-      select: { id: true, eventCodeId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
+      select: { id: true, eventCodeId: true, eventCodeChildId: true, campaignName: true, startDate: true, endDate: true, activeFlag: true },
       orderBy: [{ activeFlag: "desc" }, { startDate: "desc" }, { campaignName: "asc" }]
+    }),
+    prisma.eventCodeChild.findMany({
+      where: { OR: [
+        { activeFlag: true, eventCode: { activeFlag: true } },
+        { transactions: { some: { statementUploadId: statementId } } }
+      ] },
+      select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true,
+        unitAmount: true, durationMonths: true,
+        itemSaleConfig: { select: { unitPrice: true, stockOnHand: true, version: true } } },
+      orderBy: [{ activeFlag: "desc" }, { displayOrder: "asc" }, { childCode: "asc" }, { childName: "asc" }]
     })
   ]);
 
-  return { statement, eventCodes, campaigns };
+  return { statement, eventCodes, campaigns, eventCodeChildren };
 }
 
 export type EditIncomeCorrectionInput = {
   statementId: string;
   userId: string;
   corrections: Array<
-    | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCampaignId?: string | null; remark: string | null }
-    | { action: "EXCLUDED"; transactionId: string; reason: string }
+    | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCodeChildId?: string | null; eventCampaignId?: string | null; itemSaleQuantity?: number | null; remark: string | null }
+    | { action: "EXCLUDED"; transactionId: string; reason: string; exclusionCategory?: string }
     | {
         action: "ADDED";
         clientId: string;
@@ -146,7 +161,9 @@ export type EditIncomeCorrectionInput = {
         description: string;
         amount: string;
         eventCodeId: string | null;
+        eventCodeChildId?: string | null;
         eventCampaignId?: string | null;
+        itemSaleQuantity?: number | null;
         remark: string | null;
         reason: string;
       }
@@ -187,10 +204,13 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
             originalAmount: true,
             baseAmount: true,
             eventCodeId: true,
+            eventCodeChildId: true,
             eventCampaignId: true,
             transactionDate: true,
             remark: true,
-            reconciliationExcludedAt: true
+            reconciliationExcludedAt: true,
+            exclusionCategory: true
+            ,itemSalePurchase: { select: { eventCodeChildId: true, quantity: true, unitPriceSnapshot: true, status: true, walletAppliedAmount: true } }
           }
         }
       }
@@ -237,12 +257,24 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
     const selectedCampaignIds = [...new Set(input.corrections.flatMap((change) =>
       change.action !== "EXCLUDED" && change.eventCampaignId ? [change.eventCampaignId] : []
     ))];
-    const [selectedEvents, selectedCampaigns] = await Promise.all([
+    const [selectedEvents, selectedCampaigns, selectedChildren] = await Promise.all([
       tx.eventCode.findMany({ where: { id: { in: selectedEventIds } }, select: { id: true, eventType: true, activeFlag: true, timeRule: { select: { unitAmount: true, durationMonths: true, activeFlag: true } } } }),
-      tx.eventCampaign.findMany({ where: { id: { in: selectedCampaignIds } }, select: { id: true, eventCodeId: true, activeFlag: true, startDate: true, endDate: true } })
+      tx.eventCampaign.findMany({ where: { id: { in: selectedCampaignIds } }, select: { id: true, eventCodeId: true, eventCodeChildId: true, activeFlag: true, startDate: true, endDate: true } }),
+      tx.eventCodeChild.findMany({
+        where: { eventCodeId: { in: selectedEventIds } },
+        select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true, displayOrder: true,
+          capacity: true, unitAmount: true, durationMonths: true,
+          itemSaleConfig: { select: { unitPrice: true, stockOnHand: true } } }
+      })
     ]);
     const selectedEventById = new Map(selectedEvents.map((event) => [event.id, event]));
     const selectedCampaignById = new Map(selectedCampaigns.map((campaign) => [campaign.id, campaign]));
+    const childrenByParent = new Map<string, typeof selectedChildren>();
+    for (const child of selectedChildren) {
+      const group = childrenByParent.get(child.eventCodeId) ?? [];
+      group.push(child);
+      childrenByParent.set(child.eventCodeId, group);
+    }
 
     const proposalItems: Prisma.ReconciliationCorrectionItemCreateManyProposalInput[] = [];
     for (const requested of input.corrections) {
@@ -261,11 +293,35 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
           requireComplete: true
         });
         const event = requested.eventCodeId ? selectedEventById.get(requested.eventCodeId) ?? null : null;
-        if (event?.eventType === "TIME_BASED") throw new HttpError(400, "TIME_BASED Event Codes are not available for manual adjustments because they have no MemberIdentity for sponsorship allocation.");
+        if (requested.direction === "INCOMING" && event?.eventType === "TIME_BASED") throw new HttpError(400, "TIME_BASED Event Codes are not available for manual adjustments because they have no MemberIdentity for sponsorship allocation.");
+        const children = requested.eventCodeId ? childrenByParent.get(requested.eventCodeId) ?? [] : [];
+        const campaign = requested.eventCampaignId ? selectedCampaignById.get(requested.eventCampaignId) ?? null : null;
+        const childId = requested.direction === "INCOMING" && campaign ? campaignChildId(campaign, requested.eventCodeChildId ?? null) : requested.eventCodeChildId ?? null;
+        const child = childId ? children.find((item) => item.id === childId) ?? null : null;
+        assertChildClassification({
+          eventCode: event,
+          childId,
+          child,
+          children,
+          requiresClassification: requested.direction === "INCOMING" || childId != null,
+          requireComplete: requested.direction === "INCOMING"
+        });
+        const effectiveChildId = requested.direction === "INCOMING" ? childId ?? selectSingleEligibleChild(event, children) : childId;
+        const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
+        const itemSaleQuantity = requested.itemSaleQuantity ?? null;
+        if (requested.direction === "INCOMING" && event?.eventType === "ITEM_SALE") {
+          if (!itemSaleQuantity || !effectiveChild?.itemSaleConfig) throw new HttpError(400, "ITEM_SALE manual adjustment requires a configured item and positive quantity");
+          const total = effectiveChild.itemSaleConfig.unitPrice.mul(itemSaleQuantity);
+          if (new Prisma.Decimal(requested.amount).lessThan(total)) {
+            throw new HttpError(400, "ITEM_SALE bank amount cannot be lower than quantity × current unit price");
+          }
+        } else if (itemSaleQuantity !== null) throw new HttpError(400, "Item quantity is only valid for ITEM_SALE");
         proposalItems.push({
           action: "ADDED",
           proposedEventCodeId: requested.eventCodeId,
+          proposedEventCodeChildId: effectiveChildId,
           proposedEventCampaignId: requested.eventCampaignId ?? null,
+          proposedItemSaleQuantity: itemSaleQuantity,
           proposedRemark: requested.remark?.trim() || null,
           correctionReason: requested.reason.trim(),
           manualTransactionDate: transactionDate,
@@ -277,17 +333,26 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       }
 
       const current = currentById.get(requested.transactionId)!;
-      if (current.reconciliationExcludedAt) {
+      if (current.reconciliationExcludedAt && requested.action !== "EXCLUDED") {
         throw new HttpError(400, "An already excluded transaction cannot be corrected again.");
       }
       if (requested.action === "EXCLUDED") {
+        if (current.reconciliationExcludedAt && (current.exclusionCategory ?? "UNRESOLVED") === (requested.exclusionCategory ?? "UNRESOLVED"))
+          throw new HttpError(400, "Choose a different evidence classification for this excluded transaction.");
+        assertConfirmedItemSaleUnchanged(current.itemSalePurchase, null);
         proposalItems.push({
           action: "EXCLUDED",
+          proposedExclusionCategory: requested.exclusionCategory ?? "UNRESOLVED",
+          beforeExcludedAt: current.reconciliationExcludedAt, beforeExclusionCategory: current.exclusionCategory,
           bankTransactionId: current.id,
           beforeEventCodeId: current.eventCodeId,
+          beforeEventCodeChildId: current.eventCodeChildId,
           beforeEventCampaignId: current.eventCampaignId,
+          beforeItemSaleQuantity: current.itemSalePurchase?.quantity ?? null,
           proposedEventCodeId: current.eventCodeId,
+          proposedEventCodeChildId: current.eventCodeChildId,
           proposedEventCampaignId: current.eventCampaignId,
+          proposedItemSaleQuantity: current.itemSalePurchase?.quantity ?? null,
           beforeRemark: current.remark?.trim() || null,
           proposedRemark: current.remark?.trim() || null,
           correctionReason: requested.reason.trim()
@@ -296,11 +361,15 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
       }
 
       const requiresClassification = storedTransactionRequiresClassification(current);
+      const isExpense = storedTransactionIsExpense(current);
       if (requiresClassification && !requested.eventCodeId) {
-        throw new HttpError(400, "Final Event is required for every eligible incoming transaction.");
+        throw new HttpError(400, "Final Event is required for this transaction.");
       }
-      if (!requiresClassification && requested.eventCodeId) {
+      if (!requiresClassification && !isExpense && requested.eventCodeId) {
         throw new HttpError(400, "Final Event is not applicable to one or more selected bank transactions.");
+      }
+      if (isExpense && (requested.eventCampaignId || requested.itemSaleQuantity != null)) {
+        throw new HttpError(400, "Expense correction accepts a Final Event and an optional Child.");
       }
 
       assertCampaignClassification({
@@ -313,18 +382,53 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
         historicalCampaignId: current.eventCodeId === requested.eventCodeId ? current.eventCampaignId : null
       });
       const event = requested.eventCodeId ? selectedEventById.get(requested.eventCodeId) ?? null : null;
-      resolveTimeBasedUnits({ eventCode: event, rule: event?.timeRule ?? null, transaction: current, requiresClassification });
+      const children = requested.eventCodeId ? childrenByParent.get(requested.eventCodeId) ?? [] : [];
+      const campaign = requested.eventCampaignId ? selectedCampaignById.get(requested.eventCampaignId) ?? null : null;
+      const childId = requiresClassification && campaign ? campaignChildId(campaign, requested.eventCodeChildId ?? null) : requested.eventCodeChildId ?? null;
+      const child = childId ? children.find((item) => item.id === childId) ?? null : null;
+      assertChildClassification({
+        eventCode: event,
+        childId,
+        child,
+        children,
+        requiresClassification: requiresClassification || (isExpense && childId != null),
+        requireComplete: requiresClassification,
+        historicalChildId: current.eventCodeId === requested.eventCodeId ? current.eventCodeChildId : null
+      });
+      const effectiveChildId = requiresClassification ? childId ?? selectSingleEligibleChild(event, children) : childId;
+      const effectiveChild = effectiveChildId ? children.find((item) => item.id === effectiveChildId) ?? null : null;
+      if (requiresClassification) resolveTimeBasedUnits({ eventCode: event, rule: selectTimeBasedClassificationRule(event, effectiveChild), transaction: current, requiresClassification: true });
+      const itemSaleQuantity = requiresClassification && event?.eventType === "ITEM_SALE" ? requested.itemSaleQuantity ?? current.itemSalePurchase?.quantity ?? null : null;
+      assertConfirmedItemSaleUnchanged(current.itemSalePurchase, { childId: effectiveChildId, quantity: itemSaleQuantity });
+      if (requiresClassification && event?.eventType === "ITEM_SALE") {
+        if (!itemSaleQuantity || !effectiveChild?.itemSaleConfig) throw new HttpError(400, "ITEM_SALE correction requires a configured item and positive quantity");
+        const unitPrice = current.itemSalePurchase && current.eventCodeChildId === effectiveChildId
+          ? current.itemSalePurchase.unitPriceSnapshot
+          : effectiveChild.itemSaleConfig.unitPrice;
+        const total = unitPrice.mul(itemSaleQuantity);
+        const payment = current.originalAmount.plus(current.itemSalePurchase?.walletAppliedAmount ?? new Prisma.Decimal(0));
+        if (!current.originalAmount.greaterThan(0) || payment.lessThan(total)) {
+          throw new HttpError(400, "ITEM_SALE original bank amount plus wallet funding cannot be lower than quantity × applicable unit price");
+        }
+      } else if (requested.itemSaleQuantity !== null && requested.itemSaleQuantity !== undefined) {
+        throw new HttpError(400, "Item quantity is only valid for ITEM_SALE");
+      }
 
       const normalizedRemark = requested.remark?.trim() || null;
       const currentRemark = current.remark?.trim() || null;
-      if (current.eventCodeId === requested.eventCodeId && current.eventCampaignId === (requested.eventCampaignId ?? null) && currentRemark === normalizedRemark) continue;
+      if (current.eventCodeId === requested.eventCodeId && current.eventCodeChildId === effectiveChildId && current.eventCampaignId === (requested.eventCampaignId ?? null)
+        && (current.itemSalePurchase?.quantity ?? null) === itemSaleQuantity && currentRemark === normalizedRemark) continue;
       proposalItems.push({
         action: "MODIFIED",
         bankTransactionId: current.id,
         beforeEventCodeId: current.eventCodeId,
+        beforeEventCodeChildId: current.eventCodeChildId,
         beforeEventCampaignId: current.eventCampaignId,
+        beforeItemSaleQuantity: current.itemSalePurchase?.quantity ?? null,
         proposedEventCodeId: requested.eventCodeId,
+        proposedEventCodeChildId: effectiveChildId,
         proposedEventCampaignId: requested.eventCampaignId ?? null,
+        proposedItemSaleQuantity: itemSaleQuantity,
         beforeRemark: currentRemark,
         proposedRemark: normalizedRemark
       });
@@ -340,6 +444,9 @@ export async function executeEditIncomeCorrectionAtomic(input: EditIncomeCorrect
     }
     if (approvalConfig.approvers.length === 0) {
       throw new HttpError(400, "No current eligible configured approver is available for Statement Upload.");
+    }
+    if (!approvalConfig.approvers.some((approver) => approver.approverUserId !== input.userId)) {
+      throw new HttpError(409, "A different eligible checker must be configured before this correction can be submitted.");
     }
 
     const now = new Date();

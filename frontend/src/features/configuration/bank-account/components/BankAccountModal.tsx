@@ -216,15 +216,18 @@ export function BankAccountModal({
         {!account?.isDraft && account ? (
           <div className={styles.balanceSection}>
             <div className={styles.baselineHeading}>
-              <div><h3>Derived Balance</h3><p>FINALIZED movement after the baseline determines the official reconciled balance. Pending movement is shown separately.</p></div>
+              <div><h3>Bank Evidence Balance</h3><p>Opening balance plus finalized BANK evidence after the opening date. Pending, excluded, and manual movements are shown separately. Statement closing evidence is required to confirm actual bank cash.</p></div>
             </div>
             {account.balance.configured ? (
               <div className={styles.balanceGrid}>
                 <div><span>Opening Balance</span><strong>{formatAccountMoney(account.openingBalance, account.currencyCode)}</strong></div>
                 <div><span>Finalized Incoming</span><strong>{formatAccountMoney(account.balance.finalizedIncoming, account.currencyCode)}</strong></div>
                 <div><span>Finalized Outgoing</span><strong>{formatAccountMoney(account.balance.finalizedOutgoing, account.currencyCode)}</strong></div>
-                <div className={styles.reconciledBalance}><span>Reconciled Balance</span><strong>{formatAccountMoney(account.balance.reconciledBalance, account.currencyCode)}</strong></div>
+                <div className={styles.reconciledBalance}><span>Finalized Bank Evidence Balance</span><strong>{formatAccountMoney(account.balance.reconciledBalance, account.currencyCode)}</strong></div>
                 <div><span>Pending Movement</span><strong>{formatAccountMoney(account.balance.pendingMovement, account.currencyCode)}</strong></div>
+                <div><span>Observed Statement Movement</span><strong>{formatAccountMoney(account.balance.observedMovement ?? null, account.currencyCode)}</strong></div>
+                <div><span>Excluded Bank Movement</span><strong>{formatAccountMoney(account.balance.excludedMovement ?? null, account.currencyCode)}</strong></div>
+                <div><span>Manual Business Adjustment</span><strong>{formatAccountMoney(account.balance.manualMovement ?? null, account.currencyCode)}</strong></div>
               </div>
             ) : <div className={styles.unconfiguredBalance}>Opening balance not configured.</div>}
           </div>

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../../lib/prisma.js";
 
 const eventCodeSelect = {
@@ -26,6 +26,7 @@ const transactionListSelect = {
   transactionType: true,
   referenceNo: true,
   senderName: true,
+  operatorSenderName: true,
   description: true,
   originalAmount: true,
   suffixCode: true,
@@ -39,7 +40,9 @@ const transactionListSelect = {
   reconciliationExclusionReason: true,
   suggestedEventCode: { select: eventCodeSelect },
   eventCode: { select: eventCodeSelect },
+  eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true } },
   eventCampaign: { select: { id: true, campaignName: true, activeFlag: true, eventCodeId: true } },
+  itemSalePurchase: { select: { id: true, quantity: true, unitPriceSnapshot: true, totalAmount: true, paymentAmountSnapshot: true, walletAppliedAmount: true, status: true, resolutionReason: true, confirmedAt: true, reversedAt: true } },
   memberIdentity: {
     select: {
       id: true,
@@ -68,6 +71,7 @@ export type TransactionInquiryFilter = {
   status: "ALL" | "RAW" | "CHECK" | "FINALIZED";
   bankAccountId?: string;
   finalEventId?: string;
+  eventCodeChildId?: string;
   eventCampaignId?: string;
   memberId?: string;
   memberLinkStatus: "ALL" | "LINKED" | "UNLINKED";
@@ -86,6 +90,7 @@ export function buildTransactionInquiryWhere(filter: TransactionInquiryFilter): 
   if (filter.status !== "ALL") conditions.push({ status: filter.status });
   if (filter.bankAccountId) conditions.push({ statementUpload: { is: { bankAccountId: filter.bankAccountId } } });
   if (filter.finalEventId) conditions.push({ eventCodeId: filter.finalEventId });
+  if (filter.eventCodeChildId) conditions.push({ eventCodeChildId: filter.eventCodeChildId });
   if (filter.eventCampaignId) conditions.push({ eventCampaignId: filter.eventCampaignId });
   if (filter.memberId) conditions.push({ memberIdentity: { is: { memberId: filter.memberId } } });
   if (filter.memberLinkStatus === "LINKED") {
@@ -99,6 +104,7 @@ export function buildTransactionInquiryWhere(filter: TransactionInquiryFilter): 
         { description: { contains: search } },
         { referenceNo: { contains: search } },
         { senderName: { contains: search } },
+        { operatorSenderName: { contains: search } },
         { transactionType: { contains: search } },
         { statementUpload: { is: { fileName: { contains: search } } } },
         { statementUpload: { is: { bankAccount: { is: { accountNo: { contains: search } } } } } },
@@ -135,7 +141,7 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
     ]
   };
 
-  const [transactions, totalCredit, totalDebit, completeTransactions, bankAccounts, eventOptions, campaignOptions] = await Promise.all([
+  const [transactions, totalCredit, totalDebit, completeTransactions, bankAccounts, eventOptions, eventCodeChildOptions, campaignOptions] = await Promise.all([
     prisma.bankTransaction.findMany({
       where,
       select: transactionListSelect,
@@ -143,12 +149,14 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
       skip,
       take: input.pageSize
     }),
-    prisma.bankTransaction.aggregate({
+    prisma.bankTransaction.groupBy({
+      by: ["statementUploadId"],
       where: { AND: [where, { originalAmount: { gt: 0 } }] },
       _sum: { originalAmount: true },
       _count: { _all: true }
     }),
-    prisma.bankTransaction.aggregate({
+    prisma.bankTransaction.groupBy({
+      by: ["statementUploadId"],
       where: { AND: [where, { originalAmount: { lt: 0 } }] },
       _sum: { originalAmount: true },
       _count: { _all: true }
@@ -163,6 +171,15 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
       select: eventCodeSelect,
       orderBy: [{ activeFlag: "desc" }, { code: "asc" }, { eventName: "asc" }]
     }),
+    prisma.eventCodeChild.findMany({
+      where: { OR: [
+        { activeFlag: true },
+        ...(input.filter.eventCodeChildId ? [{ id: input.filter.eventCodeChildId }] : []),
+        { transactions: { some: { transactionDate: { gte: input.filter.periodStart, lt: input.filter.periodEnd }, reconciliationExcludedAt: null } } }
+      ] },
+      select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true },
+      orderBy: [{ activeFlag: "desc" }, { childCode: "asc" }, { childName: "asc" }]
+    }),
     prisma.eventCampaign.findMany({
       where: { OR: [
         { activeFlag: true },
@@ -174,17 +191,40 @@ export async function loadTransactionInquiryWorkspaceRecords(input: {
     })
   ]);
 
+  const statementIds = [...new Set([...totalCredit, ...totalDebit].map(row => row.statementUploadId))];
+  const statementCurrencies = await prisma.bankStatementUpload.findMany({
+    where: { id: { in: statementIds } },
+    select: { id: true, bankAccount: { select: { currencyCode: true } } }
+  });
+  const currencyByStatement = new Map(statementCurrencies.map(row => [row.id, row.bankAccount.currencyCode]));
+  const grouped = new Map<string, { currencyCode: string; credit: Prisma.Decimal; debit: Prisma.Decimal }>();
+  for (const row of statementCurrencies) {
+    const currencyCode = row.bankAccount.currencyCode;
+    grouped.set(currencyCode, { currencyCode, credit: new Prisma.Decimal(0), debit: new Prisma.Decimal(0) });
+  }
+  for (const row of totalCredit) {
+    const group = grouped.get(currencyByStatement.get(row.statementUploadId)!)!;
+    group.credit = group.credit.plus(row._sum.originalAmount ?? 0);
+  }
+  for (const row of totalDebit) {
+    const group = grouped.get(currencyByStatement.get(row.statementUploadId)!)!;
+    group.debit = group.debit.minus(row._sum.originalAmount ?? 0);
+  }
+  const currencyTotals = [...grouped.values()].sort((a, b) => a.currencyCode.localeCompare(b.currencyCode));
+  const single = currencyTotals.length === 1 ? currencyTotals[0] : null;
   return {
     transactions,
     total,
     page,
-    totalCredit: totalCredit._sum.originalAmount,
-    totalDebit: totalDebit._sum.originalAmount,
-    incomingTransactions: totalCredit._count._all,
-    outgoingTransactions: totalDebit._count._all,
+    currencyTotals: currencyTotals.map(row => ({ currencyCode: row.currencyCode, credit: row.credit.toFixed(2), debit: row.debit.toFixed(2) })),
+    totalCredit: single?.credit ?? null,
+    totalDebit: single?.debit.negated() ?? null,
+    incomingTransactions: totalCredit.reduce((count, row) => count + row._count._all, 0),
+    outgoingTransactions: totalDebit.reduce((count, row) => count + row._count._all, 0),
     completeTransactions,
     bankAccounts,
     eventOptions,
+    eventCodeChildOptions,
     campaignOptions
   };
 }
@@ -195,7 +235,24 @@ export async function loadTransactionInquiryDetailRecord(transactionId: string) 
     include: {
       suggestedEventCode: { select: eventCodeSelect },
       eventCode: { select: eventCodeSelect },
+      eventCodeChild: { select: { id: true, eventCodeId: true, childCode: true, childName: true, activeFlag: true } },
       eventCampaign: { select: { id: true, campaignName: true, eventCodeId: true, activeFlag: true } },
+      itemSalePurchase: {
+        include: {
+          inventoryMovements: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { createdBy: { select: { id: true, fullName: true } } } },
+          confirmedBy: { select: { id: true, fullName: true } },
+          reversedBy: { select: { id: true, fullName: true } }
+        }
+      },
+      itemSaleFund: {
+        include: {
+          entries: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { createdBy: { select: { id: true, fullName: true } } } },
+          allocations: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: {
+            purchase: { select: { id: true, status: true, quantity: true, totalAmount: true } },
+            createdBy: { select: { id: true, fullName: true } }, reversedBy: { select: { id: true, fullName: true } }
+          } }
+        }
+      },
       memberEventCoverages: { where: { coverageStatus: "ACTIVE", coverageSource: "TRANSACTION" }, select: { subscription: { select: { id: true, memberId: true, referenceNo: true, displayName: true } }, coverageFrom: true, coverageTo: true, unitAmountSnapshot: true, grantedUnits: true, durationMonthsSnapshot: true }, take: 1 },
       memberEventBalanceLedger: { where: { entryType: "PAYMENT" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         select: { entryStatus: true, amountDelta: true, unitAmountSnapshot: true, durationMonthsSnapshot: true,
@@ -295,6 +352,14 @@ export function loadTransactionInquiryEventOption(eventCodeId: string) {
 
 export function loadTransactionInquiryCampaignOption(eventCampaignId: string) {
   return prisma.eventCampaign.findUnique({ where: { id: eventCampaignId }, select: { id: true, campaignName: true } });
+}
+
+export function loadTransactionInquiryChildOption(eventCodeChildId: string) {
+  return prisma.eventCodeChild.findUnique({ where: { id: eventCodeChildId }, select: { id: true, childCode: true, childName: true } });
+}
+
+export function loadChildLabels(ids: string[]) {
+  return ids.length ? prisma.eventCodeChild.findMany({ where: { id: { in: ids } }, select: { id: true, childCode: true, childName: true } }) : Promise.resolve([]);
 }
 
 export function loadCampaignLabels(ids: string[]) {

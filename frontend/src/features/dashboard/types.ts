@@ -62,57 +62,24 @@ export interface DashboardSummary {
     category: string;
     transactionCount: number;
     totalAmount: string;
+    expenseAmount: string;
     events: Array<{
       eventCodeId: string;
       code: string;
       eventName: string;
       transactionCount: number;
       totalAmount: string;
+      expenseAmount: string;
+      children: Array<{
+        eventCodeChildId: string;
+        childCode: string;
+        childName: string;
+        transactionCount: number;
+        totalAmount: string;
+        expenseAmount: string;
+      }>;
     }>;
   }>;
-  memberSummary: {
-    linkedAmount: string;
-    contributingMemberCount: number;
-    linkedTransactionCount: number;
-    linkedIdentityCount: number;
-    unlinkedTransactionCount: number;
-    unlinkedIdentityCount: number;
-    unlinkedObservedAmount: string;
-    unverifiedIdentityCount: number;
-  };
-  topMembers: Array<{
-    memberId: string;
-    memberCode: string;
-    memberName: string;
-    activeFlag: boolean;
-    transactionCount: number;
-    amount: string;
-  }>;
-  memberEventGroups: Array<{
-    category: string;
-    memberCount: number;
-    transactionCount: number;
-    amount: string;
-    events: Array<{
-      eventCodeId: string;
-      eventCode: string;
-      eventName: string;
-      category: string;
-      memberCount: number;
-      transactionCount: number;
-      amount: string;
-    }>;
-  }>;
-  registrationFollowUp: {
-    unverifiedIdentityCount: number;
-    identities: Array<{
-      memberIdentityId: string;
-      accountName: string;
-      firstSeenAt: string;
-      lastSeenAt: string;
-      transactionCount: number;
-    }>;
-  };
   recentActivities: Array<{
     id: string;
     type: DashboardActivityType;

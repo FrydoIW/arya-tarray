@@ -10,6 +10,7 @@ import { DraftReviewSummary } from "./DraftReviewSummary";
 import { DraftTransactionReview } from "./DraftTransactionReview";
 import { DraftStatements } from "./DraftStatements";
 import { DraftWorkspace } from "./DraftWorkspace";
+import { DuplicateReviewPanel } from "./DuplicateReviewPanel";
 import { StatementUploadSummary } from "./StatementUploadSummary";
 import { UploadResultReport } from "./UploadResultReport";
 import { WithdrawDraftModal } from "./WithdrawDraftModal";
@@ -44,7 +45,7 @@ export function StatementUploadScreen() {
               onClick={() => {
                 if (workspace.canExecute) setExecuteOpen(true);
               }}
-              title={workspace.canExecute ? "Submit draft for approval" : "Resolve all required incoming transactions before Execute"}
+              title={workspace.canExecute ? "Submit draft for approval" : "Resolve required transactions and POSSIBLE duplicates before Execute"}
             >
               Execute
             </Button>
@@ -57,12 +58,12 @@ export function StatementUploadScreen() {
 
       <StatementUploadSummary summary={workspace.workspace.summary} />
       <UploadResultReport result={workspace.uploadResult} />
-      <DraftStatements
-        rows={workspace.workspace.drafts}
-        selectedStatementId={workspace.selectedStatementId}
-        loading={workspace.loading}
-        busy={workspace.busy}
-        onOpen={(statementId) => void workspace.selectDraft(statementId)}
+      <DuplicateReviewPanel
+        duplicates={workspace.workspace.duplicates}
+        canResolve={workspace.canEditDraft}
+        busy={workspace.busy || Boolean(workspace.resolvingDuplicateId)}
+        resolvingId={workspace.resolvingDuplicateId}
+        onResolve={(duplicateId, decision, reason) => workspace.resolveDuplicate(duplicateId, decision, reason)}
       />
       <DraftWorkspace
         statement={workspace.workspace.statement}
@@ -73,9 +74,17 @@ export function StatementUploadScreen() {
         onFileSelected={(file, bankAccountId) => void workspace.upload(file, bankAccountId)}
         onWithdraw={() => setWithdrawOpen(true)}
       />
+      <DraftStatements
+        rows={workspace.workspace.drafts}
+        selectedStatementId={workspace.selectedStatementId}
+        loading={workspace.loading}
+        busy={workspace.busy}
+        onOpen={(statementId) => void workspace.selectDraft(statementId)}
+      />
       <DraftTransactionReview
         rows={workspace.filteredTransactions}
         eventCodes={workspace.workspace.eventCodes}
+        eventCodeChildren={workspace.workspace.eventCodeChildren}
         campaigns={workspace.workspace.campaigns}
         search={workspace.search}
         statusFilter={workspace.statusFilter}
@@ -83,7 +92,7 @@ export function StatementUploadScreen() {
         page={workspace.page}
         pageSize={workspace.pageSize}
         loading={workspace.loading}
-        disabled={!workspace.canEditDraft || workspace.busy || Boolean(workspace.savingTransactionId)}
+        disabled={!workspace.canEditDraft || workspace.busy}
         selectedStatementId={workspace.selectedStatementId}
         onSearchChange={workspace.setSearch}
         onStatusFilterChange={workspace.setStatusFilter}
@@ -91,13 +100,16 @@ export function StatementUploadScreen() {
         onPageChange={workspace.setPage}
         onPageSizeChange={workspace.setPageSize}
         onReload={() => void workspace.refresh()}
-        onFinalEventChange={(transactionId, eventCodeId, eventCampaignId) => void workspace.updateFinalEvent(transactionId, eventCodeId, eventCampaignId)}
+        onFinalEventChange={(transactionId, eventCodeId, eventCodeChildId, eventCampaignId) => void workspace.updateFinalEvent(transactionId, eventCodeId, eventCodeChildId ?? null, eventCampaignId ?? null)}
         onRemarkChange={(transactionId, remark) => void workspace.updateRemark(transactionId, remark)}
+        onSenderNameChange={(transactionId, senderName) => workspace.updateSenderName(transactionId, senderName)}
+        onDonorChange={(transactionId, memberId) => workspace.updateDonor(transactionId, memberId)}
+        onItemSaleQuantityChange={(transactionId, quantity) => workspace.updateItemSaleQuantity(transactionId, quantity)}
       />
       <DraftReviewSummary
         resolved={workspace.resolvedTransactions}
         needsReview={workspace.needsReview}
-        relevantIncoming={workspace.relevantIncoming}
+        relevantTransactions={workspace.relevantTransactions}
         canExecute={workspace.canExecute}
         lifecycleEditable={!workspace.workspace.statement || workspace.workspace.statement.status === "RAW"}
       />

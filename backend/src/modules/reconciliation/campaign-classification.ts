@@ -4,10 +4,20 @@ export type CampaignEvent = { id: string; eventType: string; activeFlag: boolean
 export type CampaignOption = {
   id: string;
   eventCodeId: string;
+  eventCodeChildId: string | null;
   activeFlag: boolean;
   startDate: Date | null;
   endDate: Date | null;
 };
+
+export function campaignChildId(campaign: CampaignOption | null, selectedChildId: string | null) {
+  if (!campaign) return selectedChildId;
+  if (campaign.eventCodeChildId && selectedChildId && campaign.eventCodeChildId !== selectedChildId)
+    throw new HttpError(400, "Selected Child does not belong to the Campaign");
+  if (!campaign.eventCodeChildId && selectedChildId)
+    throw new HttpError(400, "This Campaign belongs to its parent Event Code");
+  return campaign.eventCodeChildId;
+}
 
 export type CampaignEligibilityInput = {
   eventCode: CampaignEvent | null;

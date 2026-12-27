@@ -47,10 +47,24 @@ export function TransactionPreview({ items, totalTransactions }: TransactionPrev
         : "—"
     },
     {
+      key: "eventCodeChild",
+      header: "Child",
+      minWidth: "150px",
+      render: (row) => row.eventCodeChild
+        ? <div className={styles.eventCell}><strong>{row.eventCodeChild.childName}</strong><small>{row.eventCodeChild.childCode}</small></div>
+        : "—"
+    },
+    {
       key: "campaign",
       header: "Campaign",
       minWidth: "180px",
       render: (row) => row.campaign?.campaignName ?? "—"
+    },
+    {
+      key: "itemSale",
+      header: "Item sale",
+      minWidth: "190px",
+      render: (row) => row.itemSale ? <div className={styles.eventCell}><strong>{row.itemSale.quantity} × {formatMoney(row.itemSale.unitPrice)}</strong><small>{formatMoney(row.itemSale.totalAmount)} · {row.itemSale.status}{row.itemSale.resolutionReason ? ` · ${row.itemSale.resolutionReason}` : ""}</small></div> : "—"
     },
     {
       key: "sponsorship",
@@ -87,7 +101,7 @@ export function TransactionPreview({ items, totalTransactions }: TransactionPrev
           title: "No transactions available",
           description: "This statement does not currently have transaction rows to preview."
         }}
-        minWidth="1120px"
+        minWidth="1270px"
       />
     </section>
   );

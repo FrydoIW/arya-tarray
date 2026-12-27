@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { clearSession, getToken } from "@/lib/api";
-import { getCurrentUser } from "@/features/auth/api/auth.api";
+import { ApiRequestError, clearSession, removeLegacySession } from "@/lib/api";
+import { getCurrentUser, logout as endSession } from "@/features/auth/api/auth.api";
 import type { User } from "@/features/auth/types";
 import { AuthSessionProvider } from "@/features/auth/context/AuthSessionContext";
 import { getNavigationByPathname } from "@/config/navigation";
@@ -14,31 +14,38 @@ import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { useWorkspaceTabs } from "./useWorkspaceTabs";
+import { Button } from "../ui/Button";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [sessionCheckFailed, setSessionCheckFailed] = useState(false);
+  const [sessionAttempt, setSessionAttempt] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const prefetchedRoutes = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!getToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    getCurrentUser()
+    removeLegacySession();
+    const controller = new AbortController();
+    getCurrentUser(controller.signal)
       .then((nextUser) => {
+        if (controller.signal.aborted) return;
         setWorkspaceCacheSession(nextUser.id);
         setUser(nextUser);
       })
-      .catch(() => {
-        clearSession();
-        router.replace("/login");
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiRequestError && error.status === 401) {
+          clearSession();
+          router.replace("/login");
+          return;
+        }
+        setSessionCheckFailed(true);
       });
-  }, [router]);
+    return () => controller.abort();
+  }, [router, sessionAttempt]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -82,14 +89,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [router, workspaceTabs.tabs]);
 
-  function logout() {
-    clearSession();
-    router.replace("/login");
+  async function logout() {
+    try {
+      await endSession();
+      clearSession();
+      router.replace("/login");
+    } catch {
+      // The shared request handler shows the error and allows retrying logout.
+    }
   }
 
   function closeWorkspaceTab(route: string) {
     const nextRoute = workspaceTabs.closeTab(route);
     if (nextRoute) router.push(nextRoute);
+  }
+
+  if (sessionCheckFailed) {
+    return (
+      <main id="main-content" className="ui-empty-state">
+        <p>Could not check your session.</p>
+        <Button type="button" onClick={() => {
+          setSessionCheckFailed(false);
+          setSessionAttempt((attempt) => attempt + 1);
+        }}>Retry</Button>
+      </main>
+    );
   }
 
   if (!user) return <ScreenLoader />;

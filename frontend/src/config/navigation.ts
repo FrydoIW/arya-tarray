@@ -56,6 +56,20 @@ export const navigation: NavigationGroup[] = [
         icon: CircleGauge,
         href: "/monitoring/campaign",
         enabled: true
+      },
+      {
+        menuCode: "MONITORING_STANDARD",
+        label: "Standard Monitoring",
+        icon: CircleGauge,
+        href: "/monitoring/standard",
+        enabled: true
+      },
+      {
+        menuCode: "MONITORING_ITEM_SALE",
+        label: "Item Sale Monitoring",
+        icon: CircleGauge,
+        href: "/monitoring/item-sale",
+        enabled: true
       }
     ]
   },

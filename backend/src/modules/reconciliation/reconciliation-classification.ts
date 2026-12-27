@@ -21,7 +21,6 @@ function normalizeType(value: string | null) {
 
 export function isEligibleIncomingTransaction(source: ClassificationSource) {
   if (source.direction !== "CR" || source.amountCents <= 0n) return false;
-  if (source.amountCents % 100n !== 0n) return false;
   return !NON_CLASSIFICATION_CREDIT_TYPES.has(normalizeType(source.transactionType));
 }
 
@@ -48,4 +47,22 @@ export function storedTransactionRequiresClassification(input: {
     transactionType: input.transactionType,
     amountCents
   });
+}
+
+/** Expense classification is financial attribution only; it never enrolls a member or sells an item. */
+export function storedTransactionIsExpense(input: {
+  transactionType: string | null;
+  originalAmount: { toString(): string };
+}) {
+  const amountCents = decimalStringToCents(input.originalAmount.toString());
+  return amountCents < 0n && directionFromStoredTransactionType(input.transactionType) !== "CR";
+}
+
+export function storedTransactionNeedsFinalEvent(input: {
+  transactionType: string | null;
+  originalAmount: { toString(): string };
+}) {
+  // Debit can be a valid bank expense without a known Event Code. Keep it
+  // visible as unallocated expense until the operator classifies it.
+  return storedTransactionRequiresClassification(input);
 }

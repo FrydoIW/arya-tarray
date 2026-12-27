@@ -8,7 +8,7 @@ import {
   loadEditIncomeDetailRecord,
   loadEditIncomeWorkspaceRecords
 } from "./edit-income.repository.js";
-import { storedTransactionRequiresClassification } from "../reconciliation-classification.js";
+import { storedTransactionNeedsFinalEvent } from "../reconciliation-classification.js";
 import { timeBasedPaymentPreview } from "../../member/time-based/time-based-preview.js";
 
 function decimalToString(value: { toString(): string }) {
@@ -110,6 +110,15 @@ export async function getEditIncomeDetail(statementId: string) {
       endDate: item.endDate?.toISOString().slice(0, 10) ?? null,
       activeFlag: item.activeFlag
     })),
+    eventCodeChildren: records.eventCodeChildren.map((item) => ({
+      id: item.id, eventCodeId: item.eventCodeId, childCode: item.childCode, childName: item.childName,
+      displayOrder: item.displayOrder, activeFlag: item.activeFlag,
+      unitAmount: item.unitAmount?.toString() ?? null,
+      durationMonths: item.durationMonths
+      ,itemSaleUnitPrice: item.itemSaleConfig?.unitPrice.toString() ?? null
+      ,itemSaleStockOnHand: item.itemSaleConfig?.stockOnHand ?? null
+      ,itemSaleVersion: item.itemSaleConfig?.version ?? null
+    })),
     transactions: statement.transactions.map((transaction) => ({
       id: transaction.id,
       rowNo: transaction.rowNo ?? 0,
@@ -122,15 +131,25 @@ export async function getEditIncomeDetail(statementId: string) {
       suffixCode: transaction.suffixCode,
       suggestedEventCodeId: transaction.suggestedEventCodeId,
       eventCodeId: transaction.eventCodeId,
+      eventCodeChildId: transaction.eventCodeChildId,
       eventCampaignId: transaction.eventCampaignId,
       baseAmount: transaction.baseAmount ? decimalToString(transaction.baseAmount) : null,
       sponsorship: timeBasedPaymentPreview(transaction),
+      itemSale: transaction.itemSalePurchase ? {
+        id: transaction.itemSalePurchase.id,
+        quantity: transaction.itemSalePurchase.quantity,
+        unitPrice: transaction.itemSalePurchase.unitPriceSnapshot.toString(),
+        totalAmount: transaction.itemSalePurchase.totalAmount.toString(),
+        paymentAmount: transaction.itemSalePurchase.paymentAmountSnapshot?.toString() ?? null,
+        status: transaction.itemSalePurchase.status,
+        resolutionReason: transaction.itemSalePurchase.resolutionReason
+      } : null,
       remark: transaction.remark,
       sourceType: transaction.sourceType,
       correctionReason: transaction.correctionReason,
       reconciliationExcludedAt: transaction.reconciliationExcludedAt,
       reconciliationExclusionReason: transaction.reconciliationExclusionReason,
-      requiresClassification: storedTransactionRequiresClassification(transaction)
+      requiresClassification: storedTransactionNeedsFinalEvent(transaction)
     })),
     approvalHistory: statement.approval.history.map((item) => ({
       id: item.id,

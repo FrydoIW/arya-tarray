@@ -13,18 +13,18 @@ if (path.resolve(process.cwd()) !== root) {
 }
 
 const rootFiles = new Set([
-  ".gitignore", "AGENTS.md", "README.md", "ARCHITECTURE.md", "DATABASE.md",
-  "TESTING.md", "SECURITY.md", "DEPLOYMENT.md", "BACKUP_RESTORE.md",
-  "SOURCE_HANDOFF.md", "VALIDATION.md", "package.json", "package-lock.json",
-  "backend/.env.example", "backend/API.md", "backend/package.json",
+  ".gitignore", "package.json", "package-lock.json",
+  "backend/.env.example", "backend/package.json",
   "backend/tsconfig.json", "backend/prisma/schema.prisma", "backend/prisma/seed.ts",
-  "backend/prisma/README.md", "backend/prisma/bootstrap-admin.sql", "frontend/.env.example",
+  "backend/prisma/bootstrap-admin.sql", "frontend/.env.example",
   "frontend/next-env.d.ts", "frontend/next.config.ts", "frontend/package.json",
-  "frontend/tsconfig.json", "scripts/package-source.mjs"
+  "frontend/tsconfig.json", "scripts/package-source.mjs",
+  "scripts/desktop-dev.mjs", "scripts/desktop-build.mjs",
+  "docs/STATEMENT_UPLOAD_BCA_CSV.txt"
 ]);
 const approvedDirs = [
-  ".github/workflows/", "backend/src/", "backend/tests/", "backend/scripts/",
-  "frontend/src/", "frontend/public/", "docs/"
+  ".github/workflows/", "backend/src/", "backend/scripts/", "backend/tests/",
+  "backend/prisma/migrations/", "frontend/src/", "frontend/public/", "desktop/"
 ];
 const forbiddenSegments = new Set([
   ".git", ".agents", ".playwright-mcp", ".idea", ".vscode", "node_modules",
@@ -53,6 +53,10 @@ function forbidden(relative) {
 }
 
 function approved(relative) {
+  // Local-only Markdown documentation is part of the financial handoff package.
+  if (!relative.includes("/") && relative.endsWith(".md")) return true;
+  if (/^docs\/[^/]+\.md$/.test(relative)) return true;
+  if (relative === "backend/API.md") return true;
   return rootFiles.has(relative) || approvedDirs.some(prefix => relative.startsWith(prefix));
 }
 
@@ -72,10 +76,28 @@ async function walkApprovedDirectory(relativeDir, output) {
   }
 }
 
+async function localMarkdownCandidates() {
+  // Include local Markdown when available. A clean Git checkout can also be packaged.
+  const output = [];
+  const roots = [["", "."], ["docs", "docs"], ["backend", "backend"]];
+  for (const [prefix, dir] of roots) {
+    try {
+      for (const entry of await fs.readdir(path.join(root, dir), { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+        const relative = normalize(prefix ? `${prefix}/${entry.name}` : entry.name);
+        if (prefix === "backend" && entry.name !== "API.md") continue;
+        if (!forbidden(relative)) output.push(relative);
+      }
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  return output;
+}
+
 async function repositoryCandidates() {
+  const markdown = await localMarkdownCandidates();
   const result = run("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { encoding: "buffer" });
   if (!result.error && result.status === 0) {
-    const listed = [...new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(normalize))];
+    const listed = [...new Set([...result.stdout.toString("utf8").split("\0").filter(Boolean).map(normalize), ...markdown])];
     const existing = [];
     for (const relative of listed) {
       try {
@@ -88,7 +110,7 @@ async function repositoryCandidates() {
     return existing.sort();
   }
   // A source export may lack .git. Walk only the named source roots, never the checkout at large.
-  const output = new Set();
+  const output = new Set(markdown);
   for (const relative of rootFiles) {
     try { if ((await fs.lstat(path.join(root, relative))).isFile()) output.add(relative); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -103,18 +125,20 @@ async function repositoryCandidates() {
 function assertRequired(manifest) {
   const files = new Set(manifest);
   const required = [
-    "README.md", "ARCHITECTURE.md", "DATABASE.md", "TESTING.md", "SECURITY.md",
-    "DEPLOYMENT.md", "BACKUP_RESTORE.md", "SOURCE_HANDOFF.md", "package.json",
-    "package-lock.json", ".github/workflows/ci.yml", "backend/package.json",
-    "frontend/package.json", "backend/.env.example", "frontend/.env.example",
+    "package.json", "package-lock.json", ".github/workflows/ci.yml",
+    "backend/package.json", "frontend/package.json",
+    "backend/.env.example", "frontend/.env.example",
     "backend/prisma/schema.prisma", "backend/prisma/seed.ts",
-    "backend/prisma/README.md", "backend/prisma/bootstrap-admin.sql",
+    "backend/prisma/bootstrap-admin.sql",
+    "backend/prisma/migrations/migration_lock.toml",
+    "backend/prisma/migrations/20261124000000_remastered_v1_reconstructed_baseline/migration.sql",
+    "desktop/main.cjs", "scripts/desktop-dev.mjs", "scripts/desktop-build.mjs",
     "scripts/package-source.mjs"
   ];
   for (const relative of required) {
     if (!files.has(relative)) throw new Error(`Required source is missing from staging: ${relative}`);
   }
-  for (const prefix of ["frontend/src/", "frontend/public/", "backend/src/", "backend/tests/"]) {
+  for (const prefix of ["frontend/src/", "frontend/public/", "backend/src/", "backend/scripts/", "backend/tests/"]) {
     if (!manifest.some(relative => relative.startsWith(prefix))) throw new Error(`Required source directory is empty: ${prefix}`);
   }
 }

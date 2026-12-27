@@ -34,9 +34,10 @@ export const transactionInquiryWorkspaceQuerySchema = z.object({
   month: monthSchema.optional(),
   date: dateSchema.optional(),
   search: z.string().trim().max(150).optional().default(""),
-  status: statusSchema.optional().default("ALL"),
+  status: statusSchema.optional().default("FINALIZED"),
   bankAccountId: optionalUuidSchema,
   finalEventId: optionalUuidSchema,
+  eventCodeChildId: optionalUuidSchema,
   eventCampaignId: optionalUuidSchema,
   memberId: optionalUuidSchema,
   memberLinkStatus: memberLinkStatusSchema.optional().default("ALL"),
@@ -49,9 +50,10 @@ export const transactionInquiryReportQuerySchema = z.object({
   month: monthSchema.optional(),
   date: dateSchema.optional(),
   search: z.string().trim().max(150).optional().default(""),
-  status: statusSchema.optional().default("ALL"),
+  status: statusSchema.optional().default("FINALIZED"),
   bankAccountId: optionalUuidSchema,
   finalEventId: optionalUuidSchema,
+  eventCodeChildId: optionalUuidSchema,
   eventCampaignId: optionalUuidSchema,
   memberId: optionalUuidSchema,
   memberLinkStatus: memberLinkStatusSchema.optional().default("ALL"),
@@ -68,6 +70,17 @@ export const transactionInquiryReportQuerySchema = z.object({
     });
   }
 });
+
+export const financialIntegrityQuerySchema = z.object({
+  periodMode: periodModeSchema.optional(),
+  month: monthSchema.optional(),
+  date: dateSchema.optional(),
+  bankAccountId: optionalUuidSchema,
+  page: z.coerce.number().int().min(1).optional().default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).optional().default(25),
+  transferPage: z.coerce.number().int().min(1).optional().default(1)
+}).superRefine(validatePeriod);
+export type FinancialIntegrityQuery = Omit<z.infer<typeof financialIntegrityQuerySchema>, "transferPage"> & { transferPage?: number };
 
 export const transactionInquiryParamsSchema = z.object({
   transactionId: z.string().uuid()

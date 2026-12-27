@@ -45,10 +45,9 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
   return (
     <CollapsibleSection
       className="ui-card"
-      title="Selected Draft Workspace"
-      description="Upload a new BCA workbook or inspect the RAW statement selected from Draft Statements."
+      title="Upload Draft"
+      description="Unggah rekening koran BCA baru atau lanjutkan draft yang sudah ada."
       summary={statement ? getStatementStatusLabel(statement.status) : "No draft selected"}
-      defaultExpanded={false}
       headerActions={statement?.status === "RAW" ? (
         <Button
           type="button"
@@ -64,7 +63,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
     >
       <div className={styles.workspaceCard}>
       {!statement ? (
-        <div className={styles.selectionNotice}>No draft selected. Select a statement draft above to continue.</div>
+        <div className={styles.selectionNotice}>Belum ada draft dipilih. Unggah file baru atau pilih draft dari Draft Statements di bawah.</div>
       ) : null}
       {statement?.overlaps?.length ? (
         <div className={styles.overlapNotice}>
@@ -107,7 +106,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
           <input
             ref={inputRef}
             type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            accept=".csv,.xlsx"
             hidden
             disabled={uploadDisabled}
             onChange={(event) => {
@@ -141,7 +140,7 @@ export function DraftWorkspace({ statement, bankAccounts, uploadDisabled, upload
               {uploading ? "Uploading & parsing..." : "Upload Statement"}
             </Button>
           </div>
-          <span className={styles.uploadHelp}>Supported format: .xlsx · Max file size: 50MB</span>
+          <span className={styles.uploadHelp}>BCA CSV recommended · XLSX also supported · Max file size: 10 MB</span>
         </div>
       </div>
       </div>

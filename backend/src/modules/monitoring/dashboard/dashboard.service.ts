@@ -2,9 +2,9 @@ import { currentBusinessDayValue, currentBusinessMonthValue } from "../../../lib
 import { HttpError } from "../../../lib/http.js";
 import { centsToDecimal } from "../../../lib/money.js";
 import { formatPeriodLabel, resolvePeriod } from "../../../lib/period.js";
-import { storedTransactionRequiresClassification } from "../../reconciliation/reconciliation-classification.js";
+import { storedTransactionNeedsFinalEvent, storedTransactionRequiresClassification } from "../../reconciliation/reconciliation-classification.js";
+import { storedChildNeedsAttention } from "../../reconciliation/event-child-classification.js";
 import {
-  loadDashboardMemberRecords,
   loadDashboardPeriodSummary,
   loadDashboardRecentActivityCandidates,
   loadDashboardTrendMonth,
@@ -13,7 +13,6 @@ import {
   type DashboardPeriodRange
 } from "./dashboard.repository.js";
 import type { DashboardWorkspaceQuery } from "./dashboard.schema.js";
-import { isRegistrationFollowUpIdentity, summarizeDashboardMemberDonations } from "./dashboard-member.domain.js";
 
 const TREND_MONTHS = 6;
 const RECENT_ACTIVITY_LIMIT = 6;
@@ -81,9 +80,25 @@ function summarizeTransactionStatus(records: Awaited<ReturnType<typeof loadDashb
   const raw = statusCount(records.transactionStatusGroups, "RAW");
   const pendingApproval = statusCount(records.transactionStatusGroups, "CHECK");
   const complete = statusCount(records.transactionStatusGroups, "FINALIZED");
+  const childrenByParent = new Map<string, typeof records.rawChildren>();
+  for (const child of records.rawChildren) {
+    const group = childrenByParent.get(child.eventCodeId) ?? [];
+    group.push(child);
+    childrenByParent.set(child.eventCodeId, group);
+  }
   const needsReview = records.rawTransactions.filter((transaction) =>
-    storedTransactionRequiresClassification(transaction) && (!transaction.eventCodeId || (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
-  ).length;
+    storedTransactionNeedsFinalEvent(transaction) && (!transaction.eventCodeId || (storedTransactionRequiresClassification(transaction) && transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId))
+  ).length + records.rawTransactions.filter((transaction) => {
+    if (!storedTransactionRequiresClassification(transaction) || !transaction.eventCodeId) return false;
+    if (transaction.eventCode?.eventType === "CAMPAIGN" && !transaction.eventCampaignId) return false;
+    return storedChildNeedsAttention({
+      requiresClassification: true,
+      eventCodeId: transaction.eventCodeId,
+      childId: transaction.eventCodeChildId,
+      child: transaction.eventCodeChild,
+      children: childrenByParent.get(transaction.eventCodeId) ?? []
+    });
+  }).length;
   const draft = Math.max(0, raw - needsReview);
 
   return {
@@ -179,7 +194,7 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
     : monthRange(previousMonth);
   const trendMonths = Array.from({ length: TREND_MONTHS }, (_, index) => shiftMonth(period.month, index - (TREND_MONTHS - 1)));
 
-  const [viewer, current, previous, trendRecords, topEventsRecords, recentCandidates, memberRecords] = await Promise.all([
+  const [viewer, current, previous, trendRecords, topEventsRecords, recentCandidates] = await Promise.all([
     loadDashboardViewer(userId),
     loadDashboardPeriodSummary(currentRange),
     loadDashboardPeriodSummary(previousRange),
@@ -188,49 +203,105 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
       record: await loadDashboardTrendMonth(monthRange(trendMonth))
     }))),
     loadTopFinalEvents(currentRange),
-    loadDashboardRecentActivityCandidates(),
-    loadDashboardMemberRecords(currentRange)
+    loadDashboardRecentActivityCandidates()
   ]);
 
   if (!viewer) throw new HttpError(401, "Current user is no longer available");
 
   const eventCodeById = new Map(topEventsRecords.eventCodes.map((event) => [event.id, event]));
+  const childGroupsByEventId = new Map<string, Array<{ eventCodeChildId: string; transactionCount: number; amountCents: bigint }>>();
+  for (const childGroup of topEventsRecords.childGroups) {
+    if (!childGroup.eventCodeChildId) continue;
+    const child = topEventsRecords.children.find((item) => item.id === childGroup.eventCodeChildId);
+    if (!child) continue;
+    const rows = childGroupsByEventId.get(child.eventCodeId) ?? [];
+    rows.push({
+      eventCodeChildId: child.id,
+      transactionCount: childGroup._count._all,
+      amountCents: decimalToCents(childGroup._sum.originalAmount)
+    });
+    childGroupsByEventId.set(child.eventCodeId, rows);
+  }
+  const expenseByEventId = new Map(topEventsRecords.expenseGroups.flatMap((group) => {
+    if (!group.eventCodeId) return [];
+    const cents = decimalToCents(group._sum.originalAmount);
+    return [[group.eventCodeId, { count: group._count._all, cents: cents < 0n ? -cents : cents }] as const];
+  }));
+  const childExpenseById = new Map(topEventsRecords.childExpenseGroups.flatMap((group) => {
+    if (!group.eventCodeChildId) return [];
+    const cents = decimalToCents(group._sum.originalAmount);
+    return [[group.eventCodeChildId, { count: group._count._all, cents: cents < 0n ? -cents : cents }] as const];
+  }));
+  const incomeByEventId = new Map(topEventsRecords.groups.flatMap((group) =>
+    group.eventCodeId ? [[group.eventCodeId, group] as const] : []
+  ));
   const currentIncoming = decimalToCents(current.incomingAmount);
   const previousIncoming = decimalToCents(previous.incomingAmount);
   const currentOutgoing = decimalToCents(current.outgoingAmount);
   const previousOutgoing = decimalToCents(previous.outgoingAmount);
-  const memberAnalytics = summarizeDashboardMemberDonations(memberRecords.donationGroups, memberRecords.identities, memberRecords.eventCodes);
-  const followUpCounts = new Map(memberRecords.followUpTransactionGroups.flatMap(group =>
-    group.memberIdentityId ? [[group.memberIdentityId, group._count._all] as const] : []
-  ));
+
   const eventGroupsByCategory = new Map<string, {
     category: string;
     transactionCount: number;
     totalAmountCents: bigint;
-    events: Array<{ eventCodeId: string; code: string; eventName: string; transactionCount: number; totalAmount: string; amountCents: bigint }>;
+    expenseAmountCents: bigint;
+    events: Array<{
+      eventCodeId: string;
+      code: string;
+      eventName: string;
+      transactionCount: number;
+      totalAmount: string;
+      expenseAmount: string;
+      amountCents: bigint;
+      expenseCents: bigint;
+      children: Array<{ eventCodeChildId: string; childCode: string; childName: string; transactionCount: number; totalAmount: string; expenseAmount: string }>;
+    }>;
   }>();
 
-  for (const group of topEventsRecords.groups) {
-    if (!group.eventCodeId) continue;
-    const event = eventCodeById.get(group.eventCodeId);
-    if (!event) continue;
+  for (const event of topEventsRecords.eventCodes) {
+    const income = incomeByEventId.get(event.id);
+    const expense = expenseByEventId.get(event.id) ?? { count: 0, cents: 0n };
     const category = event.category?.trim() || "Uncategorized";
-    const amountCents = decimalToCents(group._sum.originalAmount);
+    const amountCents = decimalToCents(income?._sum.originalAmount);
     const currentGroup = eventGroupsByCategory.get(category) ?? {
       category,
       transactionCount: 0,
       totalAmountCents: 0n,
+      expenseAmountCents: 0n,
       events: []
     };
-    currentGroup.transactionCount += group._count._all;
+    const transactionCount = (income?._count._all ?? 0) + expense.count;
+    currentGroup.transactionCount += transactionCount;
     currentGroup.totalAmountCents += amountCents;
+    currentGroup.expenseAmountCents += expense.cents;
+    const childIncome = new Map((childGroupsByEventId.get(event.id) ?? []).map((child) => [child.eventCodeChildId, child]));
+    const childIds = new Set([
+      ...childIncome.keys(),
+      ...topEventsRecords.children.filter((child) => child.eventCodeId === event.id && childExpenseById.has(child.id)).map((child) => child.id)
+    ]);
+    const childRows = [...childIds].map((childId) => {
+      const label = topEventsRecords.children.find((item) => item.id === childId);
+      const incomeChild = childIncome.get(childId);
+      const expenseChild = childExpenseById.get(childId);
+      return {
+        eventCodeChildId: childId,
+        childCode: label?.childCode ?? "?",
+        childName: label?.childName ?? "Unknown Child",
+        transactionCount: (incomeChild?.transactionCount ?? 0) + (expenseChild?.count ?? 0),
+        totalAmount: centsToDecimal(incomeChild?.amountCents ?? 0n),
+        expenseAmount: centsToDecimal(expenseChild?.cents ?? 0n)
+      };
+    }).sort((left, right) => left.childCode.localeCompare(right.childCode));
     currentGroup.events.push({
       eventCodeId: event.id,
       code: event.code,
       eventName: event.eventName,
-      transactionCount: group._count._all,
+      transactionCount,
       totalAmount: centsToDecimal(amountCents),
-      amountCents
+      expenseAmount: centsToDecimal(expense.cents),
+      amountCents,
+      expenseCents: expense.cents,
+      children: childRows
     });
     eventGroupsByCategory.set(category, currentGroup);
   }
@@ -287,34 +358,13 @@ export async function getDashboardWorkspace(input: DashboardWorkspaceQuery, user
         category: group.category,
         transactionCount: group.transactionCount,
         totalAmount: centsToDecimal(group.totalAmountCents),
+        expenseAmount: centsToDecimal(group.expenseAmountCents),
         events: group.events
           .sort((left, right) => right.amountCents === left.amountCents
             ? left.code.localeCompare(right.code)
             : right.amountCents > left.amountCents ? 1 : -1)
-          .map(({ amountCents: _amountCents, ...event }) => event)
+          .map(({ amountCents: _amountCents, expenseCents: _expenseCents, ...event }) => event)
       })),
-    memberSummary: {
-      linkedAmount: memberAnalytics.linkedAmount,
-      contributingMemberCount: memberAnalytics.contributingMemberCount,
-      linkedTransactionCount: memberAnalytics.linkedTransactionCount,
-      linkedIdentityCount: memberAnalytics.linkedIdentityCount,
-      unlinkedTransactionCount: memberAnalytics.unlinkedTransactionCount,
-      unlinkedIdentityCount: memberAnalytics.unlinkedIdentityCount,
-      unlinkedObservedAmount: memberAnalytics.unlinkedObservedAmount,
-      unverifiedIdentityCount: memberRecords.unverifiedIdentityCount
-    },
-    topMembers: memberAnalytics.topMembers,
-    memberEventGroups: memberAnalytics.eventGroups,
-    registrationFollowUp: {
-      unverifiedIdentityCount: memberRecords.unverifiedIdentityCount,
-      identities: memberRecords.followUpIdentities.filter(isRegistrationFollowUpIdentity).map(identity => ({
-        memberIdentityId: identity.id,
-        accountName: identity.accountName,
-        firstSeenAt: identity.firstSeenAt,
-        lastSeenAt: identity.lastSeenAt,
-        transactionCount: followUpCounts.get(identity.id) ?? 0
-      }))
-    },
     recentActivities: mapRecentActivities(recentCandidates),
     lastUpdatedAt: new Date()
   };

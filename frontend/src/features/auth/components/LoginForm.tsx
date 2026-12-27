@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import styles from "../styles/login.module.css";
 
@@ -15,6 +15,9 @@ export function LoginForm({ loading, error, onSubmit }: LoginFormProps) {
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => setReady(true), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,7 +26,7 @@ export function LoginForm({ loading, error, onSubmit }: LoginFormProps) {
   }
 
   return (
-    <form className={styles.form} onSubmit={submit}>
+    <form className={styles.form} method="post" onSubmit={submit}>
       <label className={styles.field}>
         <span className={styles.fieldLabel}>Email</span>
         <div className={styles.inputShell}>
@@ -81,7 +84,7 @@ export function LoginForm({ loading, error, onSubmit }: LoginFormProps) {
         </div>
       ) : null}
 
-      <button className={styles.submitButton} type="submit" disabled={loading}>
+      <button className={styles.submitButton} type="submit" disabled={!ready || loading}>
         <span>{loading ? "Signing in…" : "Sign In"}</span>
         {!loading ? <ArrowRight size={18} aria-hidden="true" /> : null}
       </button>

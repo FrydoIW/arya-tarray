@@ -1,3 +1,4 @@
+import { effectiveSenderName } from "../sender-name.js";
 import { currentBusinessDayValue, currentBusinessMonthValue, formatBusinessDateTime } from "../../../lib/business-time.js";
 import { HttpError } from "../../../lib/http.js";
 import { centsToDecimal } from "../../../lib/money.js";
@@ -7,7 +8,9 @@ import {
   loadReportGeneratedBy,
   loadTransactionInquiryEventOption,
   loadTransactionInquiryCampaignOption,
+  loadTransactionInquiryChildOption,
   loadCampaignLabels,
+  loadChildLabels,
   loadTransactionInquiryMemberOption,
   loadTransactionInquiryMemberOptions,
   loadTransactionInquiryDetailRecord,
@@ -23,7 +26,7 @@ import { resolveTimeBasedUnits } from "../time-based-classification.js";
 
 const REPORT_LIMIT = 20000;
 
-type TransactionInquiryFilterQuery = Pick<TransactionInquiryWorkspaceQuery, "periodMode" | "month" | "date" | "search" | "status" | "bankAccountId" | "finalEventId" | "eventCampaignId" | "memberId" | "memberLinkStatus">;
+type TransactionInquiryFilterQuery = Pick<TransactionInquiryWorkspaceQuery, "periodMode" | "month" | "date" | "search" | "status" | "bankAccountId" | "finalEventId" | "eventCodeChildId" | "eventCampaignId" | "memberId" | "memberLinkStatus">;
 
 function filterFromQuery(input: TransactionInquiryFilterQuery): TransactionInquiryFilter & { periodMode: "MONTH" | "DAY"; month: string; date: string } {
   const periodMode = input.periodMode ?? "MONTH";
@@ -40,6 +43,7 @@ function filterFromQuery(input: TransactionInquiryFilterQuery): TransactionInqui
     status: input.status ?? "ALL",
     bankAccountId: input.bankAccountId,
     finalEventId: input.finalEventId,
+    eventCodeChildId: input.eventCodeChildId,
     eventCampaignId: input.eventCampaignId,
     memberId: input.memberId,
     memberLinkStatus: input.memberLinkStatus ?? "ALL"
@@ -85,14 +89,16 @@ function formatDateTime(value: Date) {
   return formatBusinessDateTime(value, "en-GB");
 }
 
-export function formatIdr(value: string) {
+export function formatReportMoney(value: string, currencyCode: string) {
   const cents = decimalToCents(value);
   const negative = cents < 0n;
   const absolute = negative ? -cents : cents;
   const whole = (absolute / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  const fraction = (absolute % 100n).toString().padStart(2, "0").replace(/0+$/, "");
-  return `${negative ? "-" : ""}Rp${whole}${fraction ? `,${fraction}` : ""}`;
+  const fraction = (absolute % 100n).toString().padStart(2, "0");
+  return `${negative ? "-" : ""}${currencyCode === "IDR" ? "Rp" : currencyCode + " "}${whole},${fraction}`;
 }
+
+export const formatIdr = (value: string) => formatReportMoney(value, "IDR");
 
 function mapTransaction(item: Awaited<ReturnType<typeof loadTransactionInquiryWorkspaceRecords>>["transactions"][number]) {
   const member = resolveCanonicalTransactionMember(item.memberIdentity);
@@ -102,7 +108,8 @@ function mapTransaction(item: Awaited<ReturnType<typeof loadTransactionInquiryWo
     transactionDate: item.transactionDate,
     transactionType: item.transactionType,
     referenceNo: item.referenceNo,
-    senderName: item.senderName,
+    senderName: effectiveSenderName(item),
+    originalSenderName: item.senderName,
     description: item.description,
     originalAmount: decimalToString(item.originalAmount),
     suffixCode: item.suffixCode,
@@ -115,7 +122,26 @@ function mapTransaction(item: Awaited<ReturnType<typeof loadTransactionInquiryWo
     manualAddedAt: item.manualAddedAt,
     suggestedEvent: item.suggestedEventCode,
     finalEvent: item.eventCode,
+    eventCodeChild: item.eventCodeChild
+      ? {
+          id: item.eventCodeChild.id,
+          childCode: item.eventCodeChild.childCode,
+          childName: item.eventCodeChild.childName,
+          activeFlag: item.eventCodeChild.activeFlag
+        }
+      : null,
     eventCampaign: item.eventCampaign,
+    itemSale: item.itemSalePurchase ? {
+      purchaseId: item.itemSalePurchase.id,
+      quantity: item.itemSalePurchase.quantity,
+      unitPrice: decimalToString(item.itemSalePurchase.unitPriceSnapshot),
+      totalAmount: decimalToString(item.itemSalePurchase.totalAmount),
+      paymentAmount: item.itemSalePurchase.paymentAmountSnapshot ? decimalToString(item.itemSalePurchase.paymentAmountSnapshot) : null,
+      status: item.itemSalePurchase.status,
+      resolutionReason: item.itemSalePurchase.resolutionReason,
+      confirmedAt: item.itemSalePurchase.confirmedAt,
+      reversedAt: item.itemSalePurchase.reversedAt
+    } : null,
     memberIdentity: item.memberIdentity ? {
       id: item.memberIdentity.id,
       accountName: item.memberIdentity.accountName,
@@ -144,20 +170,23 @@ export async function getTransactionInquiryWorkspace(input: TransactionInquiryWo
       status: filter.status,
       bankAccountId: filter.bankAccountId ?? null,
       finalEventId: filter.finalEventId ?? null,
+      eventCodeChildId: filter.eventCodeChildId ?? null,
       eventCampaignId: filter.eventCampaignId ?? null,
       memberId: filter.memberId ?? null,
       memberLinkStatus: filter.memberLinkStatus
     },
     summary: {
       totalTransactions: records.total,
-      totalCredit: decimalToString(records.totalCredit),
-      totalDebit: absDecimal(records.totalDebit),
+      totalCredit: records.currencyTotals.length > 1 ? null : decimalToString(records.totalCredit),
+      currencyTotals: records.currencyTotals,
+      totalDebit: records.currencyTotals.length > 1 ? null : absDecimal(records.totalDebit),
       completeTransactions: records.completeTransactions,
       incomingTransactions: records.incomingTransactions,
       outgoingTransactions: records.outgoingTransactions
     },
     bankAccounts: records.bankAccounts,
     eventOptions: records.eventOptions,
+    eventCodeChildOptions: records.eventCodeChildOptions,
     campaignOptions: records.campaignOptions,
     transactions: records.transactions.map(mapTransaction),
     pagination: {
@@ -178,6 +207,8 @@ export async function getTransactionInquiryDetail(transactionId: string) {
   const eventLabels = new Map(eventCodes.map((item) => [item.id, `${item.code} - ${item.eventName}`]));
   const campaignIds = [...new Set(transaction.history.filter((item) => item.fieldName === "event_campaign_id").flatMap((item) => [item.oldValue, item.newValue]).filter((value): value is string => Boolean(value)))];
   const campaignLabels = new Map((await loadCampaignLabels(campaignIds)).map((item) => [item.id, item.campaignName]));
+  const childIds = [...new Set(transaction.history.filter((item) => item.fieldName === "event_code_child_id").flatMap((item) => [item.oldValue, item.newValue]).filter((value): value is string => Boolean(value)))];
+  const childLabels = new Map((await loadChildLabels(childIds)).map((item) => [item.id, `${item.childCode} - ${item.childName}`]));
   const member = resolveCanonicalTransactionMember(transaction.memberIdentity);
   let sponsorship: { unitAmount: string; durationMonths: number; grantedMonths: number; principalAmount: string; paymentCredited: string | null; paymentOnlyRemainder: string; carryBalanceAfterPayment: string | null; allocation: { referenceNo: string | null; displayName: string | null; coverageFrom: Date | null; coverageTo: Date | null } | null } | null = null;
   const relevantPayments = transaction.memberEventBalanceLedger.filter(row => row.subscription.memberId === member?.id
@@ -243,7 +274,8 @@ export async function getTransactionInquiryDetail(transactionId: string) {
       transactionDate: transaction.transactionDate,
       transactionType: transaction.transactionType,
       referenceNo: transaction.referenceNo,
-      senderName: transaction.senderName,
+      senderName: effectiveSenderName(transaction),
+      originalSenderName: transaction.senderName,
       description: transaction.description,
       originalAmount: decimalToString(transaction.originalAmount),
       suffixCode: transaction.suffixCode,
@@ -260,6 +292,14 @@ export async function getTransactionInquiryDetail(transactionId: string) {
       reconciliationExclusionReason: transaction.reconciliationExclusionReason,
       suggestedEvent: transaction.suggestedEventCode,
       finalEvent: transaction.eventCode,
+      eventCodeChild: transaction.eventCodeChild
+        ? {
+            id: transaction.eventCodeChild.id,
+            childCode: transaction.eventCodeChild.childCode,
+            childName: transaction.eventCodeChild.childName,
+            activeFlag: transaction.eventCodeChild.activeFlag
+          }
+        : null,
       eventCampaign: transaction.eventCampaign,
       memberIdentity: transaction.memberIdentity ? {
         id: transaction.memberIdentity.id,
@@ -274,14 +314,58 @@ export async function getTransactionInquiryDetail(transactionId: string) {
         activeFlag: member.activeFlag
       } : null,
       sponsorship
+      ,itemSale: transaction.itemSalePurchase ? {
+        purchaseId: transaction.itemSalePurchase.id,
+        quantity: transaction.itemSalePurchase.quantity,
+        unitPrice: decimalToString(transaction.itemSalePurchase.unitPriceSnapshot),
+        totalAmount: decimalToString(transaction.itemSalePurchase.totalAmount),
+        paymentAmount: transaction.itemSalePurchase.paymentAmountSnapshot ? decimalToString(transaction.itemSalePurchase.paymentAmountSnapshot) : null,
+        walletAppliedAmount: decimalToString(transaction.itemSalePurchase.walletAppliedAmount),
+        status: transaction.itemSalePurchase.status,
+        resolutionReason: transaction.itemSalePurchase.resolutionReason,
+        confirmedAt: transaction.itemSalePurchase.confirmedAt,
+        confirmedBy: transaction.itemSalePurchase.confirmedBy,
+        reversedAt: transaction.itemSalePurchase.reversedAt,
+        reversedBy: transaction.itemSalePurchase.reversedBy,
+        movements: transaction.itemSalePurchase.inventoryMovements.map((movement) => ({
+          id: movement.id,
+          movementType: movement.movementType,
+          quantityDelta: movement.quantityDelta,
+          stockBefore: movement.stockBefore,
+          stockAfter: movement.stockAfter,
+          reason: movement.reason,
+          createdAt: movement.createdAt,
+          createdBy: movement.createdBy
+        }))
+      } : null,
+      itemSaleWallet: transaction.itemSaleFund ? {
+        id: transaction.itemSaleFund.id,
+        status: transaction.itemSaleFund.status,
+        ownershipStatus: transaction.itemSaleFund.ownershipStatus,
+        originalAmount: decimalToString(transaction.itemSaleFund.originalAmount),
+        allocatedSaleAmount: decimalToString(transaction.itemSaleFund.allocatedSaleAmount),
+        otherAllocatedAmount: decimalToString(transaction.itemSaleFund.otherAllocatedAmount),
+        unallocatedAmount: decimalToString(transaction.itemSaleFund.unallocatedAmount),
+        ownerMemberId: transaction.itemSaleFund.ownerMemberId,
+        entries: transaction.itemSaleFund.entries.map(entry => ({
+          id: entry.id, entryType: entry.entryType, amountDelta: decimalToString(entry.amountDelta),
+          balanceAfter: decimalToString(entry.balanceAfter), reason: entry.reason, createdAt: entry.createdAt, createdBy: entry.createdBy
+        })),
+        allocations: transaction.itemSaleFund.allocations.map(allocation => ({
+          id: allocation.id, amount: decimalToString(allocation.amount), status: allocation.status,
+          reason: allocation.reason, createdAt: allocation.createdAt, createdBy: allocation.createdBy,
+          reversedAt: allocation.reversedAt, reversedBy: allocation.reversedBy, reversalReason: allocation.reversalReason,
+          purchase: allocation.purchase ? { ...allocation.purchase, totalAmount: decimalToString(allocation.purchase.totalAmount) } : null
+        }))
+      } : null
     },
     history: transaction.history.map((item) => ({
       id: item.id,
       fieldName: item.fieldName,
       oldValue: item.oldValue,
       newValue: item.newValue,
-      oldValueLabel: item.oldValue ? (item.fieldName === "event_code_id" ? eventLabels.get(item.oldValue) : item.fieldName === "event_campaign_id" ? campaignLabels.get(item.oldValue) : null) ?? item.oldValue : item.oldValue,
-      newValueLabel: item.newValue ? (item.fieldName === "event_code_id" ? eventLabels.get(item.newValue) : item.fieldName === "event_campaign_id" ? campaignLabels.get(item.newValue) : null) ?? item.newValue : item.newValue,
+      oldValueLabel: item.oldValue ? (item.fieldName === "event_code_id" ? eventLabels.get(item.oldValue) : item.fieldName === "event_code_child_id" ? childLabels.get(item.oldValue) : item.fieldName === "event_campaign_id" ? campaignLabels.get(item.oldValue) : null) ?? item.oldValue : item.oldValue,
+      newValueLabel: item.newValue ? (item.fieldName === "event_code_id" ? eventLabels.get(item.newValue) : item.fieldName === "event_code_child_id" ? childLabels.get(item.newValue) : item.fieldName === "event_campaign_id" ? campaignLabels.get(item.newValue) : null) ?? item.newValue : item.newValue,
       remark: item.remark,
       changedAt: item.changedAt,
       changedBy: item.changedBy
@@ -291,10 +375,11 @@ export async function getTransactionInquiryDetail(transactionId: string) {
 
 export async function generateTransactionInquiryReport(input: TransactionInquiryReportQuery, userId: string) {
   const filter = filterFromQuery(input);
-  const [records, generatedBy, selectedEvent, selectedCampaign, selectedMember] = await Promise.all([
+  const [records, generatedBy, selectedEvent, selectedChild, selectedCampaign, selectedMember] = await Promise.all([
     loadTransactionInquiryReportRecords({ filter, limit: REPORT_LIMIT }),
     loadReportGeneratedBy(userId),
     filter.finalEventId ? loadTransactionInquiryEventOption(filter.finalEventId) : Promise.resolve(null),
+    filter.eventCodeChildId ? loadTransactionInquiryChildOption(filter.eventCodeChildId) : Promise.resolve(null),
     filter.eventCampaignId ? loadTransactionInquiryCampaignOption(filter.eventCampaignId) : Promise.resolve(null),
     filter.memberId ? loadTransactionInquiryMemberOption(filter.memberId) : Promise.resolve(null)
   ]);
@@ -302,6 +387,12 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
   if (records.count > REPORT_LIMIT || records.transactions.length > REPORT_LIMIT) {
     throw new HttpError(400, `Report contains more than ${REPORT_LIMIT.toLocaleString("en-US")} transactions. Narrow the filters and try again.`);
   }
+  const currencies = new Set(records.transactions.map(row => row.statementUpload.bankAccount.currencyCode));
+  if (currencies.size > 1) {
+    throw new HttpError(400, "This transaction report spans multiple currencies. Select one bank account or a single-currency period.");
+  }
+  const reportCurrency = [...currencies][0] ?? records.bankAccounts[0]?.currencyCode ?? "IDR";
+  const reportMoney = (value: string) => formatReportMoney(value, reportCurrency);
 
   let totalCredit = 0n;
   let totalDebit = 0n;
@@ -339,13 +430,13 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
       code: item.code,
       eventName: item.eventName,
       transactions: item.transactions,
-      amount: formatIdr(centsToDecimal(item.cents))
+      amount: reportMoney(centsToDecimal(item.cents))
     }));
   classificationRows.push({
     code: "TOTAL",
     eventName: "All incoming classifications",
     transactions: incomingTransactions,
-    amount: formatIdr(centsToDecimal(totalCredit))
+    amount: reportMoney(centsToDecimal(totalCredit))
   });
 
   const bankLabel = filter.bankAccountId
@@ -359,6 +450,7 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
     bankAccountLabel: bankLabel,
     statusLabel: filter.status === "ALL" ? "All Status" : statusLabel(filter.status),
     finalEventLabel: selectedEvent ? `${selectedEvent.code} - ${selectedEvent.eventName}` : "All Final Events",
+    childLabel: selectedChild ? `${selectedChild.childCode} - ${selectedChild.childName}` : (filter.eventCodeChildId ? "Selected Child" : "All Children"),
     campaignLabel: selectedCampaign?.campaignName ?? (filter.eventCampaignId ? "Selected Campaign" : "All Campaigns"),
     memberLabel: selectedMember
       ? `${selectedMember.memberCode} - ${selectedMember.memberName}${selectedMember.activeFlag ? "" : " (Inactive)"}`
@@ -369,9 +461,9 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
     generatedAt: formatDateTime(new Date()),
     summary: {
       totalTransactions: records.transactions.length,
-      totalCredit: formatIdr(centsToDecimal(totalCredit)),
-      totalDebit: formatIdr(centsToDecimal(totalDebit)),
-      netMovement: formatIdr(centsToDecimal(totalCredit - totalDebit)),
+      totalCredit: reportMoney(centsToDecimal(totalCredit)),
+      totalDebit: reportMoney(centsToDecimal(totalDebit)),
+      netMovement: reportMoney(centsToDecimal(totalCredit - totalDebit)),
       incomingTransactions,
       outgoingTransactions,
       completeTransactions
@@ -379,17 +471,19 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
     classifications: classificationRows,
     transactions: records.transactions.map((transaction) => {
       const member = resolveCanonicalTransactionMember(transaction.memberIdentity);
+      const child = transaction.eventCodeChild
+        ? `${transaction.eventCodeChild.childCode} - ${transaction.eventCodeChild.childName}`
+        : null;
       return {
         date: formatDate(transaction.transactionDate),
-        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${transaction.description ?? transaction.senderName ?? "-"}`,
+        description: `${transaction.sourceType === "MANUAL" ? "[MANUAL] " : ""}${[transaction.description, effectiveSenderName(transaction)].filter(Boolean).join(" · ") || "-"}${transaction.itemSalePurchase ? ` [ITEM_SALE ${transaction.itemSalePurchase.quantity} x ${reportMoney(transaction.itemSalePurchase.unitPriceSnapshot.toString())}; ${transaction.itemSalePurchase.status}]` : ""}${transaction.remark && decimalToCents(transaction.originalAmount) < 0n ? ` · Expense remark: ${transaction.remark}` : ""}`,
         referenceNo: transaction.referenceNo ?? "-",
         type: decimalToCents(transaction.originalAmount) >= 0n ? "Incoming" : "Outgoing",
-        amount: formatIdr(absDecimal(transaction.originalAmount)),
-        finalEvent: decimalToCents(transaction.originalAmount) < 0n
-          ? "Outgoing"
-          : transaction.eventCode ? `${transaction.eventCode.code} - ${transaction.eventCode.eventName}` : "N/A",
+        amount: reportMoney(absDecimal(transaction.originalAmount)),
+        finalEvent: transaction.eventCode ? `${transaction.eventCode.code} - ${transaction.eventCode.eventName}${child ? ` / ${child}` : ""}` : "N/A",
         campaign: transaction.eventCampaign?.campaignName ?? "—",
-        member: member ? `${member.memberCode} - ${member.memberName}${member.activeFlag ? "" : " (Inactive)"}` : "Belum Terhubung",
+        memberCode: member?.memberCode,
+        member: member ? `${member.memberName}${member.activeFlag ? "" : " (Inactive)"}` : "Belum Terhubung",
         status: statusLabel(transaction.status)
       };
     }),
@@ -400,7 +494,7 @@ export async function generateTransactionInquiryReport(input: TransactionInquiry
 
   return {
     buffer: pdf,
-    fileName: `transaction-inquiry-${filter.periodMode === "DAY" ? filter.date : filter.month}.pdf`
+    fileName: `Arya-Tarray-Transaction-Activity-${filter.periodMode === "DAY" ? filter.date : filter.month}.pdf`
   };
 }
 

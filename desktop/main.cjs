@@ -2,9 +2,11 @@ const { app, BrowserWindow, dialog } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { createInterface } = require("node:readline");
 
 const FRONTEND_URL = "http://127.0.0.1:3000";
 const BACKEND_URL = "http://127.0.0.1:4000/health";
+const MAX_BACKEND_LOG_BYTES = 2 * 1024 * 1024;
 const children = [];
 let quitting = false;
 
@@ -17,7 +19,29 @@ function stopChild(child) {
   }
 }
 
-function startNode(entry, cwd, extraEnv = {}) {
+function saveBackendLog(stdout, logDir) {
+  const stream = createInterface({ input: stdout, crlfDelay: Infinity });
+  const file = path.join(logDir, "backend.log");
+  stream.on("line", line => {
+    if (!line.startsWith("{")) return;
+    let entry;
+    try { entry = JSON.parse(line); } catch { return; }
+    if (entry.service?.name !== "arya-tarray-backend" || typeof entry["@timestamp"] !== "string") return;
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+      const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+      if (size + Buffer.byteLength(line) + 1 > MAX_BACKEND_LOG_BYTES && size > 0) {
+        fs.renameSync(file, file + ".1");
+      }
+      fs.appendFileSync(file, line + "\n", "utf8");
+    } catch (error) {
+      console.error("Could not write the desktop backend log", error.code ?? error.name);
+      stream.close();
+    }
+  });
+}
+
+function startNode(entry, cwd, extraEnv = {}, logDir) {
   const child = spawn(process.execPath, [entry], {
     cwd,
     windowsHide: true,
@@ -26,6 +50,7 @@ function startNode(entry, cwd, extraEnv = {}) {
   });
   child.stdout.on("data", chunk => process.stdout.write(chunk));
   child.stderr.on("data", chunk => process.stderr.write(chunk));
+  if (logDir) saveBackendLog(child.stdout, logDir);
   child.on("error", error => console.error(error));
   children.push(child);
   return child;
@@ -56,8 +81,9 @@ async function startProductionServices() {
   const backendChild = startNode(path.join(backend, "dist", "src", "server.js"), backend, {
     DOTENV_CONFIG_PATH: configPath,
     PORT: "4000",
-    FRONTEND_ORIGIN: FRONTEND_URL
-  });
+    FRONTEND_ORIGIN: FRONTEND_URL,
+    LOG_FORMAT: "json"
+  }, app.getPath("logs"));
   await waitFor(BACKEND_URL, backendChild);
   const frontendChild = startNode(path.join(frontend, "server.js"), frontend, {
     PORT: "3000",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, BookOpenText, CalendarDays, CalendarPlus, Landmark, Pencil, WalletCards } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookOpenText, CalendarDays, CalendarPlus, Landmark, Pencil, Trash2, WalletCards } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatDate, formatMoney } from "@/lib/format";
 import { coverageSourceLabel, ledgerEntryKind, ledgerEntryLabel } from "../program-allocation.utils";
@@ -15,6 +15,9 @@ type CardProps = {
   onEdit: (subscription: SponsorshipSubscription) => void;
   onOpeningCoverage: (subscription: SponsorshipSubscription) => void;
   onVoidOpening: (subscription: SponsorshipSubscription, coverageId: string) => void;
+  onReviseOpening: (subscription: SponsorshipSubscription, coverage: SponsorshipSubscription["coverage"][number]) => void;
+  onCancel: (subscription: SponsorshipSubscription) => void;
+  onAllocateCarry: (subscription: SponsorshipSubscription) => void;
 };
 
 function signedMoney(value: string) {
@@ -23,14 +26,14 @@ function signedMoney(value: string) {
   return `${negative ? "−" : "+"} ${formatMoney(absolute)}`;
 }
 
-export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdit, onOpeningCoverage, onVoidOpening }: CardProps) {
+export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdit, onOpeningCoverage, onVoidOpening, onReviseOpening, onCancel, onAllocateCarry }: CardProps) {
   const [ledgerOpen, setLedgerOpen] = useState(false);
 
   return <article className={styles.programCard}>
     <header className={styles.programHead}>
       <div>
         <span className={styles.programKicker}><CalendarDays size={14} aria-hidden="true" /> TIME BASED PROGRAM</span>
-        <strong>{sub.event.code} · {sub.event.eventName}</strong>
+        <strong>{sub.event.code} · {sub.event.eventName}{sub.eventCodeChild ? <em className={styles.childKicker}> · {sub.eventCodeChild.childCode} — {sub.eventCodeChild.childName}</em> : null}</strong>
         <small>{sub.referenceNo || sub.displayName || "Tanpa referensi"}{sub.displayName && sub.referenceNo ? ` · ${sub.displayName}` : ""}</small>
       </div>
       <span className={styles.statusPill} data-status={sub.status}>{sub.status}</span>
@@ -41,6 +44,10 @@ export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdi
         onClick={() => setLedgerOpen(open => !open)}>{ledgerOpen ? "Hide Ledger" : "View Ledger"}</Button>
       <Button size="sm" variant="ghost" icon={<Pencil size={14} />} disabled={busy} onClick={() => onEdit(sub)}>Edit</Button>
       <Button size="sm" variant="ghost" icon={<CalendarPlus size={14} />} disabled={busy} onClick={() => onOpeningCoverage(sub)}>Opening coverage</Button>
+      {Number(sub.carryBalance) > 0 ? <Button size="sm" variant="ghost" icon={<ArrowLeftRight size={14} />} disabled={busy}
+        onClick={() => onAllocateCarry(sub)}>Alokasikan carry</Button> : null}
+      {sub.activeFlag && sub.coverage.length === 0 && sub.balanceHistory.length === 0 && sub.transferIn === "0.00" && sub.transferOut === "0.00"
+        ? <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={busy} onClick={() => onCancel(sub)}>Cancel pending</Button> : null}
     </div> : null}
 
     <div className={styles.programBody}>
@@ -48,6 +55,7 @@ export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdi
         <span className={styles.subsectionTitle}>Informasi program</span>
         <div className={styles.factList}>
           <div><span>Current rule</span><strong>{sub.timeRule ? `${formatMoney(sub.timeRule.unitAmount)} / ${sub.timeRule.durationMonths} bln` : "Tidak ada rule aktif"}</strong></div>
+          {sub.eventCodeChild ? <div><span>Subscription item</span><strong>{sub.eventCodeChild.childCode} · {sub.eventCodeChild.unitAmount ? `${formatMoney(sub.eventCodeChild.unitAmount)} / ${sub.eventCodeChild.durationMonths} bln` : "Belum dikonfigurasi"}</strong></div> : null}
           <div><span>Mulai</span><strong>{sub.startDate ? formatDate(sub.startDate) : "—"}</strong></div>
           <div><span>Berlaku sampai</span><strong>{sub.validUntil ? formatDate(sub.validUntil) : "—"}</strong></div>
         </div>
@@ -82,7 +90,8 @@ export function TimeBasedProgramCard({ subscription: sub, canMutate, busy, onEdi
             <small>{coverage.amountApplied ? formatMoney(coverage.amountApplied) : "Tanpa transaksi"} · {coverage.status}{coverage.voidReason ? ` · ${coverage.voidReason}` : ""}</small>
           </div>
           {canMutate && coverage.source === "OPENING" && coverage.status === "ACTIVE"
-            ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => onVoidOpening(sub, coverage.coverageId)}>Void opening</Button> : null}
+            ? <div><Button size="sm" variant="ghost" disabled={busy} onClick={() => onReviseOpening(sub, coverage)}>Revise</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onVoidOpening(sub, coverage.coverageId)}>Void opening</Button></div> : null}
         </div>)}</div> : <p className={styles.emptySmall}>Belum ada coverage.</p>}
       </section>
 

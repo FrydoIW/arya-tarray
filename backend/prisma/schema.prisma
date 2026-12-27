@@ -8,35 +8,44 @@ datasource db {
 }
 
 model Member {
-  id String @id @default(uuid()) @map("member_id") @db.Char(36)
-  memberCode String @unique(map: "uk_member_code") @map("member_code") @db.VarChar(30)
-  memberName String @map("member_name") @db.VarChar(150)
-  initialName String? @map("initial_name") @db.VarChar(100)
-  birthDate DateTime? @map("birth_date") @db.Date
-  phone String? @db.VarChar(50)
-  email String? @db.VarChar(150)
-  address String? @db.VarChar(500)
-  city String? @db.VarChar(100)
-  registrationSource String @default("MANUAL") @map("registration_source") @db.VarChar(20)
-  activeFlag Boolean @default(true) @map("active_flag")
-  remark String? @db.VarChar(500)
-  registeredAt DateTime @default(now()) @map("registered_at") @db.DateTime(3)
-  registeredById String? @map("registered_by") @db.Char(36)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String? @map("created_by") @db.Char(36)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
-  updatedById String? @map("updated_by") @db.Char(36)
-  registeredBy User? @relation("MemberRegisteredBy", fields: [registeredById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_registered_by")
-  createdBy User? @relation("MemberCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_created_by")
-  updatedBy User? @relation("MemberUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_updated_by")
-  identities MemberIdentity[]
-  identityHistoryFrom MemberIdentityHistory[] @relation("MemberIdentityHistoryFromMember")
-  identityHistoryTo   MemberIdentityHistory[] @relation("MemberIdentityHistoryToMember")
-  eventSubscriptions MemberEventSubscription[]
-  carryTransfers MemberEventCarryTransfer[] @relation("MemberEventCarryTransferMember")
-  campaignAllocations MemberEventCampaignAllocation[]
-  campaignWalletEntries MemberEventCampaignWalletLedger[]
+  itemFundOwnerEvidence ItemSaleFundLedger[] @relation("ItemFundPostingOwner")
+
+  standardAllocations StandardFundAllocation[]
+
+  id                     String                             @id @default(uuid()) @map("member_id") @db.Char(36)
+  memberCode             String                             @unique(map: "uk_member_code") @map("member_code") @db.VarChar(30)
+  memberName             String                             @map("member_name") @db.VarChar(150)
+  initialName            String?                            @map("initial_name") @db.VarChar(100)
+  birthDate              DateTime?                          @map("birth_date") @db.Date
+  phone                  String?                            @db.VarChar(50)
+  email                  String?                            @db.VarChar(150)
+  address                String?                            @db.VarChar(500)
+  city                   String?                            @db.VarChar(100)
+  registrationSource     String                             @default("MANUAL") @map("registration_source") @db.VarChar(20)
+  activeFlag             Boolean                            @default(true) @map("active_flag")
+  remark                 String?                            @db.VarChar(500)
+  registeredAt           DateTime                           @default(now()) @map("registered_at") @db.DateTime(3)
+  registeredById         String?                            @map("registered_by") @db.Char(36)
+  createdAt              DateTime                           @default(now()) @map("created_at") @db.DateTime(3)
+  createdById            String?                            @map("created_by") @db.Char(36)
+  updatedAt              DateTime                           @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById            String?                            @map("updated_by") @db.Char(36)
+  registeredBy           User?                              @relation("MemberRegisteredBy", fields: [registeredById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_registered_by")
+  createdBy              User?                              @relation("MemberCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_created_by")
+  updatedBy              User?                              @relation("MemberUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_updated_by")
+  identities             MemberIdentity[]
+  draftTransactions      BankTransaction[]                  @relation("DraftDonorSelection")
+  identityHistoryFrom    MemberIdentityHistory[]            @relation("MemberIdentityHistoryFromMember")
+  identityHistoryTo      MemberIdentityHistory[]            @relation("MemberIdentityHistoryToMember")
+  eventSubscriptions     MemberEventSubscription[]
+  carryTransfers         MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferMember")
+  campaignAllocations    MemberEventCampaignAllocation[]
+  campaignWalletEntries  MemberEventCampaignWalletLedger[]
   campaignParticipations MemberEventCampaignParticipation[]
+  itemSalePurchases      ItemSalePurchase[]                 @relation("ItemSalePurchaseBuyer")
+  itemSaleFunds          ItemSaleFund[]                     @relation("ItemSaleFundOwner")
+  flexibleWallets        MemberFlexibleWallet[]
+
   @@index([memberName], map: "idx_member_name")
   @@index([initialName], map: "idx_member_initial_name")
   @@index([city], map: "idx_member_city")
@@ -48,34 +57,36 @@ model Member {
 }
 
 model MemberIdentity {
-  id String @id @default(uuid()) @map("member_identity_id") @db.Char(36)
-  memberId String? @map("member_id") @db.Char(36)
-  sourceType String @default("STATEMENT") @map("source_type") @db.VarChar(20)
-  bankName String? @map("bank_name") @db.VarChar(100)
-  accountNumber String? @map("account_number") @db.VarChar(100)
-  accountType String? @map("account_type") @db.VarChar(100)
-  accountName String @map("account_name") @db.VarChar(200)
-  initialName String? @map("initial_name") @db.VarChar(100)
-  normalizedName String @map("normalized_name") @db.VarChar(200)
-  identityKey String @unique(map: "uk_member_identity_key") @map("identity_key") @db.VarChar(191)
-  verificationStatus String @default("UNVERIFIED") @map("verification_status") @db.VarChar(20)
-  firstSeenStatementUploadId String? @map("first_seen_statement_upload_id") @db.Char(36)
-  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.DateTime(3)
-  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.DateTime(3)
-  verifiedAt DateTime? @map("verified_at") @db.DateTime(3)
-  verifiedById String? @map("verified_by") @db.Char(36)
-  remark String? @db.VarChar(500)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String? @map("created_by") @db.Char(36)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
-  updatedById String? @map("updated_by") @db.Char(36)
-  member Member? @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_member")
-  firstSeenStatement BankStatementUpload? @relation(fields: [firstSeenStatementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_first_statement")
-  verifiedBy User? @relation("MemberIdentityVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_verified_by")
-  createdBy User? @relation("MemberIdentityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_created_by")
-  updatedBy User? @relation("MemberIdentityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_updated_by")
-  transactions BankTransaction[]
-  ownershipHistory MemberIdentityHistory[]
+  id                         String                  @id @default(uuid()) @map("member_identity_id") @db.Char(36)
+  memberId                   String?                 @map("member_id") @db.Char(36)
+  sourceType                 String                  @default("STATEMENT") @map("source_type") @db.VarChar(20)
+  bankName                   String?                 @map("bank_name") @db.VarChar(100)
+  accountNumber              String?                 @map("account_number") @db.VarChar(100)
+  accountType                String?                 @map("account_type") @db.VarChar(100)
+  accountName                String                  @map("account_name") @db.VarChar(200)
+  initialName                String?                 @map("initial_name") @db.VarChar(100)
+  normalizedName             String                  @map("normalized_name") @db.VarChar(200)
+  identityKey                String                  @unique(map: "uk_member_identity_key") @map("identity_key") @db.VarChar(191)
+  verificationStatus         String                  @default("UNVERIFIED") @map("verification_status") @db.VarChar(20)
+  firstSeenStatementUploadId String?                 @map("first_seen_statement_upload_id") @db.Char(36)
+  firstSeenAt                DateTime                @default(now()) @map("first_seen_at") @db.DateTime(3)
+  lastSeenAt                 DateTime                @default(now()) @map("last_seen_at") @db.DateTime(3)
+  verifiedAt                 DateTime?               @map("verified_at") @db.DateTime(3)
+  verifiedById               String?                 @map("verified_by") @db.Char(36)
+  remark                     String?                 @db.VarChar(500)
+  createdAt                  DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+  createdById                String?                 @map("created_by") @db.Char(36)
+  updatedAt                  DateTime                @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById                String?                 @map("updated_by") @db.Char(36)
+  member                     Member?                 @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_member")
+  firstSeenStatement         BankStatementUpload?    @relation(fields: [firstSeenStatementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_first_statement")
+  verifiedBy                 User?                   @relation("MemberIdentityVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_verified_by")
+  createdBy                  User?                   @relation("MemberIdentityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_created_by")
+  updatedBy                  User?                   @relation("MemberIdentityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_identity_updated_by")
+  transactions               BankTransaction[]
+  ownershipHistory           MemberIdentityHistory[]
+  itemSalePurchases          ItemSalePurchase[]
+
   @@index([memberId], map: "idx_member_identity_member")
   @@index([verificationStatus], map: "idx_member_identity_status")
   @@index([normalizedName], map: "idx_member_identity_normalized_name")
@@ -133,75 +144,115 @@ model Role {
 }
 
 model User {
-  registeredMembers Member[] @relation("MemberRegisteredBy")
-  createdMembers Member[] @relation("MemberCreatedBy")
-  updatedMembers Member[] @relation("MemberUpdatedBy")
-  verifiedMemberIdentities MemberIdentity[] @relation("MemberIdentityVerifiedBy")
-  createdMemberIdentities MemberIdentity[] @relation("MemberIdentityCreatedBy")
-  updatedMemberIdentities MemberIdentity[] @relation("MemberIdentityUpdatedBy")
-  memberIdentityHistoryActions MemberIdentityHistory[] @relation("MemberIdentityHistoryActionBy")
-  createdEventCampaigns EventCampaign[] @relation("EventCampaignCreatedBy")
-  updatedEventCampaigns EventCampaign[] @relation("EventCampaignUpdatedBy")
-  createdEventTimeRules EventTimeRule[] @relation("EventTimeRuleCreatedBy")
-  updatedEventTimeRules EventTimeRule[] @relation("EventTimeRuleUpdatedBy")
-  createdMemberEventSubscriptions MemberEventSubscription[] @relation("MemberEventSubscriptionCreatedBy")
-  updatedMemberEventSubscriptions MemberEventSubscription[] @relation("MemberEventSubscriptionUpdatedBy")
-  createdMemberEventCoverages MemberEventCoverage[] @relation("MemberEventCoverageCreatedBy")
-  voidedMemberEventCoverages MemberEventCoverage[] @relation("MemberEventCoverageVoidedBy")
-  createdMemberEventBalanceEntries MemberEventBalanceLedger[] @relation("MemberEventBalanceCreatedBy")
-  voidedMemberEventBalanceEntries MemberEventBalanceLedger[] @relation("MemberEventBalanceVoidedBy")
-  createdMemberEventCarryTransfers MemberEventCarryTransfer[] @relation("MemberEventCarryTransferCreatedBy")
-  reversedMemberEventCarryTransfers MemberEventCarryTransfer[] @relation("MemberEventCarryTransferReversedBy")
-  createdMemberEventCampaignAllocations MemberEventCampaignAllocation[] @relation("MemberEventCampaignAllocationCreatedBy")
-  voidedMemberEventCampaignAllocations MemberEventCampaignAllocation[] @relation("MemberEventCampaignAllocationVoidedBy")
-  createdMemberEventCampaignWalletEntries MemberEventCampaignWalletLedger[] @relation("MemberEventCampaignWalletLedgerCreatedBy")
-  voidedMemberEventCampaignWalletEntries MemberEventCampaignWalletLedger[] @relation("MemberEventCampaignWalletLedgerVoidedBy")
-  createdMemberEventCampaignParticipations MemberEventCampaignParticipation[] @relation("MemberEventCampaignParticipationCreatedBy")
-  id           String   @id @default(uuid()) @map("user_id") @db.Char(36)
-  fullName     String   @map("full_name") @db.VarChar(150)
-  email        String   @db.VarChar(150)
-  passwordHash String   @map("password_hash") @db.VarChar(255)
-  status       String   @default("ACTIVE") @db.VarChar(20)
-  createdById  String?  @map("created_by") @db.Char(36)
-  updatedById  String?  @map("updated_by") @db.Char(36)
-  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(0)
+  approvalRecoveries ApprovalRecovery[] @relation("RecoveryActor")
+  recoveryAssignments ApprovalRecovery[] @relation("RecoveryChecker")
 
-  createdBy              User?                          @relation("UserCreatedBy", fields: [createdById], references: [id])
-  updatedBy              User?                          @relation("UserUpdatedBy", fields: [updatedById], references: [id])
-  createdUsers           User[]                         @relation("UserCreatedBy")
-  updatedUsers           User[]                         @relation("UserUpdatedBy")
-  userRoles              UserRole[]
-  createdRoles           Role[]                         @relation("RoleCreatedBy")
-  updatedRoles           Role[]                         @relation("RoleUpdatedBy")
-  createdEventCodes      EventCode[]                    @relation("EventCodeCreatedBy")
-  updatedEventCodes      EventCode[]                    @relation("EventCodeUpdatedBy")
-  createdBankAccounts    BankAccount[]                  @relation("BankAccountCreatedBy")
-  updatedBankAccounts    BankAccount[]                  @relation("BankAccountUpdatedBy")
-  uploadedStatements     BankStatementUpload[]          @relation("StatementUploadedBy")
-  executedStatements     BankStatementUpload[]          @relation("StatementExecutedBy")
-  finalizedStatements    BankStatementUpload[]          @relation("StatementFinalizedBy")
-  withdrawnStatements    BankStatementUpload[]          @relation("StatementWithdrawnBy")
-  statementUploadAttempts BankStatementUploadAttempt[]  @relation("StatementUploadAttemptUploadedBy")
-  transactionHistory     BankTransactionHistory[]       @relation("TransactionHistoryChangedBy")
-  submittedApprovals     ReconciliationApproval[]       @relation("ApprovalSubmittedBy")
-  decidedApprovals       ReconciliationApproval[]       @relation("ApprovalDecidedBy")
-  reconciliationApprovalAssignments ReconciliationApprovalApprover[] @relation("ReconciliationApprovalApproverUser")
-  proposedReconciliationCorrections ReconciliationCorrectionProposal[] @relation("ReconciliationCorrectionProposedBy")
-  decidedReconciliationCorrections ReconciliationCorrectionProposal[] @relation("ReconciliationCorrectionDecidedBy")
+  standardAllocationActions StandardFundAllocation[]
+
+
+  registeredMembers                        Member[]                           @relation("MemberRegisteredBy")
+  createdMembers                           Member[]                           @relation("MemberCreatedBy")
+  updatedMembers                           Member[]                           @relation("MemberUpdatedBy")
+  verifiedMemberIdentities                 MemberIdentity[]                   @relation("MemberIdentityVerifiedBy")
+  createdMemberIdentities                  MemberIdentity[]                   @relation("MemberIdentityCreatedBy")
+  updatedMemberIdentities                  MemberIdentity[]                   @relation("MemberIdentityUpdatedBy")
+  memberIdentityHistoryActions             MemberIdentityHistory[]            @relation("MemberIdentityHistoryActionBy")
+  createdEventCampaigns                    EventCampaign[]                    @relation("EventCampaignCreatedBy")
+  updatedEventCampaigns                    EventCampaign[]                    @relation("EventCampaignUpdatedBy")
+  createdEventTimeRules                    EventTimeRule[]                    @relation("EventTimeRuleCreatedBy")
+  updatedEventTimeRules                    EventTimeRule[]                    @relation("EventTimeRuleUpdatedBy")
+  createdEventCodeChildren                 EventCodeChild[]                   @relation("EventCodeChildCreatedBy")
+  updatedEventCodeChildren                 EventCodeChild[]                   @relation("EventCodeChildUpdatedBy")
+  createdChildCapacityChanges              EventCodeChildCapacityChange[]     @relation("ChildCapacityChangeCreatedBy")
+  createdMemberEventSubscriptions          MemberEventSubscription[]          @relation("MemberEventSubscriptionCreatedBy")
+  updatedMemberEventSubscriptions          MemberEventSubscription[]          @relation("MemberEventSubscriptionUpdatedBy")
+  createdMemberEventCoverages              MemberEventCoverage[]              @relation("MemberEventCoverageCreatedBy")
+  voidedMemberEventCoverages               MemberEventCoverage[]              @relation("MemberEventCoverageVoidedBy")
+  createdMemberEventBalanceEntries         MemberEventBalanceLedger[]         @relation("MemberEventBalanceCreatedBy")
+  voidedMemberEventBalanceEntries          MemberEventBalanceLedger[]         @relation("MemberEventBalanceVoidedBy")
+  createdMemberEventCarryTransfers         MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferCreatedBy")
+  reversedMemberEventCarryTransfers        MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferReversedBy")
+  createdMemberEventCampaignAllocations    MemberEventCampaignAllocation[]    @relation("MemberEventCampaignAllocationCreatedBy")
+  voidedMemberEventCampaignAllocations     MemberEventCampaignAllocation[]    @relation("MemberEventCampaignAllocationVoidedBy")
+  createdMemberEventCampaignWalletEntries  MemberEventCampaignWalletLedger[]  @relation("MemberEventCampaignWalletLedgerCreatedBy")
+  voidedMemberEventCampaignWalletEntries   MemberEventCampaignWalletLedger[]  @relation("MemberEventCampaignWalletLedgerVoidedBy")
+  createdMemberEventCampaignParticipations MemberEventCampaignParticipation[] @relation("MemberEventCampaignParticipationCreatedBy")
+  createdItemSaleConfigs                   ItemSaleConfig[]                   @relation("ItemSaleConfigCreatedBy")
+  updatedItemSaleConfigs                   ItemSaleConfig[]                   @relation("ItemSaleConfigUpdatedBy")
+  createdItemSalePurchases                 ItemSalePurchase[]                 @relation("ItemSalePurchaseCreatedBy")
+  updatedItemSalePurchases                 ItemSalePurchase[]                 @relation("ItemSalePurchaseUpdatedBy")
+  confirmedItemSalePurchases               ItemSalePurchase[]                 @relation("ItemSalePurchaseConfirmedBy")
+  reversedItemSalePurchases                ItemSalePurchase[]                 @relation("ItemSalePurchaseReversedBy")
+  createdItemInventoryMovements            ItemSaleInventoryMovement[]        @relation("ItemSaleInventoryMovementCreatedBy")
+  itemSaleAuditActions                     ItemSaleAudit[]                    @relation("ItemSaleAuditActionBy")
+  createdItemSaleFunds                     ItemSaleFund[]                     @relation("ItemSaleFundCreatedBy")
+  flexibleWalletEntries                    MemberFlexibleWalletEntry[]
+  updatedItemSaleFunds                     ItemSaleFund[]                     @relation("ItemSaleFundUpdatedBy")
+  createdItemSaleFundEntries               ItemSaleFundLedger[]               @relation("ItemSaleFundLedgerCreatedBy")
+  createdItemSaleFundAllocations           ItemSaleFundAllocation[]            @relation("ItemSaleFundAllocationCreatedBy")
+  reversedItemSaleFundAllocations          ItemSaleFundAllocation[]            @relation("ItemSaleFundAllocationReversedBy")
+  subscriptionAuditActions                 MemberEventSubscriptionAudit[]     @relation("MemberEventSubscriptionAuditActionBy")
+  resolvedStatementDuplicates              BankStatementUploadDuplicate[]     @relation("StatementDuplicateResolvedBy")
+  id                                       String                             @id @default(uuid()) @map("user_id") @db.Char(36)
+  fullName                                 String                             @map("full_name") @db.VarChar(150)
+  email                                    String                             @db.VarChar(150)
+  passwordHash                             String                             @map("password_hash") @db.VarChar(255)
+  status                                   String                             @default("ACTIVE") @db.VarChar(20)
+  createdById                              String?                            @map("created_by") @db.Char(36)
+  updatedById                              String?                            @map("updated_by") @db.Char(36)
+  createdAt                                DateTime                           @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                                DateTime                           @updatedAt @map("updated_at") @db.DateTime(0)
+
+  createdBy                           User?                              @relation("UserCreatedBy", fields: [createdById], references: [id])
+  updatedBy                           User?                              @relation("UserUpdatedBy", fields: [updatedById], references: [id])
+  createdUsers                        User[]                             @relation("UserCreatedBy")
+  updatedUsers                        User[]                             @relation("UserUpdatedBy")
+  userRoles                           UserRole[]
+  createdRoles                        Role[]                             @relation("RoleCreatedBy")
+  updatedRoles                        Role[]                             @relation("RoleUpdatedBy")
+  createdEventCodes                   EventCode[]                        @relation("EventCodeCreatedBy")
+  updatedEventCodes                   EventCode[]                        @relation("EventCodeUpdatedBy")
+  eventInitialProfitChanges            EventInitialProfitHistory[]       @relation("EventInitialProfitChangedBy")
+  eventChildInitialProfitChanges       EventChildInitialProfitHistory[]
+  createdBankAccounts                 BankAccount[]                      @relation("BankAccountCreatedBy")
+  updatedBankAccounts                 BankAccount[]                      @relation("BankAccountUpdatedBy")
+  uploadedStatements                  BankStatementUpload[]              @relation("StatementUploadedBy")
+  executedStatements                  BankStatementUpload[]              @relation("StatementExecutedBy")
+  finalizedStatements                 BankStatementUpload[]              @relation("StatementFinalizedBy")
+  withdrawnStatements                 BankStatementUpload[]              @relation("StatementWithdrawnBy")
+  statementUploadAttempts             BankStatementUploadAttempt[]       @relation("StatementUploadAttemptUploadedBy")
+  transactionHistory                  BankTransactionHistory[]           @relation("TransactionHistoryChangedBy")
+  submittedApprovals                  ReconciliationApproval[]           @relation("ApprovalSubmittedBy")
+  decidedApprovals                    ReconciliationApproval[]           @relation("ApprovalDecidedBy")
+  reconciliationApprovalAssignments   ReconciliationApprovalApprover[]   @relation("ReconciliationApprovalApproverUser")
+  proposedReconciliationCorrections   ReconciliationCorrectionProposal[] @relation("ReconciliationCorrectionProposedBy")
+  decidedReconciliationCorrections    ReconciliationCorrectionProposal[] @relation("ReconciliationCorrectionDecidedBy")
   reconciliationCorrectionAssignments ReconciliationCorrectionApprover[] @relation("ReconciliationCorrectionApproverUser")
-  manualBankTransactions BankTransaction[] @relation("BankTransactionManualAddedBy")
-  excludedBankTransactions BankTransaction[] @relation("BankTransactionExcludedBy")
-  approvalHistoryActions          ReconciliationApprovalHistory[] @relation("ApprovalHistoryActionBy")
-  createdApprovalConfigs          ApprovalConfig[]                @relation("ApprovalConfigCreatedBy")
-  updatedApprovalConfigs          ApprovalConfig[]                @relation("ApprovalConfigUpdatedBy")
-  approvalConfigAssignments       ApprovalConfigApprover[]        @relation("ApprovalConfigApproverUser")
-  createdApprovalConfigAssignments ApprovalConfigApprover[]       @relation("ApprovalConfigApproverCreatedBy")
-  createdMenus                    Menu[]                           @relation("MenuCreatedBy")
-  updatedMenus           Menu[]                         @relation("MenuUpdatedBy")
-  createdRoleMenus       RoleMenu[]                     @relation("RoleMenuCreatedBy")
+  manualBankTransactions              BankTransaction[]                  @relation("BankTransactionManualAddedBy")
+  excludedBankTransactions            BankTransaction[]                  @relation("BankTransactionExcludedBy")
+  approvalHistoryActions              ReconciliationApprovalHistory[]    @relation("ApprovalHistoryActionBy")
+  createdApprovalConfigs              ApprovalConfig[]                   @relation("ApprovalConfigCreatedBy")
+  updatedApprovalConfigs              ApprovalConfig[]                   @relation("ApprovalConfigUpdatedBy")
+  approvalConfigAssignments           ApprovalConfigApprover[]           @relation("ApprovalConfigApproverUser")
+  createdApprovalConfigAssignments    ApprovalConfigApprover[]           @relation("ApprovalConfigApproverCreatedBy")
+  createdMenus                        Menu[]                             @relation("MenuCreatedBy")
+  updatedMenus                        Menu[]                             @relation("MenuUpdatedBy")
+  createdRoleMenus                    RoleMenu[]                         @relation("RoleMenuCreatedBy")
 
   @@map("arya_user")
+}
+
+/// Database-backed login throttle. Keys are SHA-256 digests of normalized
+/// identity + trusted request IP; no email address, IP, or password is stored.
+model LoginThrottle {
+  throttleKey  String    @id @map("throttle_key") @db.Char(64)
+  windowStart  DateTime  @map("window_start") @db.DateTime(3)
+  failureCount Int       @default(0) @map("failure_count") @db.UnsignedInt
+  blockedUntil DateTime? @map("blocked_until") @db.DateTime(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([blockedUntil], map: "idx_login_throttle_blocked_until")
+  @@map("arya_login_throttle")
 }
 
 model UserRole {
@@ -216,22 +267,22 @@ model UserRole {
 }
 
 model Menu {
-  id            String   @id @default(uuid()) @map("menu_id") @db.Char(36)
-  parentMenuId  String?  @map("parent_menu_id") @db.Char(36)
-  menuCode      String   @map("menu_code") @db.VarChar(100)
-  menuName      String   @map("menu_name") @db.VarChar(150)
-  route         String?  @db.VarChar(255)
-  menuType      String   @map("menu_type") @db.VarChar(20)
-  displayOrder  Int      @default(0) @map("display_order")
-  activeFlag    Boolean  @default(true) @map("active_flag")
-  createdById   String?  @map("created_by") @db.Char(36)
-  updatedById   String?  @map("updated_by") @db.Char(36)
-  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.DateTime(0)
+  id           String   @id @default(uuid()) @map("menu_id") @db.Char(36)
+  parentMenuId String?  @map("parent_menu_id") @db.Char(36)
+  menuCode     String   @map("menu_code") @db.VarChar(100)
+  menuName     String   @map("menu_name") @db.VarChar(150)
+  route        String?  @db.VarChar(255)
+  menuType     String   @map("menu_type") @db.VarChar(20)
+  displayOrder Int      @default(0) @map("display_order")
+  activeFlag   Boolean  @default(true) @map("active_flag")
+  createdById  String?  @map("created_by") @db.Char(36)
+  updatedById  String?  @map("updated_by") @db.Char(36)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(0)
 
-  parent     Menu?      @relation("MenuHierarchy", fields: [parentMenuId], references: [id])
-  children   Menu[]     @relation("MenuHierarchy")
-  createdBy  User?      @relation("MenuCreatedBy", fields: [createdById], references: [id])
+  parent         Menu?           @relation("MenuHierarchy", fields: [parentMenuId], references: [id])
+  children       Menu[]          @relation("MenuHierarchy")
+  createdBy      User?           @relation("MenuCreatedBy", fields: [createdById], references: [id])
   updatedBy      User?           @relation("MenuUpdatedBy", fields: [updatedById], references: [id])
   roleMenus      RoleMenu[]
   approvalConfig ApprovalConfig?
@@ -254,59 +305,94 @@ model RoleMenu {
 }
 
 model EventCode {
+  flexibleWallets MemberFlexibleWallet[]
+  standardCarrySources MemberEventCarryTransfer[] @relation("CarryStandardSource")
+  standardCarryDestinations MemberEventCarryTransfer[] @relation("CarryStandardDestination")
+  standardAllocations StandardFundAllocation[]
+
+
   id          String   @id @default(uuid()) @map("event_code_id") @db.Char(36)
   code        String   @db.Char(3)
   eventName   String   @map("event_name") @db.VarChar(150)
   category    String?  @db.VarChar(50)
   eventType   String   @default("STANDARD") @map("event_type") @db.VarChar(20)
   description String?  @db.VarChar(500)
+  initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
+  lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
+  initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
   activeFlag  Boolean  @default(true) @map("active_flag")
   createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(0)
   createdById String?  @map("created_by") @db.Char(36)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(0)
   updatedById String?  @map("updated_by") @db.Char(36)
 
-  createdBy             User?             @relation("EventCodeCreatedBy", fields: [createdById], references: [id])
-  updatedBy             User?             @relation("EventCodeUpdatedBy", fields: [updatedById], references: [id])
-  suggestedTransactions BankTransaction[] @relation("SuggestedEventCode")
-  transactions          BankTransaction[] @relation("FinalEventCode")
-  correctionItemsBefore ReconciliationCorrectionItem[] @relation("CorrectionBeforeEventCode")
+  createdBy               User?                          @relation("EventCodeCreatedBy", fields: [createdById], references: [id])
+  updatedBy               User?                          @relation("EventCodeUpdatedBy", fields: [updatedById], references: [id])
+  suggestedTransactions   BankTransaction[]              @relation("SuggestedEventCode")
+  transactions            BankTransaction[]              @relation("FinalEventCode")
+  correctionItemsBefore   ReconciliationCorrectionItem[] @relation("CorrectionBeforeEventCode")
   correctionItemsProposed ReconciliationCorrectionItem[] @relation("CorrectionProposedEventCode")
-  campaigns EventCampaign[]
-  timeRule EventTimeRule?
-  memberSubscriptions MemberEventSubscription[]
+  campaigns               EventCampaign[]
+  children                EventCodeChild[]
+  timeRule                EventTimeRule?
+  memberSubscriptions     MemberEventSubscription[]
+  itemSalePurchases       ItemSalePurchase[]
+  initialProfitHistory    EventInitialProfitHistory[]
 
   @@index([eventType], map: "idx_event_code_type")
   @@map("arya_event_code")
 }
 
-model EventCampaign {
-  id String @id @default(uuid()) @map("event_campaign_id") @db.Char(36)
+model EventInitialProfitHistory {
+  id String @id @default(uuid()) @map("event_initial_profit_history_id") @db.Char(36)
   eventCodeId String @map("event_code_id") @db.Char(36)
-  campaignName String @map("campaign_name") @db.VarChar(200)
-  startDate DateTime? @map("start_date") @db.Date
-  endDate DateTime? @map("end_date") @db.Date
-  targetAmount Decimal? @map("target_amount") @db.Decimal(20, 2)
-  activeFlag Boolean @default(true) @map("active_flag")
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
-  createdById String? @map("created_by") @db.Char(36)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
-  updatedById String? @map("updated_by") @db.Char(36)
+  beforeProfit Decimal? @map("before_profit") @db.Decimal(19, 2)
+  afterProfit Decimal? @map("after_profit") @db.Decimal(19, 2)
+  beforeDate DateTime? @map("before_date") @db.Date
+  afterDate DateTime? @map("after_date") @db.Date
+  beforeRemark String? @map("before_remark") @db.VarChar(1000)
+  afterRemark String? @map("after_remark") @db.VarChar(1000)
+  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
+  changedById String @map("changed_by") @db.Char(36)
 
-  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_event_code")
-  createdBy User? @relation("EventCampaignCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_created_by")
-  updatedBy User? @relation("EventCampaignUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_updated_by")
-  transactions BankTransaction[]
-  correctionItemsBefore ReconciliationCorrectionItem[] @relation("CorrectionBeforeEventCampaign")
-  correctionItemsProposed ReconciliationCorrectionItem[] @relation("CorrectionProposedEventCampaign")
-  memberCampaignAllocations MemberEventCampaignAllocation[]
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_event")
+  changedBy User @relation("EventInitialProfitChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_initial_profit_history_user")
+
+  @@index([eventCodeId, changedAt], map: "idx_event_initial_profit_history_event_time")
+  @@index([changedById], map: "idx_event_initial_profit_history_user")
+  @@map("arya_event_initial_profit_history")
+}
+
+model EventCampaign {
+  id           String    @id @default(uuid()) @map("event_campaign_id") @db.Char(36)
+  eventCodeId  String    @map("event_code_id") @db.Char(36)
+  eventCodeChildId String? @map("event_code_child_id") @db.Char(36)
+  campaignName String    @map("campaign_name") @db.VarChar(200)
+  startDate    DateTime? @map("start_date") @db.Date
+  endDate      DateTime? @map("end_date") @db.Date
+  targetAmount Decimal?  @map("target_amount") @db.Decimal(20, 2)
+  activeFlag   Boolean   @default(true) @map("active_flag")
+  remark       String?   @db.VarChar(1000)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  createdById  String?   @map("created_by") @db.Char(36)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  updatedById  String?   @map("updated_by") @db.Char(36)
+
+  eventCode                   EventCode                          @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_event_code")
+  eventCodeChild              EventCodeChild?                    @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_child_parent")
+  createdBy                   User?                              @relation("EventCampaignCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_created_by")
+  updatedBy                   User?                              @relation("EventCampaignUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_campaign_updated_by")
+  transactions                BankTransaction[]
+  correctionItemsBefore       ReconciliationCorrectionItem[]     @relation("CorrectionBeforeEventCampaign")
+  correctionItemsProposed     ReconciliationCorrectionItem[]     @relation("CorrectionProposedEventCampaign")
+  memberCampaignAllocations   MemberEventCampaignAllocation[]
   memberCampaignWalletEntries MemberEventCampaignWalletLedger[]
-  memberParticipations MemberEventCampaignParticipation[]
-  destinationCarryTransfers MemberEventCarryTransfer[] @relation("MemberEventCarryTransferDestinationCampaign")
-  sourceCarryTransfers MemberEventCarryTransfer[] @relation("MemberEventCarryTransferSourceCampaign")
+  memberParticipations        MemberEventCampaignParticipation[]
+  destinationCarryTransfers   MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferDestinationCampaign")
+  sourceCarryTransfers        MemberEventCarryTransfer[]         @relation("MemberEventCarryTransferSourceCampaign")
 
   @@index([eventCodeId, activeFlag], map: "idx_event_campaign_event_active")
+  @@index([eventCodeChildId, eventCodeId], map: "idx_event_campaign_child_parent")
   @@index([startDate, endDate], map: "idx_event_campaign_period")
   @@index([createdById], map: "idx_event_campaign_created_by")
   @@index([updatedById], map: "idx_event_campaign_updated_by")
@@ -314,51 +400,412 @@ model EventCampaign {
 }
 
 model EventTimeRule {
-  eventCodeId String @id @map("event_code_id") @db.Char(36)
-  unitAmount Decimal @map("unit_amount") @db.Decimal(20, 2)
-  durationMonths Int @default(1) @map("duration_months") @db.UnsignedInt
-  activeFlag Boolean @default(true) @map("active_flag")
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
-  createdById String? @map("created_by") @db.Char(36)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
-  updatedById String? @map("updated_by") @db.Char(36)
+  eventCodeId    String   @id @map("event_code_id") @db.Char(36)
+  unitAmount     Decimal  @map("unit_amount") @db.Decimal(20, 2)
+  durationMonths Int      @default(1) @map("duration_months") @db.UnsignedInt
+  activeFlag     Boolean  @default(true) @map("active_flag")
+  remark         String?  @db.VarChar(1000)
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  createdById    String?  @map("created_by") @db.Char(36)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  updatedById    String?  @map("updated_by") @db.Char(36)
 
   eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_time_rule_event_code")
-  createdBy User? @relation("EventTimeRuleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_time_rule_created_by")
-  updatedBy User? @relation("EventTimeRuleUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_time_rule_updated_by")
+  createdBy User?     @relation("EventTimeRuleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_time_rule_created_by")
+  updatedBy User?     @relation("EventTimeRuleUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_time_rule_updated_by")
 
   @@index([createdById], map: "idx_event_time_rule_created_by")
   @@index([updatedById], map: "idx_event_time_rule_updated_by")
   @@map("arya_event_time_rule")
 }
 
-model MemberEventSubscription {
-  id String @id @default(uuid()) @map("member_event_subscription_id") @db.Char(36)
+/// Generic child dimension of an Event Code. A child is a classification detail
+/// on transactions (for example "Amitabha" under 017 Rupang). It is not a
+/// Campaign and not a subscription item. Unique per parent by child_code.
+/// TIME_BASED children may carry an optional subscription-item configuration
+/// (capacity, unit amount, duration). NULL configuration means the child is not
+/// yet eligible for enrollment; enrollment is blocked until configured.
+model EventCodeChild {
+  standaloneItem Boolean @default(false) @map("standalone_item")
+  initialAccumulatedProfit Decimal? @map("initial_accumulated_profit") @db.Decimal(19, 2)
+  lastProfitCalculationDate DateTime? @map("last_profit_calculation_date") @db.Date
+  initialProfitRemark String? @map("initial_profit_remark") @db.VarChar(1000)
+  initialProfitHistory EventChildInitialProfitHistory[]
+  id             String   @id @default(uuid()) @map("event_code_child_id") @db.Char(36)
+  eventCodeId    String   @map("event_code_id") @db.Char(36)
+  childCode      String   @map("child_code") @db.VarChar(30)
+  childName      String   @map("child_name") @db.VarChar(150)
+  description    String?  @db.VarChar(500)
+  displayOrder   Int      @default(0) @map("display_order")
+  activeFlag     Boolean  @default(true) @map("active_flag")
+  capacity       Int?     @db.UnsignedInt
+  unitAmount     Decimal? @map("unit_amount") @db.Decimal(20, 2)
+  durationMonths Int?     @map("duration_months") @db.UnsignedInt
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  createdById    String?  @map("created_by") @db.Char(36)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime(0)
+  updatedById    String?  @map("updated_by") @db.Char(36)
+
+  eventCode                  EventCode                      @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_event_code")
+  campaigns                  EventCampaign[]
+  createdBy                  User?                          @relation("EventCodeChildCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_created_by")
+  updatedBy                  User?                          @relation("EventCodeChildUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_event_code_child_updated_by")
+  transactions               BankTransaction[]
+  correctionItemsBefore      ReconciliationCorrectionItem[] @relation("CorrectionBeforeEventCodeChild")
+  correctionItemsProposed    ReconciliationCorrectionItem[] @relation("CorrectionProposedEventCodeChild")
+  subscriptions              MemberEventSubscription[]
+  capacityChanges            EventCodeChildCapacityChange[]
+  itemSaleConfig             ItemSaleConfig?
+  itemSalePurchases          ItemSalePurchase[]
+  itemSaleInventoryMovements ItemSaleInventoryMovement[]
+  standardFundAllocations    StandardFundAllocation[]
+
+  @@unique([eventCodeId, childCode], map: "uk_event_code_child_parent_code")
+  @@unique([id, eventCodeId], map: "uk_event_code_child_id_parent")
+  @@index([eventCodeId, activeFlag], map: "idx_event_code_child_parent_active")
+  @@index([createdById], map: "idx_event_code_child_created_by")
+  @@index([updatedById], map: "idx_event_code_child_updated_by")
+  @@map("arya_event_code_child")
+}
+
+model EventChildInitialProfitHistory {
+  id String @id @default(uuid()) @map("event_child_initial_profit_history_id") @db.Char(36)
+  eventCodeChildId String @map("event_code_child_id") @db.Char(36)
+  beforeProfit Decimal? @map("before_profit") @db.Decimal(19, 2)
+  afterProfit Decimal? @map("after_profit") @db.Decimal(19, 2)
+  beforeDate DateTime? @map("before_date") @db.Date
+  afterDate DateTime? @map("after_date") @db.Date
+  beforeRemark String? @map("before_remark") @db.VarChar(1000)
+  afterRemark String? @map("after_remark") @db.VarChar(1000)
+  changedAt DateTime @default(now()) @map("changed_at") @db.DateTime(3)
+  changedById String @map("changed_by") @db.Char(36)
+  child EventCodeChild @relation(fields: [eventCodeChildId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_initial_profit_history_child")
+  changedBy User @relation(fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_initial_profit_history_user")
+
+  @@index([eventCodeChildId, changedAt], map: "idx_child_initial_profit_history_time")
+  @@index([changedById], map: "idx_child_initial_profit_history_user")
+  @@map("arya_event_child_initial_profit_history")
+}
+
+/// Audit trail for TIME_BASED child capacity changes. Capacity is slot count,
+/// never a financial amount; every change records before/after and actor.
+model EventCodeChildCapacityChange {
+  id               String   @id @default(uuid()) @map("event_code_child_capacity_change_id") @db.Char(36)
+  eventCodeChildId String   @map("event_code_child_id") @db.Char(36)
+  beforeCapacity   Int?     @map("before_capacity") @db.UnsignedInt
+  afterCapacity    Int      @map("after_capacity") @db.UnsignedInt
+  reason           String?  @db.VarChar(500)
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  createdById      String?  @map("created_by") @db.Char(36)
+
+  eventCodeChild EventCodeChild @relation(fields: [eventCodeChildId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_capacity_change_child")
+  createdBy      User?          @relation("ChildCapacityChangeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_child_capacity_change_created_by")
+
+  @@index([eventCodeChildId, createdAt], map: "idx_child_capacity_change_child_created")
+  @@index([createdById], map: "idx_child_capacity_change_created_by")
+  @@map("arya_event_code_child_capacity_change")
+}
+
+/// Physical-item configuration for an ITEM_SALE Child. Stock is independent
+/// from TIME_BASED capacity and is maintained atomically with the append-only
+/// inventory movement ledger.
+model ItemSaleConfig {
+  eventCodeChildId String   @id @map("event_code_child_id") @db.Char(36)
+  unitPrice        Decimal  @map("unit_price") @db.Decimal(20, 2)
+  stockOnHand      Int      @default(0) @map("stock_on_hand") @db.UnsignedInt
+  version          Int      @default(1) @db.UnsignedInt
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById      String   @map("created_by") @db.Char(36)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById      String   @map("updated_by") @db.Char(36)
+
+  eventCodeChild EventCodeChild @relation(fields: [eventCodeChildId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_config_child")
+  createdBy      User           @relation("ItemSaleConfigCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_config_created_by")
+  updatedBy      User           @relation("ItemSaleConfigUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_config_updated_by")
+
+  @@index([updatedById], map: "idx_item_sale_config_updated_by")
+  @@map("arya_item_sale_config")
+}
+
+/// One purchase domain record per bank transaction. Financial evidence remains
+/// on BankTransaction; this record owns quantity, price and inventory lifecycle.
+model ItemSalePurchase {
+  flexibleWalletEntries MemberFlexibleWalletEntry[]
+  id                    String    @id @default(uuid()) @map("item_sale_purchase_id") @db.Char(36)
+  bankTransactionId     String?   @unique(map: "uk_item_sale_purchase_transaction") @map("bank_transaction_id") @db.Char(36)
+  walletPurchaseKey     String?   @unique(map: "uq_item_sale_wallet_purchase_key") @map("wallet_purchase_key") @db.VarChar(191)
+  eventCodeId           String    @map("event_code_id") @db.Char(36)
+  eventCodeChildId      String    @map("event_code_child_id") @db.Char(36)
+  memberIdentityId      String?   @map("member_identity_id") @db.Char(36)
+  buyerMemberId         String?   @map("buyer_member_id") @db.Char(36)
+  quantity              Int       @db.UnsignedInt
+  unitPriceSnapshot     Decimal   @map("unit_price_snapshot") @db.Decimal(20, 2)
+  totalAmount           Decimal   @map("total_amount") @db.Decimal(20, 2)
+  paymentAmountSnapshot Decimal?  @map("payment_amount_snapshot") @db.Decimal(20, 2)
+  walletAppliedAmount   Decimal   @default(0) @map("wallet_applied_amount") @db.Decimal(20, 2)
+  status                String    @default("DRAFT") @db.VarChar(30)
+  resolutionReason      String?   @map("resolution_reason") @db.VarChar(1000)
+  version               Int       @default(1) @db.UnsignedInt
+  confirmedAt           DateTime? @map("confirmed_at") @db.DateTime(3)
+  confirmedById         String?   @map("confirmed_by") @db.Char(36)
+  reversedAt            DateTime? @map("reversed_at") @db.DateTime(3)
+  reversedById          String?   @map("reversed_by") @db.Char(36)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById           String    @map("created_by") @db.Char(36)
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById           String    @map("updated_by") @db.Char(36)
+
+  bankTransaction    BankTransaction?            @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_transaction")
+  eventCode          EventCode                   @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_event")
+  eventCodeChild     EventCodeChild              @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_child_parent")
+  memberIdentity     MemberIdentity?             @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_identity")
+  buyerMember        Member?                     @relation("ItemSalePurchaseBuyer", fields: [buyerMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_buyer")
+  confirmedBy        User?                       @relation("ItemSalePurchaseConfirmedBy", fields: [confirmedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_confirmed_by")
+  reversedBy         User?                       @relation("ItemSalePurchaseReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_reversed_by")
+  createdBy          User                        @relation("ItemSalePurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_created_by")
+  updatedBy          User                        @relation("ItemSalePurchaseUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_purchase_updated_by")
+  inventoryMovements ItemSaleInventoryMovement[]
+  fund               ItemSaleFund?
+  fundLedgerEntries  ItemSaleFundLedger[]
+  walletAllocations  ItemSaleFundAllocation[]
+
+  @@index([status, updatedAt], map: "idx_item_sale_purchase_status_updated")
+  @@index([eventCodeChildId, status], map: "idx_item_sale_purchase_child_status")
+  @@index([buyerMemberId, status], map: "idx_item_sale_purchase_buyer_status")
+  @@index([memberIdentityId], map: "idx_item_sale_purchase_identity")
+  @@map("arya_item_sale_purchase")
+}
+
+/// Append-only physical inventory evidence. The unique idempotency key prevents
+/// duplicate stock effects, while reversalOfMovementId permits one reversal only.
+model ItemSaleInventoryMovement {
+  id                   String   @id @default(uuid()) @map("item_sale_inventory_movement_id") @db.Char(36)
+  eventCodeChildId     String   @map("event_code_child_id") @db.Char(36)
+  purchaseId           String?  @map("item_sale_purchase_id") @db.Char(36)
+  movementType         String   @map("movement_type") @db.VarChar(30)
+  quantityDelta        Int      @map("quantity_delta")
+  stockBefore          Int      @map("stock_before") @db.UnsignedInt
+  stockAfter           Int      @map("stock_after") @db.UnsignedInt
+  sourceReference      String   @map("source_reference") @db.VarChar(191)
+  idempotencyKey       String   @unique(map: "uk_item_sale_inventory_idempotency") @map("idempotency_key") @db.VarChar(191)
+  reversalOfMovementId String?  @unique(map: "uk_item_sale_inventory_reversal") @map("reversal_of_movement_id") @db.Char(36)
+  reason               String   @db.VarChar(1000)
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById          String   @map("created_by") @db.Char(36)
+
+  eventCodeChild   EventCodeChild             @relation(fields: [eventCodeChildId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_inventory_child")
+  purchase         ItemSalePurchase?          @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_inventory_purchase")
+  reversalOf       ItemSaleInventoryMovement? @relation("ItemSaleInventoryReversal", fields: [reversalOfMovementId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_inventory_reversal")
+  reversalMovement ItemSaleInventoryMovement? @relation("ItemSaleInventoryReversal")
+  createdBy        User                       @relation("ItemSaleInventoryMovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_inventory_created_by")
+
+  @@index([eventCodeChildId, createdAt], map: "idx_item_sale_inventory_child_created")
+  @@index([purchaseId, createdAt], map: "idx_item_sale_inventory_purchase_created")
+  @@index([createdById], map: "idx_item_sale_inventory_created_by")
+  @@map("arya_item_sale_inventory_movement")
+}
+
+/// Generic immutable audit evidence for item configuration and purchase actions.
+model ItemSaleAudit {
+  id         String   @id @default(uuid()) @map("item_sale_audit_id") @db.Char(36)
+  entityType String   @map("entity_type") @db.VarChar(30)
+  entityId   String   @map("entity_id") @db.Char(36)
+  action     String   @db.VarChar(50)
+  beforeData Json?    @map("before_data")
+  afterData  Json?    @map("after_data")
+  reason     String   @db.VarChar(1000)
+  actionAt   DateTime @default(now()) @map("action_at") @db.DateTime(3)
+  actionById String   @map("action_by") @db.Char(36)
+
+  actionBy User @relation("ItemSaleAuditActionBy", fields: [actionById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_audit_action_by")
+
+  @@index([entityType, entityId, actionAt], map: "idx_item_sale_audit_entity_action")
+  @@index([actionById], map: "idx_item_sale_audit_action_by")
+  @@map("arya_item_sale_audit")
+}
+
+/// One reconciled customer-fund position per ITEM_SALE bank transaction.
+/// The original bank amount is partitioned into sale allocation and remaining
+/// customer liability without changing the bank balance.
+model ItemSaleFund {
+  id                  String   @id @default(uuid()) @map("item_sale_fund_id") @db.Char(36)
+  bankTransactionId   String   @unique(map: "uk_item_sale_fund_transaction") @map("bank_transaction_id") @db.Char(36)
+  purchaseId          String?  @unique(map: "uk_item_sale_fund_purchase") @map("item_sale_purchase_id") @db.Char(36)
+  ownerMemberId       String?  @map("owner_member_id") @db.Char(36)
+  ownershipStatus     String   @default("SUSPENSE") @map("ownership_status") @db.VarChar(20)
+  originalAmount      Decimal  @map("original_amount") @db.Decimal(20, 2)
+  allocatedSaleAmount Decimal  @default(0) @map("allocated_sale_amount") @db.Decimal(20, 2)
+  otherAllocatedAmount Decimal @default(0) @map("other_allocated_amount") @db.Decimal(20, 2)
+  transferredAmount Decimal @default(0) @map("transferred_amount") @db.Decimal(20, 2)
+  unallocatedAmount   Decimal  @map("unallocated_amount") @db.Decimal(20, 2)
+  status              String   @default("OPEN") @db.VarChar(20)
+  version             Int      @default(1) @db.UnsignedInt
+  createdAt           DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById         String   @map("created_by") @db.Char(36)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById         String   @map("updated_by") @db.Char(36)
+
+  bankTransaction BankTransaction      @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_transaction")
+  purchase        ItemSalePurchase?    @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_purchase")
+  ownerMember     Member?              @relation("ItemSaleFundOwner", fields: [ownerMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_owner")
+  createdBy       User                 @relation("ItemSaleFundCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_created_by")
+  updatedBy       User                 @relation("ItemSaleFundUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_updated_by")
+  entries         ItemSaleFundLedger[]
+  allocations     ItemSaleFundAllocation[] @relation("ItemSaleFundAllocationSource")
+  outgoingCarryTransfers MemberEventCarryTransfer[] @relation("CarryItemSaleSource")
+  incomingCarryTransfers MemberEventCarryTransfer[] @relation("CarryItemSaleDestination")
+
+  @@index([ownerMemberId, status], map: "idx_item_sale_fund_owner_status")
+  @@index([ownershipStatus, status], map: "idx_item_sale_fund_ownership_status")
+  @@map("arya_item_sale_fund")
+}
+
+/// Authorized movement of unallocated ITEM_SALE customer liability from one
+/// bank receipt to a pending purchase of the same verified buyer. The source
+/// fund keeps the allocation in otherAllocatedAmount; the destination purchase
+/// records walletAppliedAmount. Reversals restore both sides without touching
+/// the bank transaction.
+model ItemSaleFundAllocation {
+  id                String    @id @default(uuid()) @map("item_sale_fund_allocation_id") @db.Char(36)
+  sourceFundId      String    @map("source_item_sale_fund_id") @db.Char(36)
+  purchaseId        String    @map("item_sale_purchase_id") @db.Char(36)
+  amount            Decimal   @db.Decimal(20, 2)
+  status            String    @default("ACTIVE") @db.VarChar(20)
+  idempotencyKey    String    @unique(map: "uk_item_sale_fund_allocation_idempotency") @map("idempotency_key") @db.VarChar(191)
+  reason            String    @db.VarChar(1000)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById       String    @map("created_by") @db.Char(36)
+  reversedAt        DateTime? @map("reversed_at") @db.DateTime(3)
+  reversedById      String?   @map("reversed_by") @db.Char(36)
+  reversalReason    String?   @map("reversal_reason") @db.VarChar(1000)
+
+  sourceFund  ItemSaleFund       @relation("ItemSaleFundAllocationSource", fields: [sourceFundId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_allocation_source")
+  purchase    ItemSalePurchase  @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_allocation_purchase")
+  createdBy   User              @relation("ItemSaleFundAllocationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_allocation_created_by")
+  reversedBy  User?             @relation("ItemSaleFundAllocationReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_allocation_reversed_by")
+
+  @@index([sourceFundId, status], map: "idx_item_sale_fund_allocation_source_status")
+  @@index([purchaseId, status], map: "idx_item_sale_fund_allocation_purchase_status")
+  @@index([createdById], map: "idx_item_sale_fund_allocation_created_by")
+  @@index([reversedById], map: "idx_item_sale_fund_allocation_reversed_by")
+  @@map("arya_item_sale_fund_allocation")
+}
+
+/// Append-only money movements inside an ITEM_SALE fund position. Positive
+/// deltas increase customer liability; negative deltas allocate it to a sale.
+model ItemSaleFundLedger {
+  purchaseTotalSnapshot Decimal? @map("purchase_total_snapshot") @db.Decimal(20,2)
+  purchaseVersionSnapshot Int? @map("purchase_version_snapshot") @db.UnsignedInt
+
+  postingOwnerMemberId String? @map("posting_owner_member_id") @db.Char(36)
+  postingOwnershipStatus String? @map("posting_ownership_status") @db.VarChar(20)
+  economicEffectiveDate DateTime? @map("economic_effective_date") @db.Date
+  postingOwner Member? @relation("ItemFundPostingOwner", fields: [postingOwnerMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  id                String   @id @default(uuid()) @map("item_sale_fund_ledger_id") @db.Char(36)
+  fundId            String   @map("item_sale_fund_id") @db.Char(36)
+  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
+  purchaseId        String?  @map("item_sale_purchase_id") @db.Char(36)
+  entryType         String   @map("entry_type") @db.VarChar(30)
+  amountDelta       Decimal  @map("amount_delta") @db.Decimal(20, 2)
+  balanceAfter      Decimal  @map("balance_after") @db.Decimal(20, 2)
+  idempotencyKey    String   @unique(map: "uk_item_sale_fund_ledger_idempotency") @map("idempotency_key") @db.VarChar(191)
+  reversalOfEntryId String?  @unique(map: "uk_item_sale_fund_ledger_reversal") @map("reversal_of_entry_id") @db.Char(36)
+  reason            String   @db.VarChar(1000)
+  createdAt         DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById       String   @map("created_by") @db.Char(36)
+
+  fund          ItemSaleFund        @relation(fields: [fundId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_fund")
+  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_carry_transfer")
+  purchase      ItemSalePurchase?   @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_purchase")
+  reversalOf    ItemSaleFundLedger? @relation("ItemSaleFundLedgerReversal", fields: [reversalOfEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_reversal")
+  reversalEntry ItemSaleFundLedger? @relation("ItemSaleFundLedgerReversal")
+  createdBy     User                @relation("ItemSaleFundLedgerCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_item_sale_fund_ledger_created_by")
+
+  @@index([fundId, createdAt], map: "idx_item_sale_fund_ledger_fund_created")
+  @@index([carryTransferId], map: "idx_item_sale_fund_ledger_carry_transfer")
+  @@index([purchaseId], map: "idx_item_sale_fund_ledger_purchase")
+  @@index([createdById], map: "idx_item_sale_fund_ledger_created_by")
+  @@map("arya_item_sale_fund_ledger")
+}
+
+/// Donor-owned unused credit received from internal transfers. Direct STANDARD
+/// donations and bank ITEM_SALE receipts remain in their existing evidence ledgers.
+model MemberFlexibleWallet {
+  id String @id @default(uuid()) @map("member_flexible_wallet_id") @db.Char(36)
   memberId String @map("member_id") @db.Char(36)
   eventCodeId String @map("event_code_id") @db.Char(36)
-  referenceNo String? @map("reference_no") @db.VarChar(100)
-  displayName String? @map("display_name") @db.VarChar(200)
-  startDate DateTime? @map("start_date") @db.Date
-  validUntil DateTime? @map("valid_until") @db.Date
-  activeFlag Boolean @default(true) @map("active_flag")
-  remark String? @db.VarChar(1000)
+  walletType String @map("wallet_type") @db.VarChar(20)
+  balance Decimal @default(0) @db.Decimal(20,2)
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String? @map("created_by") @db.Char(36)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
-  updatedById String? @map("updated_by") @db.Char(36)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries MemberFlexibleWalletEntry[]
+  outgoingTransfers MemberEventCarryTransfer[] @relation("CarryFlexibleSource")
+  incomingTransfers MemberEventCarryTransfer[] @relation("CarryFlexibleDestination")
+  @@unique([memberId,eventCodeId], map: "uq_member_flexible_wallet_scope")
+  @@index([walletType,balance], map: "idx_member_flexible_wallet_type_balance")
+  @@map("arya_member_flexible_wallet")
+}
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_member")
-  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_event_code")
-  createdBy User? @relation("MemberEventSubscriptionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_created_by")
-  updatedBy User? @relation("MemberEventSubscriptionUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_updated_by")
-  coverages MemberEventCoverage[]
-  balanceLedger MemberEventBalanceLedger[]
-  carryTransfersOut MemberEventCarryTransfer[] @relation("MemberEventCarryTransferSourceSubscription")
-  carryTransfersIn MemberEventCarryTransfer[] @relation("MemberEventCarryTransferDestinationSubscription")
+model MemberFlexibleWalletEntry {
+  id String @id @default(uuid()) @map("member_flexible_wallet_entry_id") @db.Char(36)
+  walletId String @map("member_flexible_wallet_id") @db.Char(36)
+  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
+  purchaseId String? @map("item_sale_purchase_id") @db.Char(36)
+  entryType String @map("entry_type") @db.VarChar(30)
+  amountDelta Decimal @map("amount_delta") @db.Decimal(20,2)
+  balanceAfter Decimal @map("balance_after") @db.Decimal(20,2)
+  reversalOfEntryId String? @unique(map: "uq_member_flexible_wallet_reversal") @map("reversal_of_entry_id") @db.Char(36)
+  idempotencyKey String @unique(map: "uq_member_flexible_wallet_entry_key") @map("idempotency_key") @db.VarChar(191)
+  effectiveDate DateTime @map("effective_date") @db.Date
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById String @map("created_by") @db.Char(36)
+  wallet MemberFlexibleWallet @relation(fields: [walletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  purchase ItemSalePurchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversalOf MemberFlexibleWalletEntry? @relation("FlexibleWalletReversal", fields: [reversalOfEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversalEntry MemberFlexibleWalletEntry? @relation("FlexibleWalletReversal")
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([walletId,createdAt], map: "idx_member_flexible_wallet_entry_wallet")
+  @@index([carryTransferId], map: "idx_member_flexible_wallet_entry_transfer")
+  @@index([purchaseId], map: "idx_member_flexible_wallet_entry_purchase")
+  @@map("arya_member_flexible_wallet_entry")
+}
 
+model MemberEventSubscription {
+  id               String    @id @default(uuid()) @map("member_event_subscription_id") @db.Char(36)
+  memberId         String    @map("member_id") @db.Char(36)
+  eventCodeId      String    @map("event_code_id") @db.Char(36)
+  eventCodeChildId String?   @map("event_code_child_id") @db.Char(36)
+  referenceNo      String?   @map("reference_no") @db.VarChar(100)
+  displayName      String?   @map("display_name") @db.VarChar(200)
+  startDate        DateTime? @map("start_date") @db.Date
+  validUntil       DateTime? @map("valid_until") @db.Date
+  activeFlag       Boolean   @default(true) @map("active_flag")
+  remark           String?   @db.VarChar(1000)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById      String?   @map("created_by") @db.Char(36)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  updatedById      String?   @map("updated_by") @db.Char(36)
+
+  member            Member                         @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_member")
+  eventCode         EventCode                      @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_event_code")
+  eventCodeChild    EventCodeChild?                @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_event_code_child_parent")
+  createdBy         User?                          @relation("MemberEventSubscriptionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_created_by")
+  updatedBy         User?                          @relation("MemberEventSubscriptionUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_sub_updated_by")
+  coverages         MemberEventCoverage[]
+  balanceLedger     MemberEventBalanceLedger[]
+  auditHistory      MemberEventSubscriptionAudit[]
+  carryTransfersOut MemberEventCarryTransfer[]     @relation("MemberEventCarryTransferSourceSubscription")
+  carryTransfersIn  MemberEventCarryTransfer[]     @relation("MemberEventCarryTransferDestinationSubscription")
+
+  @@unique([memberId, eventCodeChildId], map: "uk_member_event_sub_member_child")
   @@index([memberId, eventCodeId, activeFlag], map: "idx_member_event_sub_member_event")
   @@index([eventCodeId, activeFlag], map: "idx_member_event_sub_event")
+  @@index([eventCodeChildId], map: "idx_member_event_sub_event_code_child")
   @@index([referenceNo], map: "idx_member_event_sub_reference")
   @@index([validUntil], map: "idx_member_event_sub_valid_until")
   @@index([createdById], map: "idx_member_event_sub_created_by")
@@ -366,30 +813,52 @@ model MemberEventSubscription {
   @@map("arya_member_event_subscription")
 }
 
-model MemberEventCoverage {
-  id String @id @default(uuid()) @map("member_event_coverage_id") @db.Char(36)
-  subscriptionId String @map("member_event_subscription_id") @db.Char(36)
-  bankTransactionId String? @map("bank_transaction_id") @db.Char(36)
-  coverageSource String @default("TRANSACTION") @map("coverage_source") @db.VarChar(20)
-  coverageStatus String @default("ACTIVE") @map("coverage_status") @db.VarChar(20)
-  unitAmountSnapshot Decimal? @map("unit_amount_snapshot") @db.Decimal(20, 2)
-  durationMonthsSnapshot Int? @map("duration_months_snapshot") @db.UnsignedInt
-  grantedUnits Int? @map("granted_units") @db.UnsignedInt
-  amountApplied Decimal? @map("amount_applied") @db.Decimal(20, 2)
-  coverageFrom DateTime @map("coverage_from") @db.Date
-  coverageTo DateTime @map("coverage_to") @db.Date
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String? @map("created_by") @db.Char(36)
-  voidedAt DateTime? @map("voided_at") @db.DateTime(3)
-  voidedById String? @map("voided_by") @db.Char(36)
-  voidReason String? @map("void_reason") @db.VarChar(1000)
+/// Immutable audit trail for reservation, cancellation and Opening Coverage
+/// corrections. Financial source rows remain unchanged.
+model MemberEventSubscriptionAudit {
+  id             String   @id @default(uuid()) @map("member_event_subscription_audit_id") @db.Char(36)
+  subscriptionId String   @map("member_event_subscription_id") @db.Char(36)
+  coverageId     String?  @map("member_event_coverage_id") @db.Char(36)
+  action         String   @db.VarChar(40)
+  beforeData     Json?    @map("before_data")
+  afterData      Json?    @map("after_data")
+  reason         String   @db.VarChar(1000)
+  actionAt       DateTime @default(now()) @map("action_at") @db.DateTime(3)
+  actionById     String   @map("action_by") @db.Char(36)
 
-  subscription MemberEventSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_subscription")
-  bankTransaction BankTransaction? @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_transaction")
-  createdBy User? @relation("MemberEventCoverageCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_created_by")
-  voidedBy User? @relation("MemberEventCoverageVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_voided_by")
-  balanceLedger MemberEventBalanceLedger[]
+  subscription MemberEventSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_subscription_audit_subscription")
+  actionBy     User                    @relation("MemberEventSubscriptionAuditActionBy", fields: [actionById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_subscription_audit_action_by")
+
+  @@index([subscriptionId, actionAt], map: "idx_member_event_subscription_audit_subscription")
+  @@index([coverageId], map: "idx_member_event_subscription_audit_coverage")
+  @@index([actionById], map: "idx_member_event_subscription_audit_action_by")
+  @@map("arya_member_event_subscription_audit")
+}
+
+model MemberEventCoverage {
+  id                     String    @id @default(uuid()) @map("member_event_coverage_id") @db.Char(36)
+  subscriptionId         String    @map("member_event_subscription_id") @db.Char(36)
+  bankTransactionId      String?   @map("bank_transaction_id") @db.Char(36)
+  coverageSource         String    @default("TRANSACTION") @map("coverage_source") @db.VarChar(20)
+  coverageStatus         String    @default("ACTIVE") @map("coverage_status") @db.VarChar(20)
+  unitAmountSnapshot     Decimal?  @map("unit_amount_snapshot") @db.Decimal(20, 2)
+  durationMonthsSnapshot Int?      @map("duration_months_snapshot") @db.UnsignedInt
+  grantedUnits           Int?      @map("granted_units") @db.UnsignedInt
+  amountApplied          Decimal?  @map("amount_applied") @db.Decimal(20, 2)
+  coverageFrom           DateTime  @map("coverage_from") @db.Date
+  coverageTo             DateTime  @map("coverage_to") @db.Date
+  remark                 String?   @db.VarChar(1000)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById            String?   @map("created_by") @db.Char(36)
+  voidedAt               DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById             String?   @map("voided_by") @db.Char(36)
+  voidReason             String?   @map("void_reason") @db.VarChar(1000)
+
+  subscription    MemberEventSubscription    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_subscription")
+  bankTransaction BankTransaction?           @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_transaction")
+  createdBy       User?                      @relation("MemberEventCoverageCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_created_by")
+  voidedBy        User?                      @relation("MemberEventCoverageVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_cov_voided_by")
+  balanceLedger   MemberEventBalanceLedger[]
 
   @@index([subscriptionId, coverageStatus, coverageTo], map: "idx_member_event_cov_subscription")
   @@index([bankTransactionId], map: "idx_member_event_cov_transaction")
@@ -400,31 +869,31 @@ model MemberEventCoverage {
 }
 
 model MemberEventBalanceLedger {
-  id String @id @default(uuid()) @map("member_event_balance_ledger_id") @db.Char(36)
-  subscriptionId String @map("member_event_subscription_id") @db.Char(36)
-  bankTransactionId String? @map("bank_transaction_id") @db.Char(36)
-  coverageId String? @map("member_event_coverage_id") @db.Char(36)
-  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
-  entryType String @map("entry_type") @db.VarChar(20)
-  entryStatus String @default("ACTIVE") @map("entry_status") @db.VarChar(20)
-  amountDelta Decimal @map("amount_delta") @db.Decimal(20, 2)
-  effectiveDate DateTime @map("effective_date") @db.Date
-  postingSequence BigInt @map("posting_sequence") @db.UnsignedBigInt
-  unitAmountSnapshot Decimal? @map("unit_amount_snapshot") @db.Decimal(20, 2)
-  durationMonthsSnapshot Int? @map("duration_months_snapshot") @db.UnsignedInt
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String? @map("created_by") @db.Char(36)
-  voidedAt DateTime? @map("voided_at") @db.DateTime(3)
-  voidedById String? @map("voided_by") @db.Char(36)
-  voidReason String? @map("void_reason") @db.VarChar(1000)
+  id                     String    @id @default(uuid()) @map("member_event_balance_ledger_id") @db.Char(36)
+  subscriptionId         String    @map("member_event_subscription_id") @db.Char(36)
+  bankTransactionId      String?   @map("bank_transaction_id") @db.Char(36)
+  coverageId             String?   @map("member_event_coverage_id") @db.Char(36)
+  carryTransferId        String?   @map("member_event_carry_transfer_id") @db.Char(36)
+  entryType              String    @map("entry_type") @db.VarChar(20)
+  entryStatus            String    @default("ACTIVE") @map("entry_status") @db.VarChar(20)
+  amountDelta            Decimal   @map("amount_delta") @db.Decimal(20, 2)
+  effectiveDate          DateTime  @map("effective_date") @db.Date
+  postingSequence        BigInt    @map("posting_sequence") @db.UnsignedBigInt
+  unitAmountSnapshot     Decimal?  @map("unit_amount_snapshot") @db.Decimal(20, 2)
+  durationMonthsSnapshot Int?      @map("duration_months_snapshot") @db.UnsignedInt
+  remark                 String?   @db.VarChar(1000)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById            String?   @map("created_by") @db.Char(36)
+  voidedAt               DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById             String?   @map("voided_by") @db.Char(36)
+  voidReason             String?   @map("void_reason") @db.VarChar(1000)
 
-  subscription MemberEventSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_subscription")
-  bankTransaction BankTransaction? @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_transaction")
-  coverage MemberEventCoverage? @relation(fields: [coverageId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_coverage")
-  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_carry_transfer")
-  createdBy User? @relation("MemberEventBalanceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_created_by")
-  voidedBy User? @relation("MemberEventBalanceVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_voided_by")
+  subscription    MemberEventSubscription   @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_subscription")
+  bankTransaction BankTransaction?          @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_transaction")
+  coverage        MemberEventCoverage?      @relation(fields: [coverageId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_coverage")
+  carryTransfer   MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_carry_transfer")
+  createdBy       User?                     @relation("MemberEventBalanceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_created_by")
+  voidedBy        User?                     @relation("MemberEventBalanceVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_balance_voided_by")
 
   @@unique([subscriptionId, postingSequence], map: "uq_member_event_balance_subscription_sequence")
   @@index([subscriptionId, entryStatus, effectiveDate], map: "idx_member_event_balance_subscription")
@@ -439,42 +908,62 @@ model MemberEventBalanceLedger {
 }
 
 model MemberEventCarryTransfer {
-  id String @id @default(uuid()) @map("member_event_carry_transfer_id") @db.Char(36)
-  memberId String @map("member_id") @db.Char(36)
-  sourceSubscriptionId String? @map("source_subscription_id") @db.Char(36)
-  sourceCampaignId String? @map("source_campaign_id") @db.Char(36)
-  destinationSubscriptionId String? @map("destination_subscription_id") @db.Char(36)
-  destinationCampaignId String? @map("destination_campaign_id") @db.Char(36)
-  amount Decimal @db.Decimal(20, 2)
-  effectiveDate DateTime @map("effective_date") @db.Date
-  reason String @db.VarChar(1000)
-  status String @default("ACTIVE") @db.VarChar(20)
-  idempotencyKey String @unique(map: "uq_member_event_carry_transfer_idempotency") @map("idempotency_key") @db.VarChar(100)
-  requestHash String @map("request_hash") @db.Char(64)
-  reversalOfTransferId String? @unique(map: "uq_member_event_carry_transfer_reversal") @map("reversal_of_transfer_id") @db.Char(36)
-  destinationUnitAmountSnapshot Decimal @map("destination_unit_amount_snapshot") @db.Decimal(20, 2)
-  destinationDurationMonthsSnapshot Int @map("destination_duration_months_snapshot") @db.UnsignedInt
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String @map("created_by") @db.Char(36)
-  reversedAt DateTime? @map("reversed_at") @db.DateTime(3)
-  reversedById String? @map("reversed_by") @db.Char(36)
+  sourceStandardEventId String? @map("source_standard_event_id") @db.Char(36)
+  destinationStandardEventId String? @map("destination_standard_event_id") @db.Char(36)
+  sourceItemSaleFundId String? @map("source_item_sale_fund_id") @db.Char(36)
+  destinationItemSaleFundId String? @map("destination_item_sale_fund_id") @db.Char(36)
+  sourceFlexibleWalletId String? @map("source_flexible_wallet_id") @db.Char(36)
+  destinationFlexibleWalletId String? @map("destination_flexible_wallet_id") @db.Char(36)
+  sourceStandardEvent EventCode? @relation("CarryStandardSource", fields: [sourceStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationStandardEvent EventCode? @relation("CarryStandardDestination", fields: [destinationStandardEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceItemSaleFund ItemSaleFund? @relation("CarryItemSaleSource", fields: [sourceItemSaleFundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationItemSaleFund ItemSaleFund? @relation("CarryItemSaleDestination", fields: [destinationItemSaleFundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceFlexibleWallet MemberFlexibleWallet? @relation("CarryFlexibleSource", fields: [sourceFlexibleWalletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  destinationFlexibleWallet MemberFlexibleWallet? @relation("CarryFlexibleDestination", fields: [destinationFlexibleWalletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  flexibleWalletEntries MemberFlexibleWalletEntry[]
+  itemSaleFundEntries ItemSaleFundLedger[]
+  standardAllocation StandardFundAllocation?
 
-  member Member @relation("MemberEventCarryTransferMember", fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_member")
-  sourceSubscription MemberEventSubscription? @relation("MemberEventCarryTransferSourceSubscription", fields: [sourceSubscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_source_subscription")
-  sourceCampaign EventCampaign? @relation("MemberEventCarryTransferSourceCampaign", fields: [sourceCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_source_campaign")
-  destinationSubscription MemberEventSubscription? @relation("MemberEventCarryTransferDestinationSubscription", fields: [destinationSubscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_destination_subscription")
-  destinationCampaign EventCampaign? @relation("MemberEventCarryTransferDestinationCampaign", fields: [destinationCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_destination_campaign")
-  createdBy User @relation("MemberEventCarryTransferCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_created_by")
-  reversedBy User? @relation("MemberEventCarryTransferReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_reversed_by")
-  reversalOf MemberEventCarryTransfer? @relation("MemberEventCarryTransferReversal", fields: [reversalOfTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_reversal_of")
-  reversal MemberEventCarryTransfer? @relation("MemberEventCarryTransferReversal")
-  balanceLedger MemberEventBalanceLedger[]
-  campaignAllocation MemberEventCampaignAllocation? @relation("MemberEventCampaignAllocationTransfer")
-  campaignWalletEntries MemberEventCampaignWalletLedger[]
+  id                                String    @id @default(uuid()) @map("member_event_carry_transfer_id") @db.Char(36)
+  memberId                          String    @map("member_id") @db.Char(36)
+  sourceSubscriptionId              String?   @map("source_subscription_id") @db.Char(36)
+  sourceCampaignId                  String?   @map("source_campaign_id") @db.Char(36)
+  destinationSubscriptionId         String?   @map("destination_subscription_id") @db.Char(36)
+  destinationCampaignId             String?   @map("destination_campaign_id") @db.Char(36)
+  amount                            Decimal   @db.Decimal(20, 2)
+  effectiveDate                     DateTime  @map("effective_date") @db.Date
+  reason                            String    @db.VarChar(1000)
+  status                            String    @default("ACTIVE") @db.VarChar(20)
+  idempotencyKey                    String    @unique(map: "uq_member_event_carry_transfer_idempotency") @map("idempotency_key") @db.VarChar(100)
+  requestHash                       String    @map("request_hash") @db.Char(64)
+  reversalOfTransferId              String?   @unique(map: "uq_member_event_carry_transfer_reversal") @map("reversal_of_transfer_id") @db.Char(36)
+  destinationUnitAmountSnapshot     Decimal   @map("destination_unit_amount_snapshot") @db.Decimal(20, 2)
+  destinationDurationMonthsSnapshot Int       @map("destination_duration_months_snapshot") @db.UnsignedInt
+  createdAt                         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById                       String    @map("created_by") @db.Char(36)
+  reversedAt                        DateTime? @map("reversed_at") @db.DateTime(3)
+  reversedById                      String?   @map("reversed_by") @db.Char(36)
+
+  member                  Member                            @relation("MemberEventCarryTransferMember", fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_member")
+  sourceSubscription      MemberEventSubscription?          @relation("MemberEventCarryTransferSourceSubscription", fields: [sourceSubscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_source_subscription")
+  sourceCampaign          EventCampaign?                    @relation("MemberEventCarryTransferSourceCampaign", fields: [sourceCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_source_campaign")
+  destinationSubscription MemberEventSubscription?          @relation("MemberEventCarryTransferDestinationSubscription", fields: [destinationSubscriptionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_destination_subscription")
+  destinationCampaign     EventCampaign?                    @relation("MemberEventCarryTransferDestinationCampaign", fields: [destinationCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_destination_campaign")
+  createdBy               User                              @relation("MemberEventCarryTransferCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_created_by")
+  reversedBy              User?                             @relation("MemberEventCarryTransferReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_reversed_by")
+  reversalOf              MemberEventCarryTransfer?         @relation("MemberEventCarryTransferReversal", fields: [reversalOfTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_carry_transfer_reversal_of")
+  reversal                MemberEventCarryTransfer?         @relation("MemberEventCarryTransferReversal")
+  balanceLedger           MemberEventBalanceLedger[]
+  campaignAllocation      MemberEventCampaignAllocation?    @relation("MemberEventCampaignAllocationTransfer")
+  campaignWalletEntries   MemberEventCampaignWalletLedger[]
 
   @@index([memberId, effectiveDate], map: "idx_member_event_carry_transfer_member_date")
   @@index([sourceSubscriptionId, status, effectiveDate], map: "idx_member_event_carry_transfer_source")
   @@index([sourceCampaignId, status, effectiveDate], map: "idx_member_event_carry_transfer_source_campaign")
+  @@index([sourceItemSaleFundId, status, effectiveDate], map: "idx_member_event_carry_transfer_source_item")
+  @@index([destinationItemSaleFundId], map: "idx_member_event_carry_transfer_destination_item")
+  @@index([sourceFlexibleWalletId], map: "idx_member_event_carry_transfer_source_flexible")
+  @@index([destinationFlexibleWalletId], map: "idx_member_event_carry_transfer_destination_flexible")
   @@index([destinationSubscriptionId, status, effectiveDate], map: "idx_member_event_carry_transfer_destination")
   @@index([destinationCampaignId, status, effectiveDate], map: "idx_member_event_carry_transfer_campaign_destination")
   @@index([createdById], map: "idx_member_event_carry_transfer_created_by")
@@ -483,31 +972,31 @@ model MemberEventCarryTransfer {
 }
 
 model MemberEventCampaignAllocation {
-  id String @id @default(uuid()) @map("member_event_campaign_allocation_id") @db.Char(36)
-  memberId String @map("member_id") @db.Char(36)
-  eventCampaignId String @map("event_campaign_id") @db.Char(36)
-  carryTransferId String? @unique(map: "uq_member_event_campaign_allocation_transfer") @map("member_event_carry_transfer_id") @db.Char(36)
-  bankTransactionId String? @map("bank_transaction_id") @db.Char(36)
-  amountDelta Decimal @map("amount_delta") @db.Decimal(20, 2)
-  allocationType String @map("allocation_type") @db.VarChar(30)
-  allocationStatus String @default("ACTIVE") @map("allocation_status") @db.VarChar(20)
-  effectiveDate DateTime @map("effective_date") @db.Date
-  reason String @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String @map("created_by") @db.Char(36)
-  reversalOfAllocationId String? @unique(map: "uq_member_event_campaign_allocation_reversal") @map("reversal_of_allocation_id") @db.Char(36)
-  voidedAt DateTime? @map("voided_at") @db.DateTime(3)
-  voidedById String? @map("voided_by") @db.Char(36)
-  voidReason String? @map("void_reason") @db.VarChar(1000)
+  id                     String    @id @default(uuid()) @map("member_event_campaign_allocation_id") @db.Char(36)
+  memberId               String    @map("member_id") @db.Char(36)
+  eventCampaignId        String    @map("event_campaign_id") @db.Char(36)
+  carryTransferId        String?   @unique(map: "uq_member_event_campaign_allocation_transfer") @map("member_event_carry_transfer_id") @db.Char(36)
+  bankTransactionId      String?   @map("bank_transaction_id") @db.Char(36)
+  amountDelta            Decimal   @map("amount_delta") @db.Decimal(20, 2)
+  allocationType         String    @map("allocation_type") @db.VarChar(30)
+  allocationStatus       String    @default("ACTIVE") @map("allocation_status") @db.VarChar(20)
+  effectiveDate          DateTime  @map("effective_date") @db.Date
+  reason                 String    @db.VarChar(1000)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById            String    @map("created_by") @db.Char(36)
+  reversalOfAllocationId String?   @unique(map: "uq_member_event_campaign_allocation_reversal") @map("reversal_of_allocation_id") @db.Char(36)
+  voidedAt               DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById             String?   @map("voided_by") @db.Char(36)
+  voidReason             String?   @map("void_reason") @db.VarChar(1000)
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_member")
-  eventCampaign EventCampaign @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_campaign")
-  carryTransfer MemberEventCarryTransfer? @relation("MemberEventCampaignAllocationTransfer", fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_transfer")
-  bankTransaction BankTransaction? @relation("MemberEventCampaignAllocationTransaction", fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_transaction")
-  createdBy User @relation("MemberEventCampaignAllocationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_created_by")
-  voidedBy User? @relation("MemberEventCampaignAllocationVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_voided_by")
-  reversalOf MemberEventCampaignAllocation? @relation("MemberEventCampaignAllocationReversal", fields: [reversalOfAllocationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_reversal_of")
-  reversal MemberEventCampaignAllocation? @relation("MemberEventCampaignAllocationReversal")
+  member          Member                         @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_member")
+  eventCampaign   EventCampaign                  @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_campaign")
+  carryTransfer   MemberEventCarryTransfer?      @relation("MemberEventCampaignAllocationTransfer", fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_transfer")
+  bankTransaction BankTransaction?               @relation("MemberEventCampaignAllocationTransaction", fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_transaction")
+  createdBy       User                           @relation("MemberEventCampaignAllocationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_created_by")
+  voidedBy        User?                          @relation("MemberEventCampaignAllocationVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_voided_by")
+  reversalOf      MemberEventCampaignAllocation? @relation("MemberEventCampaignAllocationReversal", fields: [reversalOfAllocationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_allocation_reversal_of")
+  reversal        MemberEventCampaignAllocation? @relation("MemberEventCampaignAllocationReversal")
 
   @@index([memberId, eventCampaignId, allocationStatus, effectiveDate], map: "idx_member_event_campaign_allocation_member_campaign")
   @@index([eventCampaignId, allocationStatus, effectiveDate], map: "idx_member_event_campaign_allocation_campaign")
@@ -520,29 +1009,29 @@ model MemberEventCampaignAllocation {
 /// Donor-owned, Campaign-scoped wallet evidence. This holds only money that remains
 /// unallocated after a target-cap decision or that is subsequently transferred.
 model MemberEventCampaignWalletLedger {
-  id String @id @default(uuid()) @map("member_event_campaign_wallet_ledger_id") @db.Char(36)
-  memberId String @map("member_id") @db.Char(36)
-  eventCampaignId String @map("event_campaign_id") @db.Char(36)
-  bankTransactionId String? @map("bank_transaction_id") @db.Char(36)
-  carryTransferId String? @map("member_event_carry_transfer_id") @db.Char(36)
-  entryType String @map("entry_type") @db.VarChar(30)
-  entryStatus String @default("ACTIVE") @map("entry_status") @db.VarChar(20)
-  amountDelta Decimal @map("amount_delta") @db.Decimal(20, 2)
-  effectiveDate DateTime @map("effective_date") @db.Date
-  postingSequence BigInt @map("posting_sequence") @db.UnsignedBigInt
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String @map("created_by") @db.Char(36)
-  voidedAt DateTime? @map("voided_at") @db.DateTime(3)
-  voidedById String? @map("voided_by") @db.Char(36)
-  voidReason String? @map("void_reason") @db.VarChar(1000)
+  id                String    @id @default(uuid()) @map("member_event_campaign_wallet_ledger_id") @db.Char(36)
+  memberId          String    @map("member_id") @db.Char(36)
+  eventCampaignId   String    @map("event_campaign_id") @db.Char(36)
+  bankTransactionId String?   @map("bank_transaction_id") @db.Char(36)
+  carryTransferId   String?   @map("member_event_carry_transfer_id") @db.Char(36)
+  entryType         String    @map("entry_type") @db.VarChar(30)
+  entryStatus       String    @default("ACTIVE") @map("entry_status") @db.VarChar(20)
+  amountDelta       Decimal   @map("amount_delta") @db.Decimal(20, 2)
+  effectiveDate     DateTime  @map("effective_date") @db.Date
+  postingSequence   BigInt    @map("posting_sequence") @db.UnsignedBigInt
+  remark            String?   @db.VarChar(1000)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById       String    @map("created_by") @db.Char(36)
+  voidedAt          DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById        String?   @map("voided_by") @db.Char(36)
+  voidReason        String?   @map("void_reason") @db.VarChar(1000)
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_member")
-  eventCampaign EventCampaign @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_campaign")
-  bankTransaction BankTransaction? @relation("MemberEventCampaignWalletTransaction", fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_transaction")
-  carryTransfer MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_transfer")
-  createdBy User @relation("MemberEventCampaignWalletLedgerCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_created_by")
-  voidedBy User? @relation("MemberEventCampaignWalletLedgerVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_voided_by")
+  member          Member                    @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_member")
+  eventCampaign   EventCampaign             @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_campaign")
+  bankTransaction BankTransaction?          @relation("MemberEventCampaignWalletTransaction", fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_transaction")
+  carryTransfer   MemberEventCarryTransfer? @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_transfer")
+  createdBy       User                      @relation("MemberEventCampaignWalletLedgerCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_created_by")
+  voidedBy        User?                     @relation("MemberEventCampaignWalletLedgerVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_wallet_voided_by")
 
   @@unique([memberId, eventCampaignId, postingSequence], map: "uq_member_event_campaign_wallet_sequence")
   @@index([memberId, eventCampaignId, entryStatus, effectiveDate], map: "idx_member_event_campaign_wallet_member_campaign")
@@ -556,17 +1045,17 @@ model MemberEventCampaignWalletLedger {
 }
 
 model MemberEventCampaignParticipation {
-  id String @id @default(uuid()) @map("member_event_campaign_participation_id") @db.Char(36)
-  memberId String @map("member_id") @db.Char(36)
-  eventCampaignId String @map("event_campaign_id") @db.Char(36)
-  activeFlag Boolean @default(true) @map("active_flag")
-  remark String? @db.VarChar(1000)
-  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String @map("created_by") @db.Char(36)
+  id              String   @id @default(uuid()) @map("member_event_campaign_participation_id") @db.Char(36)
+  memberId        String   @map("member_id") @db.Char(36)
+  eventCampaignId String   @map("event_campaign_id") @db.Char(36)
+  activeFlag      Boolean  @default(true) @map("active_flag")
+  remark          String?  @db.VarChar(1000)
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById     String   @map("created_by") @db.Char(36)
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_participation_member")
+  member        Member        @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_participation_member")
   eventCampaign EventCampaign @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_participation_campaign")
-  createdBy User @relation("MemberEventCampaignParticipationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_participation_created_by")
+  createdBy     User          @relation("MemberEventCampaignParticipationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_member_event_campaign_participation_created_by")
 
   @@unique([memberId, eventCampaignId], map: "uq_member_event_campaign_participation_member_campaign")
   @@index([memberId, activeFlag], map: "idx_member_event_campaign_participation_member_active")
@@ -576,24 +1065,25 @@ model MemberEventCampaignParticipation {
 }
 
 model BankAccount {
-  id           String   @id @default(uuid()) @map("bank_account_id") @db.Char(36)
-  bankCode     String   @map("bank_code") @db.VarChar(30)
-  bankName     String   @map("bank_name") @db.VarChar(100)
-  accountNo    String   @map("account_no") @db.VarChar(100)
-  accountName  String   @map("account_name") @db.VarChar(200)
-  currencyCode String   @default("IDR") @map("currency_code") @db.Char(3)
+
+  id                     String    @id @default(uuid()) @map("bank_account_id") @db.Char(36)
+  bankCode               String    @map("bank_code") @db.VarChar(30)
+  bankName               String    @map("bank_name") @db.VarChar(100)
+  accountNo              String    @map("account_no") @db.VarChar(100)
+  accountName            String    @map("account_name") @db.VarChar(200)
+  currencyCode           String    @default("IDR") @map("currency_code") @db.Char(3)
   openingBalance         Decimal?  @map("opening_balance") @db.Decimal(19, 2)
   openingBalanceDate     DateTime? @map("opening_balance_date") @db.Date
   openingBalanceLockedAt DateTime? @map("opening_balance_locked_at") @db.DateTime(3)
-  activeFlag   Boolean  @default(true) @map("active_flag")
-  createdById  String?  @map("created_by") @db.Char(36)
-  updatedById  String?  @map("updated_by") @db.Char(36)
-  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(0)
+  activeFlag             Boolean   @default(true) @map("active_flag")
+  createdById            String?   @map("created_by") @db.Char(36)
+  updatedById            String?   @map("updated_by") @db.Char(36)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.DateTime(0)
 
-  createdBy  User?                 @relation("BankAccountCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  updatedBy  User?                 @relation("BankAccountUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  statements BankStatementUpload[]
+  createdBy               User?                        @relation("BankAccountCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  updatedBy               User?                        @relation("BankAccountUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  statements              BankStatementUpload[]
   statementUploadAttempts BankStatementUploadAttempt[]
 
   @@unique([bankCode, accountNo], map: "uk_bank_account_bank_account_no")
@@ -602,37 +1092,37 @@ model BankAccount {
 
 model BankStatementUpload {
   firstSeenMemberIdentities MemberIdentity[]
-  id               String    @id @default(uuid()) @map("statement_upload_id") @db.Char(36)
-  bankAccountId    String    @map("bank_account_id") @db.Char(36)
-  fileName         String    @map("file_name") @db.VarChar(255)
-  periodFrom       DateTime? @map("period_from") @db.Date
-  periodTo         DateTime? @map("period_to") @db.Date
-  totalTransaction Int       @default(0) @map("total_transaction")
-  totalCredit      Decimal   @default(0) @map("total_credit") @db.Decimal(20, 2)
-  totalDebit       Decimal   @default(0) @map("total_debit") @db.Decimal(20, 2)
-  status           String    @default("RAW") @db.VarChar(20)
-  uploadedAt       DateTime  @default(now()) @map("uploaded_at") @db.DateTime(0)
-  uploadedById     String    @map("uploaded_by") @db.Char(36)
-  executedAt       DateTime? @map("executed_at") @db.DateTime(0)
-  executedById     String?   @map("executed_by") @db.Char(36)
-  finalizedAt      DateTime? @map("finalized_at") @db.DateTime(0)
-  finalizedById    String?   @map("finalized_by") @db.Char(36)
-  remark           String?   @db.VarChar(1000)
-  withdrawnAt      DateTime? @map("withdrawn_at") @db.DateTime(3)
-  withdrawnById    String?   @map("withdrawn_by") @db.Char(36)
-  withdrawalReason String?   @map("withdrawal_reason") @db.VarChar(1000)
-  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.DateTime(0)
+  id                        String           @id @default(uuid()) @map("statement_upload_id") @db.Char(36)
+  bankAccountId             String           @map("bank_account_id") @db.Char(36)
+  fileName                  String           @map("file_name") @db.VarChar(255)
+  periodFrom                DateTime?        @map("period_from") @db.Date
+  periodTo                  DateTime?        @map("period_to") @db.Date
+  totalTransaction          Int              @default(0) @map("total_transaction")
+  totalCredit               Decimal          @default(0) @map("total_credit") @db.Decimal(20, 2)
+  totalDebit                Decimal          @default(0) @map("total_debit") @db.Decimal(20, 2)
+  status                    String           @default("RAW") @db.VarChar(20)
+  uploadedAt                DateTime         @default(now()) @map("uploaded_at") @db.DateTime(0)
+  uploadedById              String           @map("uploaded_by") @db.Char(36)
+  executedAt                DateTime?        @map("executed_at") @db.DateTime(0)
+  executedById              String?          @map("executed_by") @db.Char(36)
+  finalizedAt               DateTime?        @map("finalized_at") @db.DateTime(0)
+  finalizedById             String?          @map("finalized_by") @db.Char(36)
+  remark                    String?          @db.VarChar(1000)
+  withdrawnAt               DateTime?        @map("withdrawn_at") @db.DateTime(3)
+  withdrawnById             String?          @map("withdrawn_by") @db.Char(36)
+  withdrawalReason          String?          @map("withdrawal_reason") @db.VarChar(1000)
+  createdAt                 DateTime         @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                 DateTime         @updatedAt @map("updated_at") @db.DateTime(0)
 
-  bankAccount BankAccount @relation(fields: [bankAccountId], references: [id])
-  uploadedBy  User        @relation("StatementUploadedBy", fields: [uploadedById], references: [id])
-  executedBy  User?       @relation("StatementExecutedBy", fields: [executedById], references: [id])
-  finalizedBy User?       @relation("StatementFinalizedBy", fields: [finalizedById], references: [id])
-  withdrawnBy User?       @relation("StatementWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_withdrawn_by")
-  transactions BankTransaction[]
-  approval     ReconciliationApproval?
-  correctionProposals ReconciliationCorrectionProposal[]
-  uploadAttempt BankStatementUploadAttempt?
+  bankAccount                BankAccount                        @relation(fields: [bankAccountId], references: [id])
+  uploadedBy                 User                               @relation("StatementUploadedBy", fields: [uploadedById], references: [id])
+  executedBy                 User?                              @relation("StatementExecutedBy", fields: [executedById], references: [id])
+  finalizedBy                User?                              @relation("StatementFinalizedBy", fields: [finalizedById], references: [id])
+  withdrawnBy                User?                              @relation("StatementWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_withdrawn_by")
+  transactions               BankTransaction[]
+  approval                   ReconciliationApproval?
+  correctionProposals        ReconciliationCorrectionProposal[]
+  uploadAttempt              BankStatementUploadAttempt?
   matchedStatementDuplicates BankStatementUploadDuplicate[]
 
   @@index([bankAccountId, status], map: "idx_bank_statement_account_status")
@@ -641,21 +1131,27 @@ model BankStatementUpload {
 }
 
 model BankStatementUploadAttempt {
-  id                       String    @id @default(uuid()) @map("upload_attempt_id") @db.Char(36)
-  bankAccountId            String    @map("bank_account_id") @db.Char(36)
-  fileName                 String    @map("file_name") @db.VarChar(255)
-  sourceTotalTransaction   Int       @map("source_total_transaction")
-  sourceTotalCredit        Decimal   @map("source_total_credit") @db.Decimal(20, 2)
-  sourceTotalDebit         Decimal   @map("source_total_debit") @db.Decimal(20, 2)
-  importedTransactionCount Int       @map("imported_transaction_count")
+  id                        String   @id @default(uuid()) @map("upload_attempt_id") @db.Char(36)
+  bankAccountId             String   @map("bank_account_id") @db.Char(36)
+  fileName                  String   @map("file_name") @db.VarChar(255)
+  sourceTotalTransaction    Int      @map("source_total_transaction")
+  sourceTotalCredit         Decimal  @map("source_total_credit") @db.Decimal(20, 2)
+  sourceTotalDebit          Decimal  @map("source_total_debit") @db.Decimal(20, 2)
+  sourceFileFormat          String?  @map("source_file_format") @db.VarChar(4)
+  sourcePeriodFrom          DateTime? @map("source_period_from") @db.Date
+  sourcePeriodTo            DateTime? @map("source_period_to") @db.Date
+  sourceCurrencyCode        String?  @map("source_currency_code") @db.Char(3)
+  sourceOpeningBalance      Decimal? @map("source_opening_balance") @db.Decimal(20, 2)
+  sourceClosingBalance      Decimal? @map("source_closing_balance") @db.Decimal(20, 2)
+  importedTransactionCount  Int      @map("imported_transaction_count")
   duplicateTransactionCount Int      @map("duplicate_transaction_count")
-  uploadedAt               DateTime  @default(now()) @map("uploaded_at") @db.DateTime(3)
-  uploadedById             String    @map("uploaded_by") @db.Char(36)
-  statementUploadId        String?   @unique(map: "uk_bank_statement_attempt_statement") @map("statement_upload_id") @db.Char(36)
+  uploadedAt                DateTime @default(now()) @map("uploaded_at") @db.DateTime(3)
+  uploadedById              String   @map("uploaded_by") @db.Char(36)
+  statementUploadId         String?  @unique(map: "uk_bank_statement_attempt_statement") @map("statement_upload_id") @db.Char(36)
 
-  bankAccount     BankAccount                     @relation(fields: [bankAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_bank_account")
-  uploadedBy      User                            @relation("StatementUploadAttemptUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_uploaded_by")
-  statementUpload BankStatementUpload?            @relation(fields: [statementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_statement")
+  bankAccount     BankAccount                    @relation(fields: [bankAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_bank_account")
+  uploadedBy      User                           @relation("StatementUploadAttemptUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_uploaded_by")
+  statementUpload BankStatementUpload?           @relation(fields: [statementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_attempt_statement")
   duplicates      BankStatementUploadDuplicate[]
 
   @@index([bankAccountId, uploadedAt], map: "idx_bank_statement_attempt_account_uploaded")
@@ -664,93 +1160,125 @@ model BankStatementUploadAttempt {
 }
 
 model BankStatementUploadDuplicate {
-  id                       String    @id @default(uuid()) @map("duplicate_id") @db.Char(36)
-  uploadAttemptId          String    @map("upload_attempt_id") @db.Char(36)
-  matchedStatementUploadId String    @map("matched_statement_upload_id") @db.Char(36)
-  matchedBankTransactionId String    @map("matched_bank_transaction_id") @db.Char(36)
-  sourceTransactionNo      Int       @map("source_transaction_no")
-  sourceWorksheetRow       Int?      @map("source_worksheet_row")
-  sourceSheetName          String?   @map("source_sheet_name") @db.VarChar(150)
-  transactionDate          DateTime? @map("transaction_date") @db.Date
-  transactionType          String?   @map("transaction_type") @db.VarChar(20)
-  referenceNo              String?   @map("reference_no") @db.VarChar(150)
-  senderName               String?   @map("sender_name") @db.VarChar(255)
-  sourceDescription        String?   @map("source_description") @db.Text
-  originalAmount           Decimal   @map("original_amount") @db.Decimal(20, 2)
-  signatureHash            String    @map("signature_hash") @db.Char(64)
-  createdAt                DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  id                        String    @id @default(uuid()) @map("duplicate_id") @db.Char(36)
+  uploadAttemptId           String    @map("upload_attempt_id") @db.Char(36)
+  matchedStatementUploadId  String    @map("matched_statement_upload_id") @db.Char(36)
+  matchedBankTransactionId  String    @map("matched_bank_transaction_id") @db.Char(36)
+  sourceTransactionNo       Int       @map("source_transaction_no")
+  sourceWorksheetRow        Int?      @map("source_worksheet_row")
+  sourceSheetName           String?   @map("source_sheet_name") @db.VarChar(150)
+  transactionDate           DateTime? @map("transaction_date") @db.Date
+  transactionType           String?   @map("transaction_type") @db.VarChar(20)
+  referenceNo               String?   @map("reference_no") @db.VarChar(150)
+  senderName                String?   @map("sender_name") @db.VarChar(255)
+  sourceDescription         String?   @map("source_description") @db.Text
+  branchCode                String?   @map("source_branch_code") @db.VarChar(4)
+  runningBalance            Decimal?  @map("source_running_balance") @db.Decimal(20, 2)
+  originalAmount            Decimal   @map("original_amount") @db.Decimal(20, 2)
+  signatureHash             String    @map("signature_hash") @db.Char(64)
+  matchType                 String    @default("EXACT") @map("match_type") @db.VarChar(20)
+  importedBankTransactionId String?   @map("imported_bank_transaction_id") @db.Char(36)
+  resolutionStatus          String    @default("CONFIRMED") @map("resolution_status") @db.VarChar(20)
+  resolvedAt                DateTime? @map("resolved_at") @db.DateTime(3)
+  resolvedById              String?   @map("resolved_by") @db.Char(36)
+  resolutionReason          String?   @map("resolution_reason") @db.VarChar(1000)
+  createdAt                 DateTime  @default(now()) @map("created_at") @db.DateTime(3)
 
-  uploadAttempt          BankStatementUploadAttempt @relation(fields: [uploadAttemptId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_attempt")
-  matchedStatementUpload BankStatementUpload        @relation(fields: [matchedStatementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_matched_statement")
-  matchedBankTransaction BankTransaction            @relation(fields: [matchedBankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_matched_transaction")
+  uploadAttempt           BankStatementUploadAttempt @relation(fields: [uploadAttemptId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_attempt")
+  matchedStatementUpload  BankStatementUpload        @relation(fields: [matchedStatementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_matched_statement")
+  matchedBankTransaction  BankTransaction            @relation(fields: [matchedBankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_matched_transaction")
+  importedBankTransaction BankTransaction?           @relation("StatementDuplicateImportedTransaction", fields: [importedBankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_imported_transaction")
+  resolvedBy              User?                      @relation("StatementDuplicateResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_statement_duplicate_resolved_by")
 
   @@index([uploadAttemptId], map: "idx_bank_statement_duplicate_attempt")
   @@index([matchedStatementUploadId], map: "idx_bank_statement_duplicate_matched_statement")
   @@index([matchedBankTransactionId], map: "idx_bank_statement_duplicate_matched_transaction")
   @@index([signatureHash], map: "idx_bank_statement_duplicate_signature")
+  @@index([matchType, resolutionStatus], map: "idx_bank_statement_duplicate_match_resolution")
+  @@index([importedBankTransactionId], map: "idx_bank_statement_duplicate_imported")
+  @@index([resolvedById], map: "idx_bank_statement_duplicate_resolved_by")
   @@map("arya_bank_statement_upload_duplicate")
 }
 
 model BankTransaction {
-  memberIdentityId String? @map("member_identity_id") @db.Char(36)
-  memberIdentity MemberIdentity? @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_member_identity")
+  exclusionCategory String? @map("exclusion_category") @db.VarChar(40)
+
+  memberIdentityId              String?         @map("member_identity_id") @db.Char(36)
+  memberIdentity                MemberIdentity? @relation(fields: [memberIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_member_identity")
+  draftMemberId                 String?         @map("draft_member_id") @db.Char(36)
+  draftMemberSelectionSource    String?         @map("draft_member_selection_source") @db.VarChar(20)
+  draftMember                   Member?         @relation("DraftDonorSelection", fields: [draftMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_draft_member")
+  id                            String          @id @default(uuid()) @map("bank_transaction_id") @db.Char(36)
+  statementUploadId             String          @map("statement_upload_id") @db.Char(36)
+  rowNo                         Int?            @map("row_no")
+  transactionDate               DateTime?       @map("transaction_date") @db.Date
+  transactionType               String?         @map("transaction_type") @db.VarChar(20)
+  referenceNo                   String?         @map("reference_no") @db.VarChar(150)
+  senderName                    String?         @map("sender_name") @db.VarChar(255)
+  operatorSenderName            String?         @map("operator_sender_name") @db.VarChar(255)
+  description                   String?         @db.Text
+  originalAmount                Decimal         @map("original_amount") @db.Decimal(20, 2)
+  suffixCode                    String?         @map("suffix_code") @db.Char(3)
+  suggestedEventCodeId          String?         @map("suggested_event_code_id") @db.Char(36)
+  eventCodeId                   String?         @map("event_code_id") @db.Char(36)
+  eventCodeChildId              String?         @map("event_code_child_id") @db.Char(36)
+  eventCampaignId               String?         @map("event_campaign_id") @db.Char(36)
+  baseAmount                    Decimal?        @map("base_amount") @db.Decimal(20, 2)
+  status                        String          @default("RAW") @db.VarChar(20)
+  remark                        String?         @db.VarChar(1000)
+  sourceType                    String          @default("BANK") @map("source_type") @db.VarChar(20)
+  correctionReason              String?         @map("correction_reason") @db.VarChar(1000)
+  manualAddedAt                 DateTime?       @map("manual_added_at") @db.DateTime(0)
+  manualAddedById               String?         @map("manual_added_by") @db.Char(36)
+  reconciliationExcludedAt      DateTime?       @map("reconciliation_excluded_at") @db.DateTime(0)
+  reconciliationExcludedById    String?         @map("reconciliation_excluded_by") @db.Char(36)
+  reconciliationExclusionReason String?         @map("reconciliation_exclusion_reason") @db.VarChar(1000)
+  evidenceFingerprint           String?         @map("evidence_fingerprint") @db.Char(64)
+  sourceWorksheetRow            Int?            @map("source_worksheet_row")
+  branchCode                    String?         @map("source_branch_code") @db.VarChar(4)
+  runningBalance                Decimal?        @map("source_running_balance") @db.Decimal(20, 2)
+  createdAt                     DateTime        @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt                     DateTime        @updatedAt @map("updated_at") @db.DateTime(0)
+
+  statementUpload                   BankStatementUpload               @relation(fields: [statementUploadId], references: [id])
+  suggestedEventCode                EventCode?                        @relation("SuggestedEventCode", fields: [suggestedEventCodeId], references: [id])
+  eventCode                         EventCode?                        @relation("FinalEventCode", fields: [eventCodeId], references: [id])
+  eventCodeChild                    EventCodeChild?                   @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_event_code_child_parent")
+  eventCampaign                     EventCampaign?                    @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_event_campaign")
+  manualAddedBy                     User?                             @relation("BankTransactionManualAddedBy", fields: [manualAddedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_manual_added_by")
+  reconciliationExcludedBy          User?                             @relation("BankTransactionExcludedBy", fields: [reconciliationExcludedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_excluded_by")
+  history                           BankTransactionHistory[]
+  correctionItems                   ReconciliationCorrectionItem[]
+  memberEventCoverages              MemberEventCoverage[]
+  memberEventBalanceLedger          MemberEventBalanceLedger[]
+  memberEventCampaignAllocations    MemberEventCampaignAllocation[]   @relation("MemberEventCampaignAllocationTransaction")
+  memberEventCampaignWalletEntries  MemberEventCampaignWalletLedger[] @relation("MemberEventCampaignWalletTransaction")
+  matchedStatementUploadDuplicates  BankStatementUploadDuplicate[]
+  importedStatementUploadDuplicates BankStatementUploadDuplicate[]    @relation("StatementDuplicateImportedTransaction")
+  itemSalePurchase                  ItemSalePurchase?
+  itemSaleFund                      ItemSaleFund?
+
   @@index([memberIdentityId], map: "idx_bank_transaction_member_identity")
-  id                   String    @id @default(uuid()) @map("bank_transaction_id") @db.Char(36)
-  statementUploadId    String    @map("statement_upload_id") @db.Char(36)
-  rowNo                Int?      @map("row_no")
-  transactionDate      DateTime? @map("transaction_date") @db.Date
-  transactionType      String?   @map("transaction_type") @db.VarChar(20)
-  referenceNo          String?   @map("reference_no") @db.VarChar(150)
-  senderName           String?   @map("sender_name") @db.VarChar(255)
-  description          String?   @db.Text
-  originalAmount       Decimal   @map("original_amount") @db.Decimal(20, 2)
-  suffixCode           String?   @map("suffix_code") @db.Char(3)
-  suggestedEventCodeId String?   @map("suggested_event_code_id") @db.Char(36)
-  eventCodeId          String?   @map("event_code_id") @db.Char(36)
-  eventCampaignId      String?   @map("event_campaign_id") @db.Char(36)
-  baseAmount           Decimal?  @map("base_amount") @db.Decimal(20, 2)
-  status               String    @default("RAW") @db.VarChar(20)
-  remark               String?   @db.VarChar(1000)
-  sourceType           String    @default("BANK") @map("source_type") @db.VarChar(20)
-  correctionReason     String?   @map("correction_reason") @db.VarChar(1000)
-  manualAddedAt        DateTime? @map("manual_added_at") @db.DateTime(0)
-  manualAddedById      String?   @map("manual_added_by") @db.Char(36)
-  reconciliationExcludedAt DateTime? @map("reconciliation_excluded_at") @db.DateTime(0)
-  reconciliationExcludedById String? @map("reconciliation_excluded_by") @db.Char(36)
-  reconciliationExclusionReason String? @map("reconciliation_exclusion_reason") @db.VarChar(1000)
-  createdAt            DateTime  @default(now()) @map("created_at") @db.DateTime(0)
-  updatedAt            DateTime  @updatedAt @map("updated_at") @db.DateTime(0)
-
-  statementUpload    BankStatementUpload       @relation(fields: [statementUploadId], references: [id])
-  suggestedEventCode EventCode?                @relation("SuggestedEventCode", fields: [suggestedEventCodeId], references: [id])
-  eventCode          EventCode?                @relation("FinalEventCode", fields: [eventCodeId], references: [id])
-  eventCampaign      EventCampaign?            @relation(fields: [eventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_event_campaign")
-  manualAddedBy      User?                     @relation("BankTransactionManualAddedBy", fields: [manualAddedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_manual_added_by")
-  reconciliationExcludedBy User?               @relation("BankTransactionExcludedBy", fields: [reconciliationExcludedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_transaction_excluded_by")
-  history            BankTransactionHistory[]
-  correctionItems    ReconciliationCorrectionItem[]
-  memberEventCoverages MemberEventCoverage[]
-  memberEventBalanceLedger MemberEventBalanceLedger[]
-  memberEventCampaignAllocations MemberEventCampaignAllocation[] @relation("MemberEventCampaignAllocationTransaction")
-  memberEventCampaignWalletEntries MemberEventCampaignWalletLedger[] @relation("MemberEventCampaignWalletTransaction")
-  matchedStatementUploadDuplicates BankStatementUploadDuplicate[]
-
+  @@index([draftMemberId], map: "idx_bank_transaction_draft_member")
   @@index([eventCampaignId], map: "idx_bank_transaction_event_campaign")
+  @@index([eventCodeChildId], map: "idx_bank_transaction_event_code_child")
   @@index([manualAddedById], map: "idx_bank_transaction_manual_added_by")
   @@index([reconciliationExcludedAt], map: "idx_bank_transaction_reconciliation_excluded")
   @@index([reconciliationExcludedById], map: "idx_bank_transaction_excluded_by")
+  @@index([evidenceFingerprint], map: "idx_bank_transaction_evidence_fingerprint")
+  @@index([eventCodeId, status, transactionDate], map: "idx_bank_transaction_event_status_date")
   @@map("arya_bank_transaction")
 }
 
 model BankTransactionHistory {
-  id                    String   @id @default(uuid()) @map("transaction_history_id") @db.Char(36)
-  bankTransactionId     String   @map("bank_transaction_id") @db.Char(36)
-  fieldName             String?  @map("field_name") @db.VarChar(100)
-  oldValue              String?  @map("old_value") @db.Text
-  newValue              String?  @map("new_value") @db.Text
-  remark                String?  @db.VarChar(1000)
-  changedAt             DateTime @default(now()) @map("changed_at") @db.DateTime(0)
-  changedById           String   @map("changed_by") @db.Char(36)
+  id                String   @id @default(uuid()) @map("transaction_history_id") @db.Char(36)
+  bankTransactionId String   @map("bank_transaction_id") @db.Char(36)
+  fieldName         String?  @map("field_name") @db.VarChar(100)
+  oldValue          String?  @map("old_value") @db.Text
+  newValue          String?  @map("new_value") @db.Text
+  remark            String?  @db.VarChar(1000)
+  changedAt         DateTime @default(now()) @map("changed_at") @db.DateTime(0)
+  changedById       String   @map("changed_by") @db.Char(36)
 
   transaction BankTransaction @relation(fields: [bankTransactionId], references: [id])
   changedBy   User            @relation("TransactionHistoryChangedBy", fields: [changedById], references: [id])
@@ -759,6 +1287,8 @@ model BankTransactionHistory {
 }
 
 model ReconciliationApproval {
+  recoveries ApprovalRecovery[]
+
   id                String    @id @default(uuid()) @map("approval_id") @db.Char(36)
   statementUploadId String    @unique @map("statement_upload_id") @db.Char(36)
   status            String    @default("PENDING") @db.VarChar(20)
@@ -770,11 +1300,11 @@ model ReconciliationApproval {
   createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(0)
 
-  statementUpload BankStatementUpload              @relation(fields: [statementUploadId], references: [id])
-  submittedBy     User                             @relation("ApprovalSubmittedBy", fields: [submittedById], references: [id])
-  decidedBy       User?                            @relation("ApprovalDecidedBy", fields: [decidedById], references: [id])
-  history         ReconciliationApprovalHistory[]
-  approvers       ReconciliationApprovalApprover[]
+  statementUpload     BankStatementUpload                @relation(fields: [statementUploadId], references: [id])
+  submittedBy         User                               @relation("ApprovalSubmittedBy", fields: [submittedById], references: [id])
+  decidedBy           User?                              @relation("ApprovalDecidedBy", fields: [decidedById], references: [id])
+  history             ReconciliationApprovalHistory[]
+  approvers           ReconciliationApprovalApprover[]
   correctionProposals ReconciliationCorrectionProposal[]
 
   @@index([status, submittedAt])
@@ -796,6 +1326,8 @@ model ReconciliationApprovalApprover {
 }
 
 model ReconciliationCorrectionProposal {
+  approvalRecoveries ApprovalRecovery[]
+
   id                String    @id @default(uuid()) @map("correction_proposal_id") @db.Char(36)
   approvalId        String    @map("approval_id") @db.Char(36)
   statementUploadId String    @map("statement_upload_id") @db.Char(36)
@@ -807,12 +1339,12 @@ model ReconciliationCorrectionProposal {
   createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(0)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(0)
 
-  approval       ReconciliationApproval @relation(fields: [approvalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_approval")
-  statementUpload BankStatementUpload @relation(fields: [statementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_statement")
-  proposedBy     User @relation("ReconciliationCorrectionProposedBy", fields: [proposedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_proposed_by")
-  decidedBy      User? @relation("ReconciliationCorrectionDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_decided_by")
-  items          ReconciliationCorrectionItem[]
-  approvers      ReconciliationCorrectionApprover[]
+  approval        ReconciliationApproval             @relation(fields: [approvalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_approval")
+  statementUpload BankStatementUpload                @relation(fields: [statementUploadId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_statement")
+  proposedBy      User                               @relation("ReconciliationCorrectionProposedBy", fields: [proposedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_proposed_by")
+  decidedBy       User?                              @relation("ReconciliationCorrectionDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_proposal_decided_by")
+  items           ReconciliationCorrectionItem[]
+  approvers       ReconciliationCorrectionApprover[]
 
   @@index([approvalId, status], map: "idx_correction_proposal_approval_status")
   @@index([statementUploadId, status], map: "idx_correction_proposal_statement_status")
@@ -822,34 +1354,47 @@ model ReconciliationCorrectionProposal {
 }
 
 model ReconciliationCorrectionItem {
-  id                    String    @id @default(uuid()) @map("correction_item_id") @db.Char(36)
-  proposalId            String    @map("correction_proposal_id") @db.Char(36)
-  action                String    @db.VarChar(20)
-  bankTransactionId     String?   @map("bank_transaction_id") @db.Char(36)
-  beforeEventCodeId     String?   @map("before_event_code_id") @db.Char(36)
-  beforeEventCampaignId String?   @map("before_event_campaign_id") @db.Char(36)
-  proposedEventCodeId   String?   @map("proposed_event_code_id") @db.Char(36)
-  proposedEventCampaignId String? @map("proposed_event_campaign_id") @db.Char(36)
-  beforeRemark          String?   @map("before_remark") @db.VarChar(1000)
-  proposedRemark        String?   @map("proposed_remark") @db.VarChar(1000)
-  correctionReason      String?   @map("correction_reason") @db.VarChar(1000)
-  manualTransactionDate DateTime? @map("manual_transaction_date") @db.Date
-  manualTransactionType String?   @map("manual_transaction_type") @db.VarChar(20)
-  manualDescription     String?   @map("manual_description") @db.Text
-  manualOriginalAmount  Decimal?  @map("manual_original_amount") @db.Decimal(20, 2)
-  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+  beforeExclusionCategory String? @map("before_exclusion_category") @db.VarChar(40)
+  beforeExcludedAt DateTime? @map("before_excluded_at") @db.DateTime(3)
 
-  proposal          ReconciliationCorrectionProposal @relation(fields: [proposalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposal")
-  bankTransaction   BankTransaction? @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_transaction")
-  beforeEventCode   EventCode? @relation("CorrectionBeforeEventCode", fields: [beforeEventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_before_event")
-  proposedEventCode EventCode? @relation("CorrectionProposedEventCode", fields: [proposedEventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposed_event")
-  beforeEventCampaign EventCampaign? @relation("CorrectionBeforeEventCampaign", fields: [beforeEventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_before_campaign")
-  proposedEventCampaign EventCampaign? @relation("CorrectionProposedEventCampaign", fields: [proposedEventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposed_campaign")
+  proposedExclusionCategory String? @map("proposed_exclusion_category") @db.VarChar(40)
+
+  id                       String    @id @default(uuid()) @map("correction_item_id") @db.Char(36)
+  proposalId               String    @map("correction_proposal_id") @db.Char(36)
+  action                   String    @db.VarChar(20)
+  bankTransactionId        String?   @map("bank_transaction_id") @db.Char(36)
+  beforeEventCodeId        String?   @map("before_event_code_id") @db.Char(36)
+  beforeEventCodeChildId   String?   @map("before_event_code_child_id") @db.Char(36)
+  beforeEventCampaignId    String?   @map("before_event_campaign_id") @db.Char(36)
+  proposedEventCodeId      String?   @map("proposed_event_code_id") @db.Char(36)
+  proposedEventCodeChildId String?   @map("proposed_event_code_child_id") @db.Char(36)
+  proposedEventCampaignId  String?   @map("proposed_event_campaign_id") @db.Char(36)
+  beforeItemSaleQuantity   Int?      @map("before_item_sale_quantity") @db.UnsignedInt
+  proposedItemSaleQuantity Int?      @map("proposed_item_sale_quantity") @db.UnsignedInt
+  beforeRemark             String?   @map("before_remark") @db.VarChar(1000)
+  proposedRemark           String?   @map("proposed_remark") @db.VarChar(1000)
+  correctionReason         String?   @map("correction_reason") @db.VarChar(1000)
+  manualTransactionDate    DateTime? @map("manual_transaction_date") @db.Date
+  manualTransactionType    String?   @map("manual_transaction_type") @db.VarChar(20)
+  manualDescription        String?   @map("manual_description") @db.Text
+  manualOriginalAmount     Decimal?  @map("manual_original_amount") @db.Decimal(20, 2)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+
+  proposal               ReconciliationCorrectionProposal @relation(fields: [proposalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposal")
+  bankTransaction        BankTransaction?                 @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_transaction")
+  beforeEventCode        EventCode?                       @relation("CorrectionBeforeEventCode", fields: [beforeEventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_before_event")
+  proposedEventCode      EventCode?                       @relation("CorrectionProposedEventCode", fields: [proposedEventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposed_event")
+  beforeEventCodeChild   EventCodeChild?                  @relation("CorrectionBeforeEventCodeChild", fields: [beforeEventCodeChildId, beforeEventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_before_event_child_parent")
+  proposedEventCodeChild EventCodeChild?                  @relation("CorrectionProposedEventCodeChild", fields: [proposedEventCodeChildId, proposedEventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposed_event_child_parent")
+  beforeEventCampaign    EventCampaign?                   @relation("CorrectionBeforeEventCampaign", fields: [beforeEventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_before_campaign")
+  proposedEventCampaign  EventCampaign?                   @relation("CorrectionProposedEventCampaign", fields: [proposedEventCampaignId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_item_proposed_campaign")
 
   @@index([proposalId, action], map: "idx_correction_item_proposal_action")
   @@index([bankTransactionId], map: "idx_correction_item_transaction")
   @@index([beforeEventCodeId], map: "idx_correction_item_before_event")
   @@index([proposedEventCodeId], map: "idx_correction_item_proposed_event")
+  @@index([beforeEventCodeChildId], map: "idx_correction_item_before_event_child")
+  @@index([proposedEventCodeChildId], map: "idx_correction_item_proposed_event_child")
   @@index([beforeEventCampaignId], map: "idx_correction_item_before_campaign")
   @@index([proposedEventCampaignId], map: "idx_correction_item_proposed_campaign")
   @@map("arya_reconciliation_correction_item")
@@ -862,7 +1407,7 @@ model ReconciliationCorrectionApprover {
   createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(0)
 
   proposal ReconciliationCorrectionProposal @relation(fields: [proposalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_approver_proposal")
-  user     User @relation("ReconciliationCorrectionApproverUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_approver_user")
+  user     User                             @relation("ReconciliationCorrectionApproverUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_correction_approver_user")
 
   @@unique([proposalId, userId], map: "uk_correction_approver")
   @@index([userId], map: "idx_correction_approver_user")
@@ -870,12 +1415,12 @@ model ReconciliationCorrectionApprover {
 }
 
 model ReconciliationApprovalHistory {
-  id           String   @id @default(uuid()) @map("approval_history_id") @db.Char(36)
-  approvalId   String   @map("approval_id") @db.Char(36)
-  action       String   @db.VarChar(50)
-  remark       String?  @db.VarChar(1000)
-  actionAt     DateTime @default(now()) @map("action_at") @db.DateTime(0)
-  actionById   String   @map("action_by") @db.Char(36)
+  id         String   @id @default(uuid()) @map("approval_history_id") @db.Char(36)
+  approvalId String   @map("approval_id") @db.Char(36)
+  action     String   @db.VarChar(50)
+  remark     String?  @db.VarChar(1000)
+  actionAt   DateTime @default(now()) @map("action_at") @db.DateTime(0)
+  actionById String   @map("action_by") @db.Char(36)
 
   approval ReconciliationApproval @relation(fields: [approvalId], references: [id])
   actionBy User                   @relation("ApprovalHistoryActionBy", fields: [actionById], references: [id])
@@ -913,4 +1458,44 @@ model ApprovalConfigApprover {
 
   @@id([approvalConfigId, approverUserId])
   @@map("arya_approval_config_approver")
+}
+
+model StandardFundAllocation {
+  id String @id @default(uuid()) @map("standard_fund_allocation_id") @db.Char(36)
+  eventCodeId String @map("event_code_id") @db.Char(36)
+  eventCodeChildId String? @map("event_code_child_id") @db.Char(36)
+  memberId String @map("member_id") @db.Char(36)
+  carryTransferId String @unique(map: "uq_standard_fund_transfer") @map("carry_transfer_id") @db.Char(36)
+  amountDelta Decimal @map("amount_delta") @db.Decimal(20,2)
+  effectiveDate DateTime @map("effective_date") @db.Date
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  createdById String @map("created_by") @db.Char(36)
+  eventCode EventCode @relation(fields: [eventCodeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventCodeChild EventCodeChild? @relation(fields: [eventCodeChildId, eventCodeId], references: [id, eventCodeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_standard_fund_allocation_child_parent")
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  carryTransfer MemberEventCarryTransfer @relation(fields: [carryTransferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([eventCodeId,effectiveDate],map: "idx_standard_fund_date")
+  @@index([eventCodeChildId,eventCodeId],map: "idx_standard_fund_child_parent")
+  @@map("arya_standard_fund_allocation")
+}
+
+model ApprovalRecovery {
+  id String @id @default(uuid()) @map("approval_recovery_id") @db.Char(36)
+  approvalId String @map("approval_id") @db.Char(36)
+  correctionProposalId String? @map("correction_proposal_id") @db.Char(36)
+  newCheckerId String @map("new_checker_id") @db.Char(36)
+  actorId String @map("actor_id") @db.Char(36)
+  idempotencyKey String @unique(map: "uq_approval_recovery_request") @map("idempotency_key") @db.Char(36)
+  requestHash String @map("request_hash") @db.Char(64)
+  originalSnapshot Json @map("original_snapshot")
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  correctionProposal ReconciliationCorrectionProposal? @relation(fields: [correctionProposalId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approval ReconciliationApproval @relation(fields: [approvalId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  newChecker User @relation("RecoveryChecker", fields: [newCheckerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("RecoveryActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([approvalId,createdAt],map: "idx_approval_recovery")
+  @@map("arya_approval_recovery")
 }

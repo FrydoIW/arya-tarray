@@ -181,8 +181,8 @@
 .app-shell .dashboard-metrics .ui-metric-card:first-child .ui-metric-copy strong { color: #fff; }
 .app-shell .dashboard-metrics .ui-metric-card:first-child .ui-metric-copy small { color: #c7d7ff; }
 .app-shell .dashboard-main-grid { grid-template-columns: minmax(0, 1.8fr) minmax(310px, 1fr); gap: 20px; }
-.app-shell .dashboard-bottom-grid { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) minmax(0, 1.15fr); gap: 20px; }
-.app-shell .dashboard-bottom-grid > :last-child { grid-column: auto; }
+.app-shell .dashboard-bottom-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.app-shell .dashboard-event-panel { grid-column: 1 / -1; }
 .app-shell .dashboard-panel { border-color: var(--line); border-radius: 16px; }
 .app-shell .dashboard-panel-header { min-height: 86px; padding: 21px 22px 15px; border-bottom: 0; gap: 12px; }
 .app-shell .dashboard-panel-header h2 { color: #263b5d; font-size: 13px; letter-spacing: -.2px; }
@@ -224,13 +224,8 @@
 .app-shell .dashboard-statement-total { padding-top: 18px; font-size: 11px; }
 .app-shell .dashboard-event-accordion { gap: 8px; padding: 0 18px 18px; }
 .app-shell .dashboard-event-group { border-color: #e7edf6; border-radius: 9px; }
-.app-shell .dashboard-event-group-trigger { min-height: 58px; background: #f8faff; align-items: flex-start; flex-direction: column; gap: 7px; }
-.app-shell .dashboard-event-group-title { font-size: 11px; }
-.app-shell .dashboard-event-group-metrics { width: 100%; padding-left: 23px; justify-content: space-between; font-size: 9px; }
-.app-shell .dashboard-event-group-metrics strong { font-size: 10px; }
-.app-shell .dashboard-event-row { grid-template-columns: 36px minmax(0, 1fr) auto; }
-.app-shell .dashboard-event-row > small { grid-column: 2; }
-.app-shell .dashboard-event-row > em { grid-column: 3; grid-row: 1 / span 2; }
+.app-shell .dashboard-event-group-trigger { min-height: 52px; background: #f8faff; }
+.app-shell .dashboard-event-line { grid-template-columns: minmax(0, 1fr) 148px 148px; }
 .app-shell .dashboard-activity-list { padding: 0 20px 12px; }
 .app-shell .dashboard-activity-row { grid-template-columns: 32px minmax(0, 1fr); gap: 3px 10px; padding: 13px 0; }
 .app-shell .dashboard-activity-icon { width: 31px; height: 31px; border-radius: 9px; grid-row: 1 / span 2; align-self: start; }
@@ -262,8 +257,8 @@
   .app-shell .dashboard-status-label { font-size: 12px; }
   .app-shell .dashboard-status-legend strong { font-size: 16px; }
   .app-shell .dashboard-chart-legend, .app-shell .dashboard-chart-foot { font-size: 12px; }
-  .app-shell .dashboard-activity-copy strong, .app-shell .dashboard-event-group-title { font-size: 13px; }
-  .app-shell .dashboard-activity-copy span, .app-shell .dashboard-event-group-metrics strong { font-size: 12px; }
+  .app-shell .dashboard-activity-copy strong, .app-shell .dashboard-event-group-trigger .dashboard-event-identity { font-size: 13px; }
+  .app-shell .dashboard-activity-copy span, .app-shell .dashboard-event-line em { font-size: 12px; }
 }
 @media (max-width: 1399px) and (min-width: 1200px) {
   .app-shell { grid-template-columns: 228px minmax(0, 1fr); --shell-content-inline: 24px; }
@@ -286,7 +281,7 @@
   .app-shell .dashboard-metrics .ui-metric-card:first-child .ui-metric-icon { flex-shrink: 0; width: 48px; height: 48px; }
   .app-shell .dashboard-main-grid { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); }
   .app-shell .dashboard-bottom-grid { grid-template-columns: 1fr 1fr; }
-  .app-shell .dashboard-bottom-grid > :last-child { grid-column: 1 / -1; }
+  .app-shell .dashboard-event-panel { grid-column: 1 / -1; }
 }
 @media (max-width: 860px) {
   .app-shell .dashboard-main-grid { grid-template-columns: 1fr; }
@@ -309,7 +304,7 @@
   .app-shell .dashboard-metrics .ui-metric-copy strong { font-size: 20px; }
   .app-shell .dashboard-metrics .ui-metric-card:first-child .ui-metric-copy strong { font-size: 27px; }
   .app-shell .dashboard-bottom-grid { grid-template-columns: 1fr; gap: 16px; }
-  .app-shell .dashboard-bottom-grid > :last-child { grid-column: auto; }
+  .app-shell .dashboard-event-panel { grid-column: auto; }
   .app-shell .dashboard-panel-header { padding: 20px 18px 15px; }
   .app-shell .dashboard-status-layout { grid-template-columns: 1fr; gap: 24px; }
   .app-shell .dashboard-status-legend { grid-template-columns: 1fr 1fr; }

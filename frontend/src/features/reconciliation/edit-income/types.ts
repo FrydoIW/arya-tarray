@@ -1,3 +1,4 @@
+export type ExclusionCategory = "VALID_BANK_ALLOCATION_EXCLUDED" | "INVALID_DUPLICATE" | "INVALID_EVIDENCE" | "UNRESOLVED";
 import type { EventType } from "@/lib/event-type";
 import type { TimeBasedPaymentPreview } from "@/lib/time-based-preview";
 
@@ -57,7 +58,20 @@ export type EditIncomeEventCode = {
   timeRule?: { unitAmount: string; durationMonths: number; activeFlag: boolean } | null;
 };
 
-export type EditIncomeCampaign = { id: string; eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+export type EditIncomeCampaign = { id: string; eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+
+export type EditIncomeEventCodeChild = {
+  id: string;
+  eventCodeId: string;
+  childCode: string;
+  childName: string;
+  displayOrder: number;
+  activeFlag: boolean;
+  unitAmount?: string | null;
+  durationMonths?: number | null;
+  itemSaleUnitPrice?: string | null;
+  itemSaleStockOnHand?: number | null;
+};
 
 export type EditIncomeTransaction = {
   id: string;
@@ -71,15 +85,19 @@ export type EditIncomeTransaction = {
   suffixCode: string | null;
   suggestedEventCodeId: string | null;
   eventCodeId: string | null;
+  eventCodeChildId: string | null;
   eventCampaignId: string | null;
   baseAmount: string | null;
   sponsorship?: TimeBasedPaymentPreview | null;
+  itemSaleQuantity?: number | null;
+  itemSale?: { id: string; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string | null; status: string; resolutionReason: string | null } | null;
   remark: string | null;
   requiresClassification: boolean;
   sourceType: "BANK" | "MANUAL" | string;
   correctionReason: string | null;
   reconciliationExcludedAt: string | null;
   reconciliationExclusionReason: string | null;
+  exclusionCategory?: ExclusionCategory;
   correctionAction?: "ADDED" | "EXCLUDED";
 };
 
@@ -88,6 +106,7 @@ export type EditIncomeDetail = {
     finalizedBy: { id: string; fullName: string } | null;
   };
   eventCodes: EditIncomeEventCode[];
+  eventCodeChildren: EditIncomeEventCodeChild[];
   campaigns: EditIncomeCampaign[];
   transactions: EditIncomeTransaction[];
   approvalHistory: Array<{
@@ -100,8 +119,8 @@ export type EditIncomeDetail = {
 };
 
 export type EditIncomeCorrectionRequest =
-  | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCampaignId: string | null; remark: string | null }
-  | { action: "EXCLUDED"; transactionId: string; reason: string }
+  | { action: "MODIFIED"; transactionId: string; eventCodeId: string | null; eventCodeChildId: string | null; eventCampaignId: string | null; itemSaleQuantity: number | null; remark: string | null }
+  | { action: "EXCLUDED"; transactionId: string; reason: string; exclusionCategory?: ExclusionCategory }
   | {
       action: "ADDED";
       clientId: string;
@@ -110,7 +129,9 @@ export type EditIncomeCorrectionRequest =
       description: string;
       amount: string;
       eventCodeId: string | null;
+      eventCodeChildId: string | null;
       eventCampaignId: string | null;
+      itemSaleQuantity: number | null;
       remark: string | null;
       reason: string;
     };
@@ -121,7 +142,9 @@ export type ManualAdjustmentInput = {
   description: string;
   amount: string;
   eventCodeId: string | null;
+  eventCodeChildId: string | null;
   eventCampaignId: string | null;
+  itemSaleQuantity: number | null;
   remark: string | null;
   reason: string;
 };

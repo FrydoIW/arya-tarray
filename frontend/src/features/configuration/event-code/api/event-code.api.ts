@@ -1,5 +1,5 @@
 import { apiFetch, apiFetchBlob } from "@/lib/api";
-import type { CampaignInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeExecutePayload, EventCodeUser, EventTimeRule, EventType, TimeRuleInput } from "../types";
+import type { CampaignInput, ChildInput, EventCampaign, EventCode, EventCodeBulkPreview, EventCodeChild, EventCodeExecutePayload, EventCodeUser, EventInitialProfitHistory, EventTimeRule, EventType, ItemSaleConfigDetail, TimeRuleInput } from "../types";
 
 type EventCodeApiUser = {
   id: string;
@@ -13,6 +13,13 @@ type EventCodeApiItem = {
   category: string | null;
   eventType?: EventType;
   description?: string | null;
+  initialAccumulatedProfit?: string | null;
+  lastProfitCalculationDate?: string | null;
+  initialProfitRemark?: string | null;
+  initialProfitUpdatedAt?: string | null;
+  initialProfitUpdatedBy?: EventCodeApiUser | null;
+  childProfitCount?: number;
+  configuredChildProfitCount?: number;
   activeFlag: boolean;
   updatedAt?: string;
   updatedBy?: EventCodeApiUser | null;
@@ -39,6 +46,13 @@ function mapEventCode(item: EventCodeApiItem): EventCode {
     category: item.category ?? null,
     eventType: item.eventType ?? "STANDARD",
     description: item.description ?? null,
+    initialAccumulatedProfit: item.initialAccumulatedProfit ?? null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate ?? null,
+    initialProfitRemark: item.initialProfitRemark ?? null,
+    initialProfitUpdatedAt: item.initialProfitUpdatedAt ?? null,
+    initialProfitUpdatedBy: mapUser(item.initialProfitUpdatedBy),
+    childProfitCount: item.childProfitCount ?? 0,
+    configuredChildProfitCount: item.configuredChildProfitCount ?? 0,
     activeFlag: item.activeFlag,
     updatedAt: item.updatedAt,
     updatedBy: mapUser(item.updatedBy)
@@ -61,9 +75,55 @@ export function executeTimeRules(payload: { updates: Array<{ eventCodeId: string
   return apiFetch<EventTimeRule[]>("/configuration/event-codes/time-rules/execute", { method: "POST", body: JSON.stringify(payload) });
 }
 
+export function getEventCodeChildren() {
+  return apiFetch<EventCodeChild[]>("/configuration/event-codes/children");
+}
+
+export function executeChildChanges(payload: {
+  creates: ChildInput[];
+  updates: Array<{ id: string; input: ChildInput }>;
+  deletes: string[];
+}) {
+  return apiFetch<{ changedCount: number; items: EventCodeChild[] }>("/configuration/event-codes/children/execute", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function getItemSaleConfig(childId: string) {
+  return apiFetch<ItemSaleConfigDetail>(`/configuration/event-codes/children/${childId}/item-sale`);
+}
+export function configureItemSale(childId: string, payload: { unitPrice: string; openingStock: number; reason: string; idempotencyKey: string }) {
+  return apiFetch(`/configuration/event-codes/children/${childId}/item-sale/configure`, { method: "POST", body: JSON.stringify(payload) });
+}
+export function getItemSaleItems() {
+  return apiFetch<EventCodeChild[]>("/configuration/event-codes/item-sale/items");
+}
+export function configureStandaloneItemSale(eventCodeId: string, payload: Parameters<typeof configureItemSale>[1]) {
+  return apiFetch(`/configuration/event-codes/${eventCodeId}/item-sale/configure`, { method: "POST", body: JSON.stringify(payload) });
+}
+export function updateItemSalePrice(childId: string, payload: { unitPrice: string; expectedVersion: number; reason: string }) {
+  return apiFetch(`/configuration/event-codes/children/${childId}/item-sale/price`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+export function adjustItemSaleStock(childId: string, payload: { movementType: "STOCK_IN" | "MANUAL_ADJUSTMENT"; quantityDelta: number; expectedVersion: number; reason: string; idempotencyKey: string }) {
+  return apiFetch(`/configuration/event-codes/children/${childId}/item-sale/stock-adjustments`, { method: "POST", body: JSON.stringify(payload) });
+}
 export async function getEventCodes() {
   const items = await apiFetch<EventCodeApiItem[]>("/configuration/event-codes");
   return items.map(mapEventCode);
+}
+
+export function getEventInitialProfitHistory(eventCodeId: string, page = 1) {
+  return apiFetch<{ items: EventInitialProfitHistory[]; total: number; page: number; pageSize: number }>(
+    `/configuration/event-codes/${eventCodeId}/initial-profit-history?page=${page}`);
+}
+export function getChildInitialProfitHistory(childId: string, page = 1) {
+  return apiFetch<Awaited<ReturnType<typeof getEventInitialProfitHistory>>>(
+    `/configuration/event-codes/children/${childId}/initial-profit-history?page=${page}`);
+}
+export function saveChildInitialProfit(childId: string, values: Pick<EventCode, "initialAccumulatedProfit" | "lastProfitCalculationDate" | "initialProfitRemark">) {
+  return apiFetch<{ saved: boolean }>(`/configuration/event-codes/children/${childId}/initial-profit`,
+    { method: "PUT", body: JSON.stringify(values) });
 }
 
 export async function executeEventCodeChanges(payload: EventCodeExecutePayload) {

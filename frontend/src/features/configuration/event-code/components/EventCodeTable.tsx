@@ -8,7 +8,8 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { IconButton } from "@/components/ui/IconButton";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatMoneyInput } from "@/lib/format";
+import { InitialProfitModal } from "./InitialProfitModal";
 import type { EventCode, EventCodeMode, EventCodeStatusFilter } from "../types";
 import styles from "../styles/event-code.module.css";
 
@@ -55,6 +56,7 @@ export function EventCodeTable({
 }: EventCodeTableProps) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [openingEvent, setOpeningEvent] = useState<EventCode | null>(null);
 
   useEffect(() => {
     const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
@@ -97,6 +99,7 @@ export function EventCodeTable({
           <option value="STANDARD">Standard</option>
           <option value="CAMPAIGN">Campaign</option>
           <option value="TIME_BASED">Time Based</option>
+          <option value="ITEM_SALE">Item Sale</option>
         </select>
       )
     },
@@ -106,6 +109,24 @@ export function EventCodeTable({
       minWidth: "380px",
       editable: mode === "EDIT",
       placeholder: "Optional description"
+    },
+    {
+      key: "initialAccumulatedProfit",
+      header: "Initial Accumulated Profit",
+      minWidth: "210px",
+      render: (row) => (row.childProfitCount ?? 0) > 0 ? <div className={styles.openingTableCell}>
+        <strong>Managed by children</strong>
+        <small>{row.configuredChildProfitCount} of {row.childProfitCount} configured</small>
+        {row.initialAccumulatedProfit != null || row.initialProfitUpdatedAt ? <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
+          Legacy profit history
+        </Button> : null}
+      </div> : <div className={styles.openingTableCell}>
+        <strong>{row.initialAccumulatedProfit == null ? "Not configured" : `Rp ${formatMoneyInput(row.initialAccumulatedProfit)}`}</strong>
+        <small>{row.lastProfitCalculationDate ?? "No calculation date"}</small>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setOpeningEvent(row)}>
+          {mode === "EDIT" ? "Configure" : "View & audit"}
+        </Button>
+      </div>
     },
     {
       key: "activeFlag",
@@ -158,7 +179,7 @@ export function EventCodeTable({
             label={row.isDraft ? "Remove draft row" : `Delete Event Code ${row.code}`}
             icon={<Trash2 size={16} />}
             variant="danger"
-            disabled={disabled || mode !== "EDIT"}
+            disabled={disabled || mode !== "EDIT" || Boolean(row.initialProfitUpdatedAt)}
             onClick={() => onDelete(row.id)}
           />
         </div>
@@ -259,7 +280,7 @@ export function EventCodeTable({
         rowKey={(row) => row.id}
         loading={loading}
         disabled={disabled || mode !== "EDIT"}
-        minWidth="1600px"
+        minWidth="1810px"
         emptyState={{
           title: "No event codes found",
           description: search || statusFilter !== "ALL" ? "Try changing your search or status filter." : "Add the first 3-digit event code."
@@ -284,6 +305,14 @@ export function EventCodeTable({
           </Button>
         )}
       />
+      <InitialProfitModal eventCode={openingEvent} open={Boolean(openingEvent)} editable={mode === "EDIT" && !disabled}
+        legacy={(openingEvent?.childProfitCount ?? 0) > 0}
+        onClose={() => setOpeningEvent(null)} onStage={values => {
+          if (!openingEvent) return;
+          onCellChange(openingEvent.id, "initialAccumulatedProfit", values.initialAccumulatedProfit);
+          onCellChange(openingEvent.id, "lastProfitCalculationDate", values.lastProfitCalculationDate);
+          onCellChange(openingEvent.id, "initialProfitRemark", values.initialProfitRemark);
+        }} />
     </CollapsibleSection>
   );
 }

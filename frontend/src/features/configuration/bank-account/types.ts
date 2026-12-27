@@ -15,6 +15,9 @@ export type BankAccountBalance = {
   finalizedOutgoing: string | null;
   reconciledBalance: string | null;
   pendingMovement: string | null;
+  observedMovement?: string | null;
+  excludedMovement?: string | null;
+  manualMovement?: string | null;
 };
 
 export type BankAccount = {

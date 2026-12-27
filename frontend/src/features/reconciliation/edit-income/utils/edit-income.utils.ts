@@ -16,6 +16,10 @@ export function getEventCodeLabel(eventCode: EditIncomeEventCode) {
   return `${eventCode.code} - ${eventCode.eventName}`;
 }
 
+export function getChildLabel(child: { childCode: string; childName: string } | null) {
+  return child ? `${child.childCode} - ${child.childName}` : null;
+}
+
 export function getStatementStatusLabel(status: "COMPLETE" | "PENDING_REAPPROVAL") {
   return status === "PENDING_REAPPROVAL" ? "Pending Re-approval" : "Complete";
 }
@@ -31,7 +35,9 @@ export function transactionChanged(
 ) {
   if (!original) return current.correctionAction === "ADDED";
   return current.eventCodeId !== original.eventCodeId
+    || current.eventCodeChildId !== original.eventCodeChildId
     || current.eventCampaignId !== original.eventCampaignId
+    || (current.itemSaleQuantity ?? current.itemSale?.quantity ?? null) !== (original.itemSaleQuantity ?? original.itemSale?.quantity ?? null)
     || normalizeRemark(current.remark) !== normalizeRemark(original.remark);
 }
 
@@ -58,12 +64,15 @@ export function buildCorrectionChanges(detail: EditIncomeDetail, draftTransactio
       description: item.description,
       amount: item.originalAmount.replace(/^-/, ""),
       eventCodeId: item.eventCodeId,
+      eventCodeChildId: item.eventCodeChildId,
       eventCampaignId: item.eventCampaignId,
+      itemSaleQuantity: item.itemSaleQuantity ?? item.itemSale?.quantity ?? null,
       remark: normalizeRemark(item.remark),
       reason: item.correctionReason!
     });
     else if (item.correctionAction === "EXCLUDED") corrections.push({
       action: "EXCLUDED" as const,
+      exclusionCategory: item.exclusionCategory ?? "UNRESOLVED",
       transactionId: item.id,
       reason: item.correctionReason!
     });
@@ -71,7 +80,9 @@ export function buildCorrectionChanges(detail: EditIncomeDetail, draftTransactio
       action: "MODIFIED" as const,
       transactionId: item.id,
       eventCodeId: item.eventCodeId,
+      eventCodeChildId: item.eventCodeChildId,
       eventCampaignId: item.eventCampaignId,
+      itemSaleQuantity: item.itemSaleQuantity ?? item.itemSale?.quantity ?? null,
       remark: normalizeRemark(item.remark)
     });
   }

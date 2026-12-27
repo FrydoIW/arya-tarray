@@ -5,6 +5,24 @@ import {
   transactionInquiryReportQuerySchema,
   transactionInquiryWorkspaceQuerySchema
 } from "./transaction-inquiry.schema.js";
+import { financialIntegrityQuerySchema } from "./transaction-inquiry.schema.js";
+import { getFinancialIntegrityPreview } from "./financial-integrity.service.js";
+import { buildFinancialIntegrityPdf } from "./financial-integrity.pdf.js";
+import { eventProfitQuerySchema } from "./event-profit-report.schema.js";
+import { getEventProfitReport } from "./event-profit-report.service.js";
+import { buildEventProfitPdf } from "./event-profit-report.pdf.js";
+
+export async function getEventProfitController(req: Request, res: Response) {
+  res.json(await getEventProfitReport(eventProfitQuerySchema.parse(req.query)));
+}
+
+export async function getEventProfitPdfController(req: Request, res: Response) {
+  const report = await getEventProfitReport(eventProfitQuerySchema.parse(req.query));
+  const pdf = buildEventProfitPdf(report);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="Arya-Tarray-Event-Profit-${report.period.from}-${report.period.to}.pdf"`);
+  res.send(pdf);
+}
 import {
   generateTransactionInquiryReport,
   getTransactionInquiryDetail,
@@ -34,4 +52,17 @@ export async function getTransactionInquiryReportController(req: Request, res: R
   res.setHeader("Content-Disposition", `attachment; filename="${report.fileName}"`);
   res.setHeader("Content-Length", String(report.buffer.length));
   res.send(report.buffer);
+}
+
+export async function getFinancialIntegrityPreviewController(req: Request, res: Response) {
+  res.json(await getFinancialIntegrityPreview(financialIntegrityQuerySchema.parse(req.query)));
+}
+
+export async function getFinancialIntegrityPdfController(req: Request, res: Response) {
+  const report = await getFinancialIntegrityPreview(financialIntegrityQuerySchema.parse(req.query));
+  const pdf = buildFinancialIntegrityPdf(report);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="financial-integrity-${report.period.from}-${report.period.to}.pdf"`);
+  res.setHeader("Content-Length", String(pdf.length));
+  res.send(pdf);
 }

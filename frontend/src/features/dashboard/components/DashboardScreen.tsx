@@ -10,7 +10,6 @@ import { StatementStatus } from "./StatementStatus";
 import { TopFinalEvents } from "./TopFinalEvents";
 import { TransactionStatus } from "./TransactionStatus";
 import { TransactionTrend } from "./TransactionTrend";
-import { MemberDashboardSection } from "./MemberDashboardSection";
 import { useDashboardWorkspace } from "../hooks/useDashboardWorkspace";
 import { currentDayValue, currentMonthValue } from "../utils/dashboard.utils";
 
@@ -22,8 +21,6 @@ export function DashboardScreen() {
     ? `${data.trend[0].label} – ${data.trend[data.trend.length - 1].label}`
     : "Historical 6-month view";
   const canViewInquiry = user.menuCodes.includes("RECON_TRANSACTION_INQUIRY");
-  const canViewMemberData = user.menuCodes.includes("MEMBER_DATA");
-  const canViewMemberRegistration = user.menuCodes.includes("MEMBER_REGISTRATION");
 
   return (
     <div className="page-stack dashboard-page" aria-busy={loading}>
@@ -69,27 +66,19 @@ export function DashboardScreen() {
           <StatementStatus loading={loading && !data} data={data?.statementStatus ?? { draft: 0, pendingApproval: 0, complete: 0, total: 0 }} />
         </article>
 
+        <RecentActivities
+          data={data?.recentActivities ?? []}
+          loading={loading && !data}
+          canViewInquiry={canViewInquiry}
+        />
+
         <TopFinalEvents
           data={data?.eventGroups ?? []}
           loading={loading && !data}
           monthLabel={monthLabel}
           canViewInquiry={canViewInquiry}
         />
-
-        <RecentActivities
-          data={data?.recentActivities ?? []}
-          loading={loading && !data}
-          canViewInquiry={canViewInquiry}
-        />
       </section>
-
-      <MemberDashboardSection
-        data={data}
-        loading={loading && !data}
-        periodLabel={data?.filters.periodLabel ?? monthLabel}
-        canViewMemberData={canViewMemberData}
-        canViewMemberRegistration={canViewMemberRegistration}
-      />
 
       <footer className="dashboard-footer-note">
         <span>All amounts are in IDR · Dashboard auto-refreshes every 5 minutes</span>

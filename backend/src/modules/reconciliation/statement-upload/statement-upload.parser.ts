@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import JSZip from "jszip";
+import { prepareUploadedWorkbook, WorkbookLimitError } from "../../../lib/uploaded-workbook.js";
 import type { BankDirection } from "../reconciliation-classification.js";
 
 export type ParsedStatementTransaction = {
@@ -12,6 +12,8 @@ export type ParsedStatementTransaction = {
   senderName: string | null;
   description: string | null;
   amountCents: bigint;
+  branchCode?: string;
+  runningBalanceCents?: bigint;
 };
 
 export type ParsedStatementSheet = {
@@ -21,6 +23,16 @@ export type ParsedStatementSheet = {
   periodFrom: Date;
   periodTo: Date;
   transactions: ParsedStatementTransaction[];
+  diagnostics: StatementRowDiagnostic[];
+};
+
+export type StatementRowDiagnostic = {
+  sheetName: string;
+  rowNo: number;
+  rawDate: string | null;
+  rawAmount: string | null;
+  rawType: string | null;
+  reason: string;
 };
 
 export type ParsedStatementWorkbook = {
@@ -30,6 +42,13 @@ export type ParsedStatementWorkbook = {
   periodTo: Date;
   validSheets: string[];
   transactions: ParsedStatementTransaction[];
+  csvEvidence?: {
+    currencyCode: "IDR";
+    accountRow: number;
+    currencyRow: number;
+    openingBalanceCents: bigint;
+    closingBalanceCents: bigint;
+  };
 };
 
 const BCA_SIGNATURE = "informasi rekening - mutasi rekening";
@@ -63,7 +82,7 @@ function utcDate(year: number, month: number, day: number) {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
-function validDate(year: number, month: number, day: number) {
+export function validDate(year: number, month: number, day: number) {
   const value = utcDate(year, month, day);
   return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day
     ? value
@@ -77,7 +96,7 @@ function excelSerialToDate(value: number) {
   return utcDate(valueDate.getUTCFullYear(), valueDate.getUTCMonth() + 1, valueDate.getUTCDate());
 }
 
-function parseFullDate(raw: string | null) {
+export function parseFullDate(raw: string | null) {
   if (!raw) return null;
   const match = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return null;
@@ -85,28 +104,32 @@ function parseFullDate(raw: string | null) {
 }
 
 function parseDateCell(cell: ExcelJS.Cell, periodFrom: Date, periodTo: Date) {
+  let candidate: Date | null = null;
   if (cell.value instanceof Date) {
-    return utcDate(cell.value.getFullYear(), cell.value.getMonth() + 1, cell.value.getDate());
+    candidate = utcDate(cell.value.getUTCFullYear(), cell.value.getUTCMonth() + 1, cell.value.getUTCDate());
+  } else if (typeof cell.value === "number") {
+    candidate = excelSerialToDate(cell.value);
+  } else {
+    const raw = cellText(cell);
+    const full = parseFullDate(raw);
+    if (full) candidate = full;
+    else if (raw) {
+      const short = raw.match(/^(\d{1,2})\/(\d{1,2})$/);
+      if (short) {
+        const day = Number(short[1]);
+        const month = Number(short[2]);
+        const candidateYears = [...new Set([periodFrom.getUTCFullYear(), periodTo.getUTCFullYear()])];
+        for (const year of candidateYears) {
+          const value = validDate(year, month, day);
+          if (value && value >= periodFrom && value <= periodTo) {
+            candidate = value;
+            break;
+          }
+        }
+      }
+    }
   }
-  if (typeof cell.value === "number") return excelSerialToDate(cell.value);
-
-  const raw = cellText(cell);
-  const full = parseFullDate(raw);
-  if (full) return full;
-  if (!raw) return null;
-
-  const short = raw.match(/^(\d{1,2})\/(\d{1,2})$/);
-  if (!short) return null;
-  const day = Number(short[1]);
-  const month = Number(short[2]);
-  const candidateYears = [...new Set([periodFrom.getUTCFullYear(), periodTo.getUTCFullYear()])];
-
-  for (const year of candidateYears) {
-    const candidate = validDate(year, month, day);
-    if (candidate && candidate >= periodFrom && candidate <= periodTo) return candidate;
-  }
-
-  return validDate(periodFrom.getUTCFullYear(), month, day);
+  return candidate && candidate >= periodFrom && candidate <= periodTo ? candidate : null;
 }
 
 function parsePeriod(raw: string | null) {
@@ -141,7 +164,7 @@ function parseAmount(raw: string | null, transactionType: string | null) {
 }
 
 function hasBcaSignature(sheet: ExcelJS.Worksheet) {
-  const rowLimit = Math.min(sheet.actualRowCount, MAX_SIGNATURE_ROWS);
+  const rowLimit = Math.min(sheet.rowCount, MAX_SIGNATURE_ROWS);
   for (let rowNo = 1; rowNo <= rowLimit; rowNo += 1) {
     const row = sheet.getRow(rowNo);
     for (let col = 1; col <= MAX_METADATA_COLUMNS; col += 1) {
@@ -154,7 +177,7 @@ function hasBcaSignature(sheet: ExcelJS.Worksheet) {
 
 function findMetadataValue(sheet: ExcelJS.Worksheet, labels: string[]) {
   const targets = labels.map((label) => label.toLowerCase());
-  const rowLimit = Math.min(sheet.actualRowCount, MAX_METADATA_ROWS);
+  const rowLimit = Math.min(sheet.rowCount, MAX_METADATA_ROWS);
   for (let rowNo = 1; rowNo <= rowLimit; rowNo += 1) {
     const row = sheet.getRow(rowNo);
     for (let col = 1; col <= MAX_METADATA_COLUMNS; col += 1) {
@@ -170,7 +193,7 @@ function findMetadataValue(sheet: ExcelJS.Worksheet, labels: string[]) {
 }
 
 function findTransactionColumns(sheet: ExcelJS.Worksheet) {
-  const rowLimit = Math.min(sheet.actualRowCount, 30);
+  const rowLimit = Math.min(sheet.rowCount, 30);
   for (let rowNo = 1; rowNo <= rowLimit; rowNo += 1) {
     const row = sheet.getRow(rowNo);
     const cells = Array.from({ length: Math.min(sheet.actualColumnCount || 8, 8) }, (_, index) => ({
@@ -252,7 +275,6 @@ function parseReferenceFallback(
       break;
     }
   }
-  date ??= validDate(period.from.getUTCFullYear(), month, day);
   const direction = inferDirectionFromTransactionType(transactionType);
   if (!date || !direction) return null;
 
@@ -287,7 +309,7 @@ function parseTransactionStart(
   // when the row itself is a conservative, known BCA transaction header and the
   // immediately following lines carry a matching DDMM/reference + amount.
   if (!looksLikeBcaTransactionType(transactionType)) return null;
-  for (let offset = 1; offset <= 2 && rowNo + offset <= sheet.actualRowCount; offset += 1) {
+  for (let offset = 1; offset <= 2 && rowNo + offset <= sheet.rowCount; offset += 1) {
     const referenceLine = cellText(sheet.getRow(rowNo + offset).getCell(columns.descriptionCol));
     if (!referenceLine) continue;
     const fallback = parseReferenceFallback(referenceLine, transactionType, period);
@@ -295,6 +317,24 @@ function parseTransactionStart(
   }
 
   return null;
+}
+
+function transactionCandidateDiagnostic(
+  sheet: ExcelJS.Worksheet,
+  rowNo: number,
+  columns: { dateCol: number; descriptionCol: number; amountCol: number }
+): StatementRowDiagnostic | null {
+  const row = sheet.getRow(rowNo);
+  const dateCell = row.getCell(columns.dateCol);
+  const amountCell = row.getCell(columns.amountCol);
+  const rawDate = isMergedChildCell(dateCell) ? null : cellText(dateCell);
+  const rawAmount = isMergedChildCell(amountCell) ? null : cellText(amountCell);
+  const rawType = cellText(row.getCell(columns.descriptionCol));
+  const knownType = Boolean(rawType && looksLikeBcaTransactionType(rawType));
+  if (!knownType && !(rawDate && (rawAmount || rawType))) return null;
+  const missing = [!rawDate ? "date" : null, !rawAmount ? "amount/direction" : null, !rawType ? "transaction type" : null].filter(Boolean);
+  return { sheetName: sheet.name, rowNo, rawDate, rawAmount, rawType,
+    reason: missing.length ? `Incomplete transaction candidate: missing ${missing.join(", ")}.` : "Transaction date or amount is invalid or outside the statement period." };
 }
 
 function parseStatementSheet(sheet: ExcelJS.Worksheet): ParsedStatementSheet | null {
@@ -309,12 +349,15 @@ function parseStatementSheet(sheet: ExcelJS.Worksheet): ParsedStatementSheet | n
   if (!accountNo || !period || !columns) return null;
 
   const transactions: ParsedStatementTransaction[] = [];
+  const diagnostics: StatementRowDiagnostic[] = [];
   let rowNo = columns.headerRow + 1;
 
-  while (rowNo <= sheet.actualRowCount) {
+  while (rowNo <= sheet.rowCount) {
     const start = parseTransactionStart(sheet, rowNo, columns, period);
 
     if (!start) {
+      const diagnostic = transactionCandidateDiagnostic(sheet, rowNo, columns);
+      if (diagnostic) diagnostics.push(diagnostic);
       rowNo += 1;
       continue;
     }
@@ -323,9 +366,13 @@ function parseStatementSheet(sheet: ExcelJS.Worksheet): ParsedStatementSheet | n
 
     const continuationLines: string[] = [];
     let cursor = rowNo + 1;
-    while (cursor <= sheet.actualRowCount) {
+    while (cursor <= sheet.rowCount) {
       const nextRow = sheet.getRow(cursor);
       if (parseTransactionStart(sheet, cursor, columns, period)) break;
+      // A row that carries its own date and amount is not a description
+      // continuation, even when its transaction type is missing. Stop here so
+      // the outer scan reports it through the fail-closed diagnostics.
+      if (transactionCandidateDiagnostic(sheet, cursor, columns)) break;
 
       const continuation = cellText(nextRow.getCell(columns.descriptionCol));
       if (continuation) continuationLines.push(continuation);
@@ -356,7 +403,8 @@ function parseStatementSheet(sheet: ExcelJS.Worksheet): ParsedStatementSheet | n
     accountName,
     periodFrom: period.from,
     periodTo: period.to,
-    transactions
+    transactions,
+    diagnostics
   };
 }
 
@@ -364,52 +412,13 @@ export function normalizeAccountNumber(value: string) {
   return value.replace(/\D/g, "");
 }
 
-const SPREADSHEETML_NAMESPACE = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-
-async function loadWorkbookWithNamespaceCompatibility(workbook: ExcelJS.Workbook, buffer: Buffer) {
-  const archive = await JSZip.loadAsync(buffer);
-  let normalized = false;
-
-  for (const entry of Object.values(archive.files)) {
-    if (entry.dir || !entry.name.startsWith("xl/") || !entry.name.endsWith(".xml")) continue;
-
-    const xml = await entry.async("string");
-    if (!xml.includes(`xmlns:x="${SPREADSHEETML_NAMESPACE}"`)) continue;
-
-    // Some valid BCA workbooks prefix SpreadsheetML elements with `x:`. ExcelJS
-    // expects the default namespace, so normalize only that namespace before its
-    // retry; cell content, relationships, and merge declarations remain intact.
-    archive.file(
-      entry.name,
-      xml
-        .replace(`xmlns:x="${SPREADSHEETML_NAMESPACE}"`, `xmlns="${SPREADSHEETML_NAMESPACE}"`)
-        .replace(/(<\/?)(x:)/g, "$1")
-    );
-    normalized = true;
-  }
-
-  if (!normalized) return false;
-
-  const repaired = await archive.generateAsync({ type: "nodebuffer" });
-  await workbook.xlsx.load(new Uint8Array(repaired).buffer);
-  return true;
-}
-
 export async function parseBcaStatementWorkbook(buffer: Buffer): Promise<ParsedStatementWorkbook> {
   const workbook = new ExcelJS.Workbook();
   try {
-    // ExcelJS currently declares an ArrayBuffer-compatible input while Node's
-    // Buffer is generic over ArrayBufferLike. Copying into a plain Uint8Array
-    // keeps the uploaded workbook bytes intact and satisfies both libraries.
-    await workbook.xlsx.load(new Uint8Array(buffer).buffer);
-  } catch {
-    try {
-      if (!await loadWorkbookWithNamespaceCompatibility(workbook, buffer)) {
-        throw new Error("No namespace normalization was applicable.");
-      }
-    } catch {
-      throw new Error("The uploaded file is not a readable XLSX workbook.");
-    }
+    await workbook.xlsx.load(await prepareUploadedWorkbook(buffer, true));
+  } catch (error) {
+    if (error instanceof WorkbookLimitError) throw error;
+    throw new Error("The uploaded file is not a readable XLSX workbook.");
   }
 
   const validSheets = workbook.worksheets
@@ -418,6 +427,15 @@ export async function parseBcaStatementWorkbook(buffer: Buffer): Promise<ParsedS
 
   if (validSheets.length === 0) {
     throw new Error('No valid BCA statement sheet was found. Expected content signature "Informasi Rekening - Mutasi Rekening".');
+  }
+
+  const diagnostics = validSheets.flatMap((sheet) => sheet.diagnostics);
+  if (diagnostics.length > 0) {
+    const preview = diagnostics.slice(0, 20).map((item) =>
+      `${item.sheetName} row ${item.rowNo}: ${item.reason} [date=${item.rawDate ?? "—"}; amount=${item.rawAmount ?? "—"}; type=${item.rawType ?? "—"}]`
+    ).join("\n");
+    const suffix = diagnostics.length > 20 ? `\n…and ${diagnostics.length - 20} more invalid rows.` : "";
+    throw new Error(`Statement import stopped because ${diagnostics.length} transaction-like row(s) could not be parsed. No rows were imported.\n${preview}${suffix}`);
   }
 
   const normalizedAccounts = new Set(validSheets.map((sheet) => normalizeAccountNumber(sheet.accountNo)));

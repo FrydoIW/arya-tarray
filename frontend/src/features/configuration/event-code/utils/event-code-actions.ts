@@ -7,6 +7,9 @@ export function normalizeInput(item: EventCode): EventCodeInput {
     category: item.category?.trim() || null,
     eventType: item.eventType,
     description: item.description?.trim() || null,
+    initialAccumulatedProfit: item.initialAccumulatedProfit?.trim() || null,
+    lastProfitCalculationDate: item.lastProfitCalculationDate || null,
+    initialProfitRemark: item.initialProfitRemark?.trim() || null,
     activeFlag: item.activeFlag
   };
 }
@@ -17,6 +20,9 @@ export function sameInput(a: EventCodeInput, b: EventCodeInput) {
     && a.category === b.category
     && a.eventType === b.eventType
     && a.description === b.description
+    && a.initialAccumulatedProfit === b.initialAccumulatedProfit
+    && a.lastProfitCalculationDate === b.lastProfitCalculationDate
+    && a.initialProfitRemark === b.initialProfitRemark
     && a.activeFlag === b.activeFlag;
 }
 
@@ -38,7 +44,15 @@ export function validateRows(rows: EventCode[]) {
       return `Row ${index + 1}: Category maksimal 50 karakter.`;
     }
     if ((row.description?.trim().length ?? 0) > 500) return `Row ${index + 1}: Description maksimal 500 karakter.`;
-    if (!["STANDARD", "CAMPAIGN", "TIME_BASED"].includes(row.eventType)) return `Row ${index + 1}: Invalid Event Type.`;
+    const profit = row.initialAccumulatedProfit?.trim() || null;
+    const profitDate = row.lastProfitCalculationDate || null;
+    if ((profit == null) !== (profitDate == null)) return `Row ${index + 1}: Initial Accumulated Profit and Last Profit Calculation Date must be supplied together.`;
+    if (profit != null && !/^-?\d{1,17}(?:\.\d{1,2})?$/.test(profit)) return `Row ${index + 1}: Initial Accumulated Profit must have at most 17 integer and 2 decimal digits.`;
+    if (profitDate && (!/^\d{4}-\d{2}-\d{2}$/.test(profitDate) || Number.isNaN(Date.parse(`${profitDate}T00:00:00Z`))
+      || new Date(`${profitDate}T00:00:00Z`).toISOString().slice(0, 10) !== profitDate)) return `Row ${index + 1}: Last Profit Calculation Date is invalid.`;
+    if (profit != null && !row.initialProfitRemark?.trim()) return `Row ${index + 1}: Initial Profit Remark is required.`;
+    if ((row.initialProfitRemark?.length ?? 0) > 1000) return `Row ${index + 1}: Initial Profit Remark must be at most 1000 characters.`;
+    if (!["STANDARD", "CAMPAIGN", "TIME_BASED", "ITEM_SALE"].includes(row.eventType)) return `Row ${index + 1}: Invalid Event Type.`;
     if (usedCodes.has(code)) {
       return `Event Code ${code} muncul lebih dari satu kali.`;
     }

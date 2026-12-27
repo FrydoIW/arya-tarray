@@ -28,12 +28,15 @@ const modifiedCorrectionSchema = z.object({
   action: z.literal("MODIFIED"),
   transactionId: z.string().uuid(),
   eventCodeId: z.string().uuid().nullable(),
+  eventCodeChildId: z.string().uuid().nullable().optional().default(null),
   eventCampaignId: z.string().uuid().nullable().optional().default(null),
+  itemSaleQuantity: z.number().int().positive().max(1_000_000_000).nullable().optional().default(null),
   remark: z.string().trim().max(1000).nullable()
 });
 
 const excludedCorrectionSchema = z.object({
   action: z.literal("EXCLUDED"),
+  exclusionCategory: z.enum(["VALID_BANK_ALLOCATION_EXCLUDED", "INVALID_DUPLICATE", "INVALID_EVIDENCE", "UNRESOLVED"]).default("UNRESOLVED"),
   transactionId: z.string().uuid(),
   reason: z.string().trim().min(1, "Correction Reason is required").max(1000)
 });
@@ -47,7 +50,9 @@ const addedCorrectionSchema = z.object({
   amount: z.string().regex(/^\d{1,18}(?:\.\d{1,2})?$/, "Amount must be a positive value with at most 2 decimals")
     .refine((value) => Number(value) > 0, "Amount must be greater than zero"),
   eventCodeId: z.string().uuid().nullable(),
+  eventCodeChildId: z.string().uuid().nullable().optional().default(null),
   eventCampaignId: z.string().uuid().nullable().optional().default(null),
+  itemSaleQuantity: z.number().int().positive().max(1_000_000_000).nullable().optional().default(null),
   remark: z.string().trim().max(1000).nullable(),
   reason: z.string().trim().min(1, "Correction Reason is required").max(1000)
 });
@@ -64,10 +69,10 @@ export const executeEditIncomeSchema = z.object({
   const ids = new Set<string>();
   value.corrections.forEach((change, index) => {
     if (change.action === "ADDED" && change.direction === "INCOMING" && !change.eventCodeId) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an incoming adjustment" });
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is required for an adjustment" });
     }
-    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCodeId || change.eventCampaignId)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index, "eventCodeId"], message: "Final Event is not applicable to an outgoing adjustment" });
+    if (change.action === "ADDED" && change.direction === "OUTGOING" && (change.eventCampaignId || change.itemSaleQuantity)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections", index], message: "An outgoing adjustment can use a Final Event and optional Child" });
     }
     const identity = change.action === "ADDED" ? `ADDED:${change.clientId}` : `EXISTING:${change.transactionId}`;
     if (ids.has(identity)) {

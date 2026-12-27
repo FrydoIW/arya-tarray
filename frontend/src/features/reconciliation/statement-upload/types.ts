@@ -13,7 +13,23 @@ export type EventCodeOption = {
   timeRule?: { unitAmount: string; durationMonths: number; activeFlag: boolean } | null;
 };
 
-export type CampaignOption = { id: string; eventCodeId: string; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+export type CampaignOption = { id: string; eventCodeId: string; eventCodeChildId: string | null; campaignName: string; startDate: string | null; endDate: string | null; activeFlag: boolean };
+
+export type EventCodeChildOption = {
+  id: string;
+  eventCodeId: string;
+  childCode: string;
+  childName: string;
+  displayOrder: number;
+  activeFlag: boolean;
+  standaloneItem: boolean;
+  capacity: number | null;
+  unitAmount: string | null;
+  durationMonths: number | null;
+  itemSaleUnitPrice?: string | null;
+  itemSaleStockOnHand?: number | null;
+  itemSaleVersion?: number | null;
+};
 
 export type BankAccountOption = {
   id: string;
@@ -67,16 +83,31 @@ export type DraftTransaction = {
   direction: TransactionDirection;
   referenceNo?: string | null;
   senderName?: string | null;
+  operatorSenderName?: string | null;
+  effectiveSenderName?: string | null;
+  donor?: DonorOption | null;
+  donorSource?: "AUTO" | "MANUAL" | "LINKED" | null;
+  donorMatchAmbiguous?: boolean;
+  senderNameComplete?: boolean;
   description: string;
   originalAmount: string;
+  sourceWorksheetRow?: number | null;
+  branchCode?: string | null;
+  runningBalance?: string | null;
   suffixCode?: string | null;
   suggestedEventCodeId?: string | null;
   eventCodeId?: string | null;
+  eventCodeChildId?: string | null;
   eventCampaignId?: string | null;
   baseAmount?: string | null;
   remark?: string | null;
+  excluded: boolean;
   requiresClassification: boolean;
+  itemSaleQuantity?: number | null;
+  itemSale?: { id: string; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string; status: string; resolutionReason: string | null } | null;
 };
+
+export type DonorOption = { id: string; memberCode: string; memberName: string };
 
 export type StatementUploadSummary = {
   draftStatements: number;
@@ -90,9 +121,53 @@ export type StatementUploadWorkspace = {
   drafts: StatementDraftListItem[];
   statement: StatementDraft | null;
   transactions: DraftTransaction[];
+  duplicates: StatementDuplicate[];
+  duplicateSummary: { pendingReview: number; exactSkipped: number; resolvedDistinct: number; resolvedDuplicate: number };
   eventCodes: EventCodeOption[];
+  eventCodeChildren: EventCodeChildOption[];
   campaigns: CampaignOption[];
   bankAccounts: BankAccountOption[];
+};
+
+export type DuplicateTransactionView = {
+  id: string;
+  rowNo: number | null;
+  transactionDate: string | null;
+  transactionType: string | null;
+  referenceNo: string | null;
+  senderName: string | null;
+  description: string | null;
+  originalAmount: string;
+  branchCode?: string | null;
+  runningBalance?: string | null;
+  status: string;
+  statementId: string;
+  fileName: string;
+};
+
+export type StatementDuplicate = {
+  id: string;
+  matchType: "EXACT" | "POSSIBLE";
+  resolutionStatus: "CONFIRMED" | "PENDING_REVIEW" | "DISTINCT" | "DUPLICATE";
+  resolutionReason: string | null;
+  resolvedAt: string | null;
+  resolvedBy: { id: string; fullName: string } | null;
+  uploadFileName: string;
+  source: {
+    transactionNo: number;
+    worksheetRow: number | null;
+    sheetName: string | null;
+    transactionDate: string | null;
+    transactionType: string | null;
+    referenceNo: string | null;
+    senderName: string | null;
+    description: string | null;
+    originalAmount: string;
+    branchCode?: string | null;
+    runningBalance?: string | null;
+  };
+  importedTransaction: DuplicateTransactionView | null;
+  matchedTransaction: DuplicateTransactionView;
 };
 
 export type UploadDuplicateDetail = {
@@ -108,16 +183,29 @@ export type UploadDuplicateDetail = {
   senderName: string | null;
   description: string | null;
   originalAmount: string;
+  branchCode?: string | null;
+  runningBalance?: string | null;
   signatureHash: string;
+  matchType: "EXACT" | "POSSIBLE";
+  resolutionStatus: "CONFIRMED" | "PENDING_REVIEW";
 };
 
 export type UploadAttemptResult = {
   attemptId: string;
+  fileFormat: "CSV" | "XLSX";
+  periodFrom: string;
+  periodTo: string;
+  openingBalance: string | null;
+  closingBalance: string | null;
+  balanceValidation: "PASSED" | "NOT_AVAILABLE";
   sourceTransactions: number;
   importedTransactions: number;
   duplicateTransactions: number;
+  possibleDuplicateTransactions: number;
   sourceTotalCredit: string;
   sourceTotalDebit: string;
+  importedTotalCredit: string;
+  importedTotalDebit: string;
   duplicates: UploadDuplicateDetail[];
 };
 
@@ -135,8 +223,10 @@ export type UpdateFinalEventInput = {
   statementId: string;
   transactionId: string;
   eventCodeId: string | null;
+  eventCodeChildId: string | null;
   eventCampaignId: string | null;
   remark?: string | null;
+  itemSaleQuantity?: number | null;
 };
 
 export type UpdateFinalEventResponse = {

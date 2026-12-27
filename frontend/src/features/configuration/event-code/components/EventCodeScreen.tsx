@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useState } from "react";
 import { RotateCcw, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +10,8 @@ import { EventCodeMatchingRule } from "./EventCodeMatchingRule";
 import { EventCodeSummary } from "./EventCodeSummary";
 import { EventCodeTable } from "./EventCodeTable";
 import { EventCampaignSection } from "./EventCampaignSection";
+import { EventCodeChildSection } from "./EventCodeChildSection";
+import { ItemSaleInventorySection } from "./ItemSaleInventorySection";
 import { EventTimeRuleSection } from "./EventTimeRuleSection";
 import { BulkUploadEventCodesModal } from "./BulkUploadEventCodesModal";
 import { getEventCodeTemplate } from "../api/event-code.api";
@@ -18,6 +21,8 @@ import styles from "../styles/event-code.module.css";
 
 export function EventCodeScreen() {
   const eventCodes = useEventCodes();
+  const [sectionRefresh, setSectionRefresh] = useState(0);
+  const bumpSections = () => setSectionRefresh(key => key + 1);
   const [executeOpen, setExecuteOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [templateDownloading, setTemplateDownloading] = useState(false);
@@ -61,7 +66,7 @@ export function EventCodeScreen() {
       <PageHeader
         breadcrumb={["Configuration", "Event Code"]}
         title="Event Code"
-        description="Maintain the editable 3-digit codes used to automatically classify incoming bank statement transactions."
+        description="Maintain Event Codes, event types, and historical profit starting points."
         actions={(
           <>
             <Button
@@ -115,8 +120,14 @@ export function EventCodeScreen() {
         totalCount={eventCodes.allItems.length}
         onAdd={addRow}
       />
-      <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
-      <EventTimeRuleSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} />
+      <EventCodeChildSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}
+        refreshKey={sectionRefresh}
+        onSaved={() => { void eventCodes.refresh(); bumpSections(); }} />
+      <EventCampaignSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty} refreshKey={sectionRefresh} />
+      <ItemSaleInventorySection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}
+        refreshKey={sectionRefresh} onSaved={bumpSections} />
+      <EventTimeRuleSection eventCodes={eventCodes.persistedItems} masterDirty={eventCodes.dirty}
+        refreshKey={sectionRefresh} onSaved={bumpSections} />
       <BulkUploadEventCodesModal
         open={bulkOpen}
         stagedCodes={eventCodes.allItems.filter((item) => item.isDraft).map((item) => item.code)}
@@ -133,6 +144,7 @@ export function EventCodeScreen() {
         onCancel={() => setExecuteOpen(false)}
         onConfirm={async () => {
           await eventCodes.executeChanges();
+          bumpSections();
           setExecuteOpen(false);
         }}
       />

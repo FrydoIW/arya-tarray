@@ -59,6 +59,12 @@ export type ApprovalEventCode = {
   eventName: string;
 };
 
+export type ApprovalEventCodeChild = {
+  id: string;
+  childCode: string;
+  childName: string;
+};
+
 export type ApprovalTransactionPreview = {
   id: string;
   rowNo: number | null;
@@ -67,8 +73,10 @@ export type ApprovalTransactionPreview = {
   originalAmount: string;
   suggestedEvent: ApprovalEventCode | null;
   finalEvent: ApprovalEventCode | null;
+  eventCodeChild: ApprovalEventCodeChild | null;
   campaign: { id: string; campaignName: string } | null;
   sponsorship: { unitAmount: string; durationMonths: number; grantedMonths: number; principalAmount: string; paymentOnlyRemainder: string; historical: boolean; allocated: boolean } | null;
+  itemSale: { purchaseId: string; quantity: number; unitPrice: string; totalAmount: string; paymentAmount: string | null; status: string; resolutionReason: string | null } | null;
   status: string;
 };
 
@@ -94,8 +102,13 @@ export type ApprovalCorrectionItem = {
   } | null;
   beforeEvent: ApprovalEventCode | null;
   proposedEvent: ApprovalEventCode | null;
+  beforeEventCodeChild: ApprovalEventCodeChild | null;
+  proposedEventCodeChild: ApprovalEventCodeChild | null;
   beforeCampaign: { id: string; campaignName: string } | null;
   proposedCampaign: { id: string; campaignName: string } | null;
+  beforeItemSaleQuantity: number | null;
+  proposedItemSaleQuantity: number | null;
+  beforeItemSale: { quantity: number; unitPrice: string; totalAmount: string; status: string } | null;
   beforeRemark: string | null;
   proposedRemark: string | null;
   correctionReason: string | null;
@@ -115,6 +128,7 @@ export type SignApprovalDetail = {
     decidedBy: ApprovalPerson | null;
     remark: string | null;
     canDecide: boolean;
+    decisionBlockedReason: string | null;
   };
   statement: {
     id: string;

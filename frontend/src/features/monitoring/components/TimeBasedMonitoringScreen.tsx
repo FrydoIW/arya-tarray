@@ -43,14 +43,14 @@ export function TimeBasedMonitoringScreen() {
 
   const metrics: Array<[string, string | number, string, ReactNode, "blue" | "green" | "gold" | "violet"]> = data ? [
     ["Active Programs", data.summary.activePrograms, "Active donor programs", <CircleGauge size={20} key="active" />, "blue"],
-    ["Currently Covered", data.summary.currentlyCovered, "Current coverage", <CalendarClock size={20} key="covered" />, "green"],
-    ["Expiring ≤30 Days", data.summary.expiringSoon, "Current coverage", <Flag size={20} key="expiring" />, "gold"],
+    ["Currently Covered", data.summary.currentlyCovered, `${data.summary.currentlyCovered} of ${data.summary.activePrograms} programs`, <CalendarClock size={20} key="covered" />, "green"],
+    ["Expiring ≤30 Days", data.summary.expiringSoon, "Coverage ending soon", <Flag size={20} key="expiring" />, "gold"],
     ["Outstanding Carry", formatMoney(data.summary.outstandingCarry), `${data.summary.carrySourceCount} carry sources`, <WalletCards size={20} key="carry" />, "violet"]
   ] : [];
 
   return <main className={styles.page}>
     <header className={styles.pageHead}>
-      <div className={styles.titleBlock}><span className={styles.eyebrow}>MONITORING / TIME BASED</span><h1>Time Based Monitoring</h1><p>Current programs, recorded coverage, and TIME_BASED carry. This screen is read-only.</p></div>
+      <div className={styles.titleBlock}><span className={styles.eyebrow}>MONITORING / TIME BASED</span><h1>Time Based Monitoring</h1><p>Donor coverage, child slots, and TIME_BASED carry. This screen is read-only.</p></div>
     </header>
     {error ? <div className="ui-alert ui-alert-error" role="alert">{error}</div> : null}
     {data ? <>

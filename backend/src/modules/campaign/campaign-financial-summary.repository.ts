@@ -6,9 +6,10 @@ import { campaignDateValue, campaignDisplayStatus } from "./campaign-financial-s
 const cents = (value: { toString(): string } | null | undefined) => decimalStringToCents(value?.toString() ?? "0");
 
 export const campaignFinancialSelect = {
-  id: true, eventCodeId: true, campaignName: true, startDate: true, endDate: true, targetAmount: true, activeFlag: true,
+  id: true, eventCodeId: true, eventCodeChildId: true, campaignName: true, startDate: true, endDate: true, targetAmount: true, activeFlag: true,
   remark: true, createdAt: true, updatedAt: true, updatedBy: { select: { id: true, fullName: true } },
-  eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } }
+  eventCode: { select: { id: true, code: true, eventName: true, eventType: true, activeFlag: true } },
+  eventCodeChild: { select: { id: true, childCode: true, childName: true } }
 } as const;
 
 export type CampaignFinancialSummaryOptions = { activeRelevantFrom?: Date; take?: number; search?: string; status?: string };
@@ -43,7 +44,8 @@ export async function listCampaignFinancialSummaries(options: CampaignFinancialS
     const targetApplied = allocation.targetApplied + (legacyById.get(campaign.id) ?? 0n);
     const target = campaign.targetAmount ? cents(campaign.targetAmount) : null;
     const status = campaignDisplayStatus({ ...campaign, activeFlag: campaign.activeFlag && campaign.eventCode.activeFlag });
-    return { id: campaign.id, campaignId: campaign.id, eventCodeId: campaign.eventCodeId, campaignName: campaign.campaignName, eventCode: campaign.eventCode,
+    return { id: campaign.id, campaignId: campaign.id, eventCodeId: campaign.eventCodeId, eventCodeChildId: campaign.eventCodeChildId,
+      eventCodeChild: campaign.eventCodeChild, campaignName: campaign.campaignName, eventCode: campaign.eventCode,
       startDate: campaignDateValue(campaign.startDate), endDate: campaignDateValue(campaign.endDate), targetAmount: target === null ? null : centsToDecimal(target),
       directContribution: centsToDecimal(directById.get(campaign.id) ?? 0n), carryAllocation: centsToDecimal(allocation.carryAllocation),
       targetApplied: centsToDecimal(targetApplied), remainingAmount: target === null ? null : centsToDecimal(target > targetApplied ? target - targetApplied : 0n),

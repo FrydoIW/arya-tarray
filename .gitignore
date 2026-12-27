@@ -36,6 +36,11 @@ Thumbs.db
 # Local agent/browser captures
 .agents/skills/
 .playwright-mcp/
+/.arya-event-config-validation-*/
+/.codex-export-work/
+
+# Local-only documentation (kept on disk, never committed)
+*.md
 
 # Local backups
 backups/

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EVENT_TYPES } from "./event-type.js";
+import { isValidPeriodDate } from "../../../lib/period.js";
 
 const code = z.string().trim().regex(/^\d{3}$/, "Code harus terdiri dari tepat 3 digit");
 const eventName = z.string().trim().min(1, "Event name wajib diisi").max(150);
@@ -14,6 +15,9 @@ export const eventCodeExecuteValueSchema = z.object({
   category,
   eventType: z.enum(EVENT_TYPES).default("STANDARD"),
   description: z.string().trim().max(500).nullable(),
+  initialAccumulatedProfit: z.string().trim().regex(/^-?\d{1,17}(?:\.\d{1,2})?$/, "Initial Accumulated Profit must have at most 17 integer and 2 decimal digits.").nullable().optional(),
+  lastProfitCalculationDate: z.string().refine(isValidPeriodDate, "Last Profit Calculation Date must be a valid YYYY-MM-DD date.").nullable().optional(),
+  initialProfitRemark: z.string().trim().max(1000).nullable().optional(),
   activeFlag: z.boolean()
 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExclusionCategory } from "../types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "@/lib/api";
 import { getWorkspaceCache, invalidateWorkspaceCache, readWorkspace, workspaceCacheKey } from "@/lib/workspace-cache";
@@ -261,12 +262,17 @@ export function useEditIncomeWorkspace() {
     setError("");
   }
 
-  function updateTransaction(transactionId: string, field: "eventCodeId" | "eventCampaignId" | "remark", value: string | null) {
+  function updateTransaction(transactionId: string, field: "eventCodeId" | "eventCodeChildId" | "eventCampaignId" | "itemSaleQuantity" | "remark", value: string | number | null) {
     if (!canEdit) return;
     setMessage("");
     setError("");
     setDraftTransactions((current) => current.map((transaction) =>
-      transaction.id === transactionId ? { ...transaction, [field]: value, ...(field === "eventCodeId" && value !== transaction.eventCodeId ? { eventCampaignId: null } : {}) } : transaction
+      transaction.id === transactionId ? {
+        ...transaction,
+        [field]: value,
+        ...(field === "eventCampaignId" ? { eventCodeChildId: detail?.campaigns.find(campaign => campaign.id === value)?.eventCodeChildId ?? null } : {}),
+        ...(field === "eventCodeId" && value !== transaction.eventCodeId ? { eventCodeChildId: null, eventCampaignId: null } : {})
+      } : transaction
     ));
   }
 
@@ -303,10 +309,12 @@ export function useEditIncomeWorkspace() {
       suffixCode: null,
       suggestedEventCodeId: null,
       eventCodeId: input.eventCodeId,
+      eventCodeChildId: input.eventCodeChildId,
       eventCampaignId: input.eventCampaignId,
       baseAmount: input.direction === "INCOMING" ? input.amount : null,
+      itemSaleQuantity: input.itemSaleQuantity,
       remark: input.remark,
-      requiresClassification: input.direction === "INCOMING",
+      requiresClassification: true,
       sourceType: "MANUAL",
       correctionReason: input.reason.trim(),
       reconciliationExcludedAt: null,
@@ -317,10 +325,10 @@ export function useEditIncomeWorkspace() {
     setError("");
   }
 
-  function excludeTransaction(transactionId: string, reason: string) {
+  function excludeTransaction(transactionId: string, reason: string, exclusionCategory?: ExclusionCategory) {
     if (!canEdit || !reason.trim()) return;
     setDraftTransactions((current) => current.map((transaction) => transaction.id === transactionId
-      ? { ...transaction, correctionAction: "EXCLUDED", correctionReason: reason.trim() }
+      ? { ...transaction, correctionAction: "EXCLUDED", exclusionCategory: exclusionCategory ?? "UNRESOLVED", correctionReason: reason.trim() }
       : transaction));
     setMessage("");
     setError("");

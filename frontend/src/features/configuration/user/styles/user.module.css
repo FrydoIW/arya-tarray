@@ -189,99 +189,6 @@
   border-radius: 50%;
 }
 
-.accessFlowCard {
-  padding: 20px 22px;
-  display: grid;
-  grid-template-columns: minmax(220px, .7fr) minmax(0, 2.3fr);
-  gap: 28px;
-  align-items: center;
-}
-
-.accessFlowIntro h2 {
-  margin: 0;
-  font-size: 14.5px;
-}
-
-.accessFlowIntro p {
-  margin: 6px 0 0;
-  max-width: 280px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-.accessFlowSteps {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.15fr);
-  align-items: center;
-  gap: 14px;
-}
-
-.accessStep {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 50px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-
-.accessIcon {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
-}
-
-.accessIcon.blue {
-  color: var(--blue);
-  background: var(--blue-soft);
-}
-
-.accessIcon.green {
-  color: var(--green);
-  background: var(--green-soft);
-}
-
-.accessIcon.violet {
-  color: var(--violet);
-  background: var(--violet-soft);
-}
-
-.accessStep div {
-  min-width: 0;
-}
-
-.accessStep small {
-  width: 21px;
-  height: 21px;
-  display: inline-grid;
-  place-items: center;
-  margin-bottom: 4px;
-  color: #fff;
-  background: var(--primary);
-  border-radius: 50%;
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.accessStep strong {
-  display: block;
-  color: #24304a;
-  font-size: 11px;
-}
-
-.accessStep p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.flowArrow {
-  color: #8290aa;
-}
-
 .modalBody {
   padding: 20px 22px 6px;
 }
@@ -334,10 +241,6 @@
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .accessFlowCard {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 920px) {
@@ -348,14 +251,6 @@
 
   .tableToolbar {
     width: 100%;
-  }
-
-  .accessFlowSteps {
-    grid-template-columns: 1fr;
-  }
-
-  .flowArrow {
-    display: none;
   }
 }
 

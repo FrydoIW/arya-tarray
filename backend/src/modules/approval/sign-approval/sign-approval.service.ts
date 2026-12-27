@@ -1,4 +1,5 @@
 import { HttpError } from "../../../lib/http.js";
+import { logStep } from "../../../middleware/request-trace.js";
 import { centsToDecimal } from "../../../lib/money.js";
 import { timeBasedPaymentPreview } from "../../member/time-based/time-based-preview.js";
 import type { ApproveDecisionInput, RejectDecisionInput } from "./sign-approval.schema.js";
@@ -83,6 +84,7 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
   const { approval, approvers } = ensureEligibleDetail(records);
   const statement = approval.statementUpload;
   const correctionProposal = records.correctionProposal;
+  const requestMakerId = correctionProposal?.proposedBy.id ?? approval.submittedBy.id;
   const correctionItems = correctionProposal?.items ?? [];
   // Statement total is gross bank activity (credit + absolute debit). Manual
   // and exclusion impact must therefore also use absolute movement amounts.
@@ -104,7 +106,9 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
       decidedAt: approval.decidedAt,
       decidedBy: approval.decidedBy,
       remark: approval.remark,
-      canDecide: approval.status === "PENDING"
+      canDecide: approval.status === "PENDING" && (!correctionProposal || requestMakerId !== userId),
+      decisionBlockedReason: approval.status === "PENDING" && correctionProposal && requestMakerId === userId
+        ? "The request maker cannot approve or reject their own request." : null
     },
     statement: {
       id: statement.id,
@@ -150,8 +154,18 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
         } : null,
         beforeEvent: item.beforeEventCode,
         proposedEvent: item.proposedEventCode,
+        beforeEventCodeChild: item.beforeEventCodeChild,
+        proposedEventCodeChild: item.proposedEventCodeChild,
         beforeCampaign: item.beforeEventCampaign,
         proposedCampaign: item.proposedEventCampaign,
+        beforeItemSaleQuantity: item.beforeItemSaleQuantity,
+        proposedItemSaleQuantity: item.proposedItemSaleQuantity,
+        beforeItemSale: item.bankTransaction?.itemSalePurchase ? {
+          quantity: item.bankTransaction.itemSalePurchase.quantity,
+          unitPrice: decimalToString(item.bankTransaction.itemSalePurchase.unitPriceSnapshot),
+          totalAmount: decimalToString(item.bankTransaction.itemSalePurchase.totalAmount),
+          status: item.bankTransaction.itemSalePurchase.status
+        } : null,
         beforeRemark: item.beforeRemark,
         proposedRemark: item.proposedRemark,
         correctionReason: item.correctionReason,
@@ -187,8 +201,24 @@ export async function getSignApprovalDetail(approvalId: string, userId: string) 
             eventName: transaction.eventCode.eventName
           }
         : null,
+      eventCodeChild: transaction.eventCodeChild
+        ? {
+            id: transaction.eventCodeChild.id,
+            childCode: transaction.eventCodeChild.childCode,
+            childName: transaction.eventCodeChild.childName
+          }
+        : null,
       campaign: transaction.eventCampaign,
       sponsorship: timeBasedPaymentPreview(transaction),
+      itemSale: transaction.itemSalePurchase ? {
+        id: transaction.itemSalePurchase.id,
+        quantity: transaction.itemSalePurchase.quantity,
+        unitPrice: decimalToString(transaction.itemSalePurchase.unitPriceSnapshot),
+        totalAmount: decimalToString(transaction.itemSalePurchase.totalAmount),
+        paymentAmount: transaction.itemSalePurchase.paymentAmountSnapshot ? decimalToString(transaction.itemSalePurchase.paymentAmountSnapshot) : null,
+        status: transaction.itemSalePurchase.status,
+        resolutionReason: transaction.itemSalePurchase.resolutionReason
+      } : null,
       status: transaction.status
     })),
     history: approval.history.map((item) => ({
@@ -212,6 +242,7 @@ export async function approveSignApproval(
     decision: "APPROVED",
     remark: input.remark
   });
+  logStep("approval.committed", "Approval committed");
 
   return {
     approvalId: result.id,
@@ -234,6 +265,7 @@ export async function rejectSignApproval(
     decision: "REJECTED",
     remark: input.remark
   });
+  logStep("approval.committed", "Rejection committed");
 
   return {
     approvalId: result.id,

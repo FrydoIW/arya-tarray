@@ -55,6 +55,7 @@ export const memberDonationQuerySchema = z.object({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   date: z.string().refine(isValidPeriodDate, "Date must use YYYY-MM-DD format").optional(),
   eventCodeId: z.string().uuid().optional(),
+  eventCodeChildId: z.string().uuid().optional(),
   search: z.string().trim().max(150).default(""),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25)
@@ -68,7 +69,7 @@ export const identityHistoryQuerySchema = z.object({
 });
 
 export const subscriptionCreateSchema = z.object({
-  eventCodeId: z.string().uuid(), referenceNo: z.string().trim().max(100).nullable(), displayName: z.string().trim().max(200).nullable(),
+  eventCodeId: z.string().uuid(), eventCodeChildId: z.string().uuid().optional(), referenceNo: z.string().trim().max(100).nullable(), displayName: z.string().trim().max(200).nullable(),
   remark: z.string().trim().max(1000).nullable()
 }).strict();
 export const campaignParticipationCreateSchema = z.object({
@@ -83,22 +84,31 @@ export const subscriptionParamsSchema = z.object({ memberId: z.string().uuid(), 
 export const allocationSchema = z.object({ transactionId: z.string().uuid() });
 export const openingCoverageParamsSchema = subscriptionParamsSchema.extend({ coverageId: z.string().uuid() });
 export const voidOpeningCoverageSchema = z.object({ reason: correctionReason });
+export const cancelSubscriptionSchema = z.object({ reason: correctionReason }).strict();
 export const openingCoverageSchema = z.object({
   coverageFrom: z.string().refine(isValidPeriodDate, "Coverage start must use YYYY-MM-DD format"),
   coverageTo: z.string().refine(isValidPeriodDate, "Coverage end must use YYYY-MM-DD format"),
   remark: z.string().trim().min(3, "Opening coverage remark is required").max(1000)
 }).refine(value => value.coverageFrom <= value.coverageTo, { path: ["coverageTo"], message: "Coverage end must not precede start" });
+export const reviseOpeningCoverageSchema = openingCoverageSchema.and(z.object({ reason: correctionReason }).strict());
 
 export const carryTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceSubscriptionId: z.string().uuid() });
 export const campaignWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceCampaignId: z.string().uuid() });
+export const itemSaleWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceFundId: z.string().uuid() });
+export const flexibleWalletTransferParamsSchema = z.object({ memberId: z.string().uuid(), sourceWalletId: z.string().uuid() });
 export const carryTransferCreateSchema = z.object({
+  destinationStandardEventId: z.string().uuid().optional(),
+  destinationStandardChildId: z.string().uuid().optional(),
+  destinationStandardWalletEventId: z.string().uuid().optional(),
+  destinationItemSaleEventId: z.string().uuid().optional(),
   destinationSubscriptionId: z.string().uuid().optional(),
   destinationCampaignId: z.string().uuid().optional(),
   amount: carryTransferAmount,
   reason: correctionReason,
   idempotencyKey: carryTransferIdempotencyKey
-}).strict().refine(value => Boolean(value.destinationSubscriptionId) !== Boolean(value.destinationCampaignId), {
-  message: "Choose exactly one destination subscription or Campaign"
+}).strict().refine(value => [value.destinationSubscriptionId, value.destinationCampaignId, value.destinationStandardEventId,
+  value.destinationStandardWalletEventId, value.destinationItemSaleEventId].filter(Boolean).length === 1, {
+  message: "Choose exactly one destination"
 });
 export const carryTransferReverseParamsSchema = z.object({ memberId: z.string().uuid(), transferId: z.string().uuid() });
 export const carryTransferReverseSchema = z.object({
@@ -109,6 +119,17 @@ export const carryTransferHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25)
 });
+export const walletPurchaseSchema = z.object({
+  itemId: z.string().uuid(), quantity: z.number().int().min(1).max(100000),
+  sourceSubscriptionId: z.string().uuid().optional(),
+  sourceCampaignId: z.string().uuid().optional(),
+  sourceItemSaleFundId: z.string().uuid().optional(),
+  sourceFlexibleWalletId: z.string().uuid().optional(),
+  reason: correctionReason, idempotencyKey: carryTransferIdempotencyKey
+}).strict().refine(value => [value.sourceSubscriptionId, value.sourceCampaignId, value.sourceItemSaleFundId,
+  value.sourceFlexibleWalletId].filter(Boolean).length <= 1, { message: "Choose at most one carry source" });
+export const walletPurchaseReverseParamsSchema = z.object({ memberId: z.string().uuid(), purchaseId: z.string().uuid() });
+export const walletPurchaseReverseSchema = z.object({ reason: correctionReason }).strict();
 
 export type CarryTransferCreateInput = z.infer<typeof carryTransferCreateSchema>;
 export type CarryTransferReverseInput = z.infer<typeof carryTransferReverseSchema>;
@@ -122,3 +143,4 @@ export type SubscriptionCreateInput = z.infer<typeof subscriptionCreateSchema>;
 export type CampaignParticipationCreateInput = z.infer<typeof campaignParticipationCreateSchema>;
 export type SubscriptionUpdateInput = z.infer<typeof subscriptionUpdateSchema>;
 export type OpeningCoverageInput = z.infer<typeof openingCoverageSchema>;
+export type ReviseOpeningCoverageInput = z.infer<typeof reviseOpeningCoverageSchema>;
